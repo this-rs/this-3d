@@ -1,3 +1,5 @@
+import {footprints,side} from './footprints.js';
+
 // Who stands where. A trunk, a rock or a post takes a piece of the
 // ground, and nothing else can be there: a flower does not come out of
 // bark. Everything that is planted, laid or walks asks the same plan.
@@ -7,28 +9,45 @@
 // does not come up.
 const cell=2,key=(i,j)=>i+65536*j,bin=x=>Math.floor(x/cell);
 
-// How the foot of a trunk opens into its roots. `r` is its radius and
-// `y` how far over the ground, in metres of the tree as it was grown;
-// `lobe` goes around it. tree-mesh.js builds the bark from the same.
-export const flare=(y,r)=>Math.exp(-Math.max(0,y+.06)/(.10+1.1*r));
-export const lobe=(a,height)=>.42+.62*Math.max(0,Math.cos(5*a+1.3*Math.sin(2*a+height)))**2;
-const deepest=1.04,around=2;
+// What crates/flora has grown of each tree where it meets the ground, its
+// roots with it: how far each place is from the bark, less than 0 in it.
+// And what of that is trunk, sector by sector: two may stand so close
+// that their roots meet, and never so that their trunks do.
+const sectors=64,trunk=1.9,around=2;
+export const plans=footprints.map(([thick,height,reach,text])=>{
+  const bytes=Uint8Array.from(atob(text),c=>c.charCodeAt(0)),step=2*reach/side;
+  // Between four places; beyond the last one, as far again as it is.
+  function off(x,z){
+    const u=Math.min(side-1,Math.max(0,(x+reach)/step-.5)),v=Math.min(side-1,Math.max(0,(z+reach)/step-.5));
+    const i=Math.min(side-2,Math.floor(u)),j=Math.min(side-2,Math.floor(v)),s=u-i,t=v-j,k=j*side+i;
+    const d=(bytes[k]*(1-s)+bytes[k+1]*s)*(1-t)+(bytes[k+side]*(1-s)+bytes[k+side+1]*s)*t;
+    const beyond=Math.max(0,Math.abs(x)-reach,Math.abs(z)-reach);
+    return (d/127.5-1)*reach+beyond;
+  }
+  const rim=Float32Array.from({length:sectors},(_,k)=>{
+    const a=2*Math.PI*k/sectors,c=Math.cos(a),s=Math.sin(a);
+    let r=trunk*thick;
+    while(r>thick&&off(c*r,s*r)>0)r-=.02*thick;
+    return r;
+  });
+  return {thick,height,reach,off,rim,walk:rim.reduce((sum,r)=>sum+r)/sectors};
+});
 
-// The foot of one record of the forest, whose tree is `height` metres
-// tall and `thick` at its foot as it was grown.
-export function trunkFoot(data,i,[thick,height]){
-  const tall=data[i+3]/height,r=tall*Math.sqrt(data[i+8])*thick,open=flare(0,thick);
-  const c=data[i+4],s=data[i+5];
-  // `walk`: what a body bumps into, between two roots.
-  return {x:data[i],z:data[i+2],r,reach:r*(1+deepest*open),walk:r*(1+.42*open),
-    // How far its bark is from its middle that way, `y` over the ground.
-    side:(x,z,y=0)=>r*(1+flare(y/tall,thick)*lobe(Math.atan2(s*x-c*z,c*x+s*z),height))};
+// The foot of one record of the forest, whose tree is `form` of the stand.
+export function trunkFoot(data,i,form){
+  const plan=plans[form],k=data[i+3]/plan.height*Math.sqrt(data[i+8]),c=data[i+4],s=data[i+5];
+  // `walk`: what a body bumps into. One steps over a root.
+  return {x:data[i],z:data[i+2],r:k*plan.thick,reach:k*plan.reach,trunk:k*trunk*plan.thick,walk:k*plan.walk,
+    // How far a place is from its bark on the ground.
+    off:(x,z)=>k*plan.off((c*x+s*z)/k,(c*z-s*x)/k),
+    // How far the trunk is from its middle that way.
+    side:(x,z)=>k*plan.rim[Math.round(Math.atan2(c*z-s*x,c*x+s*z)*sectors/(2*Math.PI)+sectors)%sectors]};
 }
 
-// Whether the barks of two trunks would go through each other.
+// Whether two trunks would go through each other.
 export function clash(a,b){
   const x=b.x-a.x,z=b.z-a.z,d=Math.hypot(x,z);
-  return d<a.reach+b.reach&&d<1.05*(a.side(x,z)+b.side(-x,-z));
+  return d<a.trunk+b.trunk&&d<1.05*(a.side(x,z)+b.side(-x,-z));
 }
 
 // Of a whole country of stems {x,z,h}, those that have a place: of two
@@ -64,9 +83,11 @@ export function standing(stems,before=[]){
 
 export function createGroundPlan(){
   const cells=new Map(),further=[];
-  function add(x,z,reach,side){
+  // The foot of a trunk, or something round.
+  function add(x,z,reach){
+    const solid=typeof x==='object'?x:{x,z,reach,off:(x,z)=>Math.hypot(x,z)-reach};
+    ({x,z,reach}=solid);
     if(!(reach>0))return;
-    const solid={x,z,reach,side:side??(()=>reach)};
     for(let j=bin(z-reach-around);j<=bin(z+reach+around);j++)for(let i=bin(x-reach-around);i<=bin(x+reach+around);i++){
       const k=key(i,j),list=cells.get(k);
       if(list)list.push(solid);else cells.set(k,[solid]);
@@ -79,31 +100,48 @@ export function createGroundPlan(){
     if(list)for(const solid of list){
       const dx=x-solid.x,dz=z-solid.z,d=Math.hypot(dx,dz);
       if(d-solid.reach>=least)continue;
-      const free=d-solid.side(dx,dz);
+      const free=solid.off(dx,dz);
       if(free<least){least=free;if(into)into.solid=solid;}
     }
     for(const ask of further)least=ask(x,z,least,into);
     return least;
   }
-  // Whether a trunk can stand there. Roots may touch, bark may not.
+  // Whether a trunk can stand there.
   function takes(foot){
     const list=cells.get(key(bin(foot.x),bin(foot.z)));
-    return !list?.some(solid=>clash(foot,solid));
+    return !list?.some(solid=>solid.trunk&&clash(foot,solid));
   }
   // The nearest place for something round that may touch, and may be in
   // another by no more than `share` of its own radius. One violated
   // contact after the other is put right, until none is left. Nothing
-  // when there is no such place within reach.
-  function settle(x,z,r,share=0){
+  // when there is no such place within reach. Between two roots there may
+  // be no room: then away from the trunk, past all of them.
+  const settle=(x,z,r,share=0)=>free(x,z,r,share,false)??free(x,z,r,share,true)??look(x,z,r,share);
+  // Shut in on more sides than one: the first free place around.
+  function look(x,z,r,share){
+    for(let k=1;k<200;k++){
+      const d=(1.5+r)*Math.sqrt(k/200),a=2.39996*k,p={x:x+d*Math.sin(a),z:z+d*Math.cos(a)};
+      if(gap(p.x,p.z,around)>=r*(1-share))return p;
+    }
+    return null;
+  }
+  function free(x,z,r,share,past){
     const from={x,z},p={x,z},into={};
     const own=r*(1-share);
     for(let k=0;k<24;k++){
       into.solid=null;
       const deep=own-gap(p.x,p.z,around,into);
       if(deep<=1e-4||!into.solid)return p;
-      let dx=p.x-into.solid.x,dz=p.z-into.solid.z,d=Math.hypot(dx,dz);
+      // The shortest way out of the bark.
+      const {x:u,z:v,off,trunk}=into.solid,e=.03,x=p.x-u,z=p.z-v;
+      let dx=x,dz=z,far=deep+1e-3;
+      if(trunk&&!past){
+        const a=off(x+e,z)-off(x-e,z),b=off(x,z+e)-off(x,z-e),steep=Math.hypot(a,b)/(2*e);
+        if(steep>.1){dx=a;dz=b;far*=Math.min(3,Math.max(1,1/steep));}
+      }
+      let d=Math.hypot(dx,dz);
       if(d<1e-6){dx=1;dz=0;d=1;}
-      p.x+=dx/d*(deep+1e-3);p.z+=dz/d*(deep+1e-3);
+      p.x+=dx/d*far;p.z+=dz/d*far;
       if(Math.hypot(p.x-from.x,p.z-from.z)>2.5+2*r)return null;
     }
     return null;

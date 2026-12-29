@@ -7,12 +7,19 @@
 //!
 //! A species is a set of numbers for these same rules ([`Species`]), and not a model of its own.
 
+pub mod bark;
+#[cfg(feature = "glb")]
+pub mod glb;
 pub mod grow;
+pub mod leaf;
 pub mod light;
 pub mod mesh;
+pub mod model;
 pub mod pack;
+pub mod root;
 pub mod species;
 pub mod stand;
+pub mod twig;
 
 pub use grow::{Site, Species, Tree, grow};
 

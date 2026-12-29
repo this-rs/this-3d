@@ -34,7 +34,8 @@ import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFra
 import {reliefMap} from './relief.js';
 import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
-import {createForest,barkRelief} from './forest.js';
+import {createForest} from './forest.js';
+import {barkTexture,leafTexture} from './wood.js';
 import {createGrove} from './grove.js';
 import {createTreeline} from './treeline.js';
 import {lightPeople} from './people-light.js';
@@ -474,8 +475,9 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const shared={lead,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
-  const foliar=twigAtlas(shared.library,initial?.twigs);
-  const bark=shared.library.atlas=barkRelief();
+  const foliar=twigAtlas(shared.library,trees.wood);
+  const bark=shared.library.atlas=barkTexture(trees.wood);
+  shared.library.blade=leafTexture(trees.wood);
   // The pictures of the trees are taken once, whatever the site and hour.
   const shapes=[];
   shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=treeShape(trees,form,1),{foliar,bark},

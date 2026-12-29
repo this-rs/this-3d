@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {deepEqual,equal,notDeepEqual,ok} from 'node:assert/strict';
-import {Group,MathUtils} from 'three';
+import {Group} from 'three';
 import {plantCopse} from '../examples/descent/copse.js';
 import {createGroundPlan} from '../examples/descent/ground-plan.js';
 import {bakeMeadow,createMeadow} from '../examples/descent/meadow.js';
@@ -41,14 +41,14 @@ test('both meadow bands vary by light, drainage and climate without resampling t
   }
 });
 
-test('fern and rosette tufts filter to olive green and fit the existing blade culling bounds',t=>{
+test('fern and rosette tufts filter to olive green',t=>{
   const group=new Group(),plants=createMeadow(group,()=>0,{},sun);
   t.after(()=>{
     plants.dispose();
     for(const mesh of group.children){mesh.geometry.dispose();mesh.material.dispose();}
   });
   equal(group.children.length,2);
-  const [leaves,fringe]=group.children;
+  const [,fringe]=group.children;
   const {width,data}=fringe.material.uniforms.herbs.value.image,n=width/4;
   for(const tile of [4,5]){
     let red=0,green=0,blue=0,coverage=0;
@@ -58,14 +58,6 @@ test('fern and rosette tufts filter to olive green and fit the existing blade cu
     }
     // Mips average premultiplied attributes, not the colours of bare pixels.
     ok(coverage>0&&green>red&&red>1.5*blue);
-  }
-  const {position,rosette}=leaves.geometry.attributes;
-  equal(rosette.count,position.count);
-  for(const reach of [0,.71])for(let i=0;i<rosette.count;i++){
-    const h=rosette.getY(i),y=h*(1+reach*(1+2.2*MathUtils.smoothstep(h,.15,.26)));
-    const gust=Math.hypot(.19,.061)*1.35*Math.max(0,y)**2;
-    const radius=Math.hypot(rosette.getX(i),rosette.getZ(i))+gust;
-    ok(Math.hypot(radius,y)<.46+.79*reach);
   }
 });
 

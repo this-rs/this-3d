@@ -30538,16 +30538,156 @@
   },
   {
    "id": "needles-that-are-blades",
-   "issue": 434,
+   "issue": 432,
    "why": "A shoot of a spruce has four broad needles on a centimetre, and looks like a fern.",
-   "file": "web/examples/descent/needles.js",
-   "find": "crowd:1.5,length:19,spare:3.4,lean:.97,half:.60",
-   "replace": "crowd:.36,length:26,spare:3.4,lean:.97,half:1.33",
-   "tests": [
-    "test/descent-shoots.test.mjs"
+   "file": "crates/flora/src/twig.rs",
+   "find": "crowd: 1.5,",
+   "replace": "crowd: 0.36,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "as_they_were_measured"
    ],
    "fails": [
-    "the shoots of a spruce are the round brushes that were measured"
+    "as_they_were_measured"
+   ]
+  },
+  {
+   "id": "leaves-beside-their-twig",
+   "issue": 432,
+   "why": "The blade of a beech starts a little off its stalk, and hangs in the air beside it.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "let at = foot + to * stalk - Vec3::Z * 0.2;",
+   "replace": "let at = foot + to * stalk - Vec3::Z * 0.2;\n        let foot = foot + Vec3::X * 6.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "nothing_floats"
+   ],
+   "fails": [
+    "nothing_floats"
+   ]
+  },
+  {
+   "id": "roots-that-end-in-the-air",
+   "issue": 432,
+   "why": "A root that is thin enough stops where it is, and on a slope one looks into its open end.",
+   "file": "crates/flora/src/root.rs",
+   "find": "y - 0.12 * k * stem",
+   "replace": "y + 0.12 * k * stem",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "roots_hold_the_stem"
+   ],
+   "fails": [
+    "roots_hold_the_stem_and_go_under"
+   ]
+  },
+  {
+   "id": "a-ridge-that-bears-nothing-more",
+   "issue": 432,
+   "why": "The foot of a tree is as high all the way out as at the stem: a wall and not a root.",
+   "file": "crates/flora/src/root.rs",
+   "find": "let asked = m.abs().sqrt().max(1.0 / 12.0);",
+   "replace": "let asked = m.abs().max(1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_ridge_bears"
+   ],
+   "fails": [
+    "a_ridge_bears_the_same_everywhere"
+   ]
+  },
+  {
+   "id": "cracks-that-ease-nothing",
+   "issue": 432,
+   "why": "A crack in the bark leaves what is beside it as tight as before, and the next one runs along its lip.",
+   "file": "crates/flora/src/bark.rs",
+   "find": "*eased = eased.max(part);",
+   "replace": "*eased = eased.max(0.0 * part);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "cracks_keep"
+   ],
+   "fails": [
+    "cracks_keep_their_distance"
+   ]
+  },
+  {
+   "id": "veins-as-thick-as-they-like",
+   "issue": 432,
+   "why": "The veins of a leaf go by their flow and not by its square root of the cube: a fork has more wood than what feeds it.",
+   "file": "crates/flora/src/leaf.rs",
+   "find": "0.5 * q.powf(2.0 / 3.0).max(1e-7)",
+   "replace": "0.5 * q.powf(1.0).max(1e-7)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_beech_leaf"
+   ],
+   "fails": [
+    "a_beech_leaf"
+   ]
+  },
+  {
+   "id": "a-crown-that-thins-with-distance",
+   "issue": 432,
+   "why": "A tree further away has fewer leaves, and they are no larger: it is bare before it is far.",
+   "file": "crates/flora/src/model.rs",
+   "find": "let grown = kept.sqrt().recip();",
+   "replace": "let grown = 1.0f32;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "four_levels"
+   ],
+   "fails": [
+    "four_levels_of_one_tree"
    ]
   },
   {
@@ -30580,6 +30720,34 @@
     "nothing grows or lies in anything else at (0, 0)",
     "nothing grows or lies in anything else at (4, 122)",
     "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "roots-that-nobody-knows-of",
+   "issue": 432,
+   "why": "The ground plan knows the trunk and not its roots: rocks, turf and dead leaves lie in them.",
+   "file": "web/examples/descent/ground-plan.js",
+   "find": "off:(x,z)=>k*plan.off((c*x+s*z)/k,(c*z-s*x)/k),",
+   "replace": "off:(x,z)=>Math.hypot(x,z)-k*plan.thick,",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "the foot that keeps its place is that of the bark that is drawn, roots and all"
+   ]
+  },
+  {
+   "id": "leaves-behind-their-own-picture",
+   "issue": 432,
+   "why": "From inside the crown of a tree whose stem is far, one sees every leaf twice: itself, and the picture of its twig.",
+   "file": "web/examples/descent/timber.js",
+   "find": "...(cast?{CAST:1}:level>1?{}:{NEAR:1})",
+   "replace": "...(cast?{CAST:1}:level?{}:{NEAR:1})",
+   "tests": [
+    "test/descent-grown-trees.test.mjs"
+   ],
+   "fails": [
+    "whoever stands within reach of a leaf does not see its picture too"
    ]
   },
   {

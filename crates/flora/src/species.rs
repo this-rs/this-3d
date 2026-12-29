@@ -1,6 +1,7 @@
 //! The numbers of three species, read on photographs and in yield tables.
 
 use crate::grow::{Order, Species};
+use crate::root;
 
 const NONE: Order = Order {
     whorl: 0.0,
@@ -64,6 +65,7 @@ pub fn spruce(years: u16) -> Species {
         tuft: (0.020, 0.5, 0.104),
         turns: 0.4,
         joints: 0.3,
+        roots: root::SPRUCE,
     }
 }
 
@@ -128,6 +130,7 @@ pub fn pine(years: u16) -> Species {
         tuft: (0.052, 0.0, 0.052),
         turns: 1.5,
         joints: 0.45,
+        roots: root::PINE,
     }
 }
 
@@ -183,5 +186,6 @@ pub fn beech(years: u16) -> Species {
         tuft: (0.080, 0.0, 0.080),
         turns: 0.35,
         joints: 0.6,
+        roots: root::BEECH,
     }
 }

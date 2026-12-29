@@ -7,9 +7,10 @@ import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
 import {boxOf,buildTree,inWood,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
 import {instanceWrites} from './meadow.js';
 import {createClearance} from './clearance.js';
+import {trunkFoot} from './ground-plan.js';
 import * as THREE from 'three';
 
-export {boxOf,buildTree,loadTrees,readTrees} from './tree-mesh.js';
+export {boxOf,buildTree,dress,loadTrees,readTrees} from './tree-mesh.js';
 
 const low=.42;
 // To how many metres all sprays of a tree are drawn, family by family.
@@ -46,6 +47,9 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
   // What there is no room for, tree by tree: see clearance.js.
   uniform highp usampler2D cuts;
   attribute vec4 root,shape,trait,crown;
+  // How the ground goes up and down around it, and its roots with that.
+  attribute vec2 lie;
+  attribute vec3 bend;
   uniform vec3 light;
   uniform vec4 plantDay;
   uniform vec2 box;
@@ -86,7 +90,9 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     float faint=1.;
     #ifndef CAST
       if(kind>.5){
-        float r=length(away)*k,pixel=.0009*d/projectionMatrix[1][1];
+        // As far as that piece is, and not the tree: a crown is wide.
+        vec2 out2=mat2(shape.x,shape.y,-shape.y,shape.x)*foot.xz*sqrt(trait.x)+trait.yz*foot.y;
+        float r=length(away)*k,pixel=.0009*distance(root.xyz+vec3(out2.x,foot.y,out2.y)*k,cameraPosition)/projectionMatrix[1][1];
         faint=min(1.,r/pixel);
         grows=1./max(faint,.02);
       }
@@ -98,6 +104,10 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     float y=at.y/box.y;
     flat2+=trait.yz*y*box.y;
     vec3 p=root.xyz+vec3(flat2.x,at.y,flat2.y)*k;
+    if(kind>1.5){
+      vec2 q=flat2*k,s=q*q;
+      p.y+=(dot(lie,q)+dot(bend,vec3(s.x+s.y,s.x-s.y,q.x*q.y)))*(1.-smoothstep(.2,1.5,at.y*k));
+    }
     // One wind for the wood and what stands on it, or they would part.
     #ifndef CAST
       p.xz+=stemBend(root,p);
@@ -124,7 +134,7 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     #endif
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
     float run=(leaf.y*65280.+leaf.w*255.)/65535.;
-    look=vec4(leaf.x,kind<.5?run:run*40./2.6,kind,y);
+    look=vec4(kind<.5?leaf.x:(leaf.x*65280.+leaf.z*255.)/65535.,kind<.5?run:run*40.,kind,y);
     opacity=shape.w*faint;
     #ifdef NEAR
       // Within reach a spray gives way to its own leaves. All its corners
@@ -140,7 +150,7 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
 
 const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
   uniform highp sampler2DArray foliar;
-  uniform sampler2D bark;
+  uniform highp sampler2DArray bark;
   uniform vec3 light;
   uniform vec4 plantDay;
   uniform float family;
@@ -168,28 +178,32 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
     float day=plantDay.w;
     if(look.z>.5){
       // Wood.
-      vec2 st=vec2(look.x*16.,look.y);
-      vec3 n=normalize(skin);
-      // A beech keeps the skin of its first year: smooth, with blotches,
-      // and fine wrinkles across instead of furrows along.
-      float smoothed=isBeech(family)?1.:0.;
-      float blotch=smoothed>.5?texture(bark,vec2(st.x*.7,st.y*1.1)).a-.5:0.;
-      if(smoothed>.5)st=vec2(st.y*.37,st.x);
-      float grain=texture(bark,st).a;
-      float g=texture(bark,st+vec2(.004,0.)).a-texture(bark,st-vec2(.004,0.)).a;
-      float e=texture(bark,st+vec2(0.,.004)).a-texture(bark,st-vec2(0.,.004)).a;
-      grain=mix(grain,.47+.16*(grain-.5)+.32*blotch,smoothed);
-      if(smoothed>.5){float along=g;g=.22*e;e=.22*along;}
-      vec3 t=normalize(vec3(-n.z,.001,n.x));
-      n=normalize(n-(t*g+vec3(0.,1.,0.)*e)*1.1);
-      vec3 dark,pale;
-      woodTones(family,look.w,dark,pale);
-      vec3 skinTone=mix(dark,pale,smoothstep(.18,.72,grain))*(.86+.2*tone.x);
-      float moss=look.z>1.5?smoothstep(.055,-.01,look.w+.05*(grain-.5)):0.;
-      skinTone=mix(skinTone,vec3(.07,.095,.03),.7*moss);
-      vec2 spots=throughTrees(ray+cameraPosition+n*.04,.14,.10);
-      float direct=max(0.,dot(n,light))*mix(lit.x,spots.x,spots.y)*day;
-      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.72,.44)*(.16*lit.x*day+.36*lit.y+.07*day)*(1.-.5*n.y))*(.35+.9*grain));
+      // Its bark, as crates/flora has torn it: .55 by 1.1 metres a picture.
+      vec2 st=vec2(look.x*16.,look.y/1.1);
+      vec3 n=normalize(skin),face=n;
+      // Around the stem and up it. On a root that is across and along.
+      vec2 du=dFdx(st),dv=dFdy(st);
+      float turn=du.x*dv.y-dv.x*du.y<0.?-1.:1.;
+      vec3 across=(dp*dv.y-dq*du.y)*turn,along=(dq*du.x-dp*dv.x)*turn;
+      across-=n*dot(n,across);along-=n*dot(n,along);
+      across*=inversesqrt(max(1e-20,dot(across,across)));along*=inversesqrt(max(1e-20,dot(along,along)));
+      vec4 field=texture(bark,vec3(st,floor(family+.5)));
+      vec2 tilt=field.xy*2.-1.;
+      n=normalize(n*sqrt(max(.04,1.-dot(tilt,tilt)))+across*tilt.x+along*tilt.y);
+      float open=field.z,age=field.w;
+      vec3 fresh,old;
+      woodTones(family,look.w,fresh,old);
+      // No two trunks are as old, and none is one colour all over.
+      vec3 skinTone=mix(fresh,old,clamp(age+.18*(tone.x-.5),0.,1.))*(.84+.26*tone.x);
+      // Moss where it stays damp: low, on what looks up, and in the cracks.
+      float moss=look.z>1.5?smoothstep(.30,.95,1.05-6.5*look.w+.55*face.y-.55*open+.35*(age-.5)+.30*(tone.y-.5)):0.;
+      skinTone=mix(skinTone,vec3(.055,.082,.022)*(.75+.5*age),.78*moss);
+      n=normalize(mix(n,face,.45*moss));
+      vec2 spots=throughTrees(ray+cameraPosition+face*.04,.14,.10);
+      // A crack is in its own shade before the stem is.
+      float grazing=smoothstep(.0,.55,dot(face,light)+.9*open-.35);
+      float direct=max(0.,dot(n,light))*mix(grazing,1.,open)*mix(lit.x,spots.x,spots.y)*day;
+      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.72,.44)*(.16*lit.x*day+.36*lit.y+.07*day)*(1.-.5*n.y))*(.18+.98*open*open));
     }else{
       vec2 st=look.xy;
       vec2 du=dFdx(st),dv=dFdy(st);
@@ -234,7 +248,7 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
   }
   #endif`;
 
-const stride=16;
+const stride=16,own=21;
 
 // The picture atlas, the active site and a site being prepared all use
 // the same immutable trees. Keep their packed vertices with that library.
@@ -328,6 +342,8 @@ function profile(source,tree){
       high=Math.max(high,y+dy);
       r2=Math.max(r2,x*x+z*z);
     }
+    // On a slope the roots go up and down with it.
+    if(!first){const steep=.7*tree.foot.skins[0].size;low-=steep;high+=steep;}
     runs.push({low:low/tree.height,high:high/tree.height,radius:Math.sqrt(r2)/tree.height,end,spray});
     first=end;
   }
@@ -414,10 +430,14 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     geometry.setIndex(from.index);
     if(cast)geometry.setDrawRange(0,drawEnd(source,shaded[tree.family]));
     for(const [name,attribute] of Object.entries(from.attributes))geometry.setAttribute(name,attribute);
-    const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*most),stride,1);
+    const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(own*most),own,1);
     buffer.setUsage(THREE.DynamicDrawUsage);
     ['root','shape','trait','crown'].forEach((name,i)=>geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,4*i)));
-    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:{FULL:full[tree.family].toFixed(1),SHADED:shaded[tree.family].toFixed(2),...(cast?{CAST:1}:level?{}:{NEAR:1})},side:THREE.DoubleSide,alphaToCoverage:!cast,
+    geometry.setAttribute('lie',new THREE.InterleavedBufferAttribute(buffer,2,stride));
+    geometry.setAttribute('bend',new THREE.InterleavedBufferAttribute(buffer,3,stride+2));
+    // What stands in the middle of its crown sees a tree of the second
+    // level too, and its leaves one by one: see `reach`.
+    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:{FULL:full[tree.family].toFixed(1),SHADED:shaded[tree.family].toFixed(2),...(cast?{CAST:1}:level>1?{}:{NEAR:1})},side:THREE.DoubleSide,alphaToCoverage:!cast,
       uniforms:{...shared,box:{value:new THREE.Vector2(tree.size,tree.height)},family:{value:tree.family}}});
     if(cast)for(const name of Object.keys(shadows??{}))delete material.uniforms[name];
     const mesh=new THREE.Mesh(geometry,material);
@@ -488,6 +508,24 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   const clear=around?createClearance(trees,{height:around.height,
     find:(x,z,r,visit)=>around.find(x,z,r,(data,i)=>visit(data,i,formOf(data,i)))}):null;
   let turn=1,frame=0;
+  // The ground that its roots lie on: how steep it is and how it bends,
+  // from sixteen places as far out as they go. Where it falls away from
+  // that, all of them go down: no root ends in the air.
+  const flat=new Float32Array(own-stride);
+  function lies(data,i){
+    if(!around?.height)return flat;
+    const [x,y,z]=[data[i],data[i+1],data[i+2]],{reach}=trunkFoot(data,i,formOf(data,i)),out=new Float32Array(own-stride);
+    const whole=new Float64Array(out.length),probes=[];
+    for(let k=0;k<16;k++){
+      const a=Math.PI/4*(k>>1),r=reach*(k&1?.9:.5),u=r*Math.cos(a),v=r*Math.sin(a),up=around.height(x+u,z+v)-y;
+      const form=[u,v,u*u+v*v,u*u-v*v,u*v];
+      form.forEach((f,j)=>{out[j]+=f*up;whole[j]+=f*f;});
+      probes.push([form,up]);
+    }
+    for(let j=0;j<out.length;j++)out[j]/=whole[j];
+    out[2]-=Math.max(0,...probes.map(([form,up])=>(form.reduce((sum,f,j)=>sum+f*out[j],-up)-.01)/form[2]));
+    return out;
+  }
   function room(id,data,i){
     let tree=known.get(id);
     if(!tree){
@@ -496,7 +534,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       // a teleport or disabled workers) still runs the identical solver.
       const bits=primed.has(id)?primed.get(id):clear?.(data,i,formOf(data,i))??null;
       primed.delete(id);
-      known.set(id,tree={bits,row:0,frame:0});
+      known.set(id,tree={bits,row:0,frame:0,lie:lies(data,i)});
     }
     if(!tree.bits)return tree;
     if(!tree.row){
@@ -517,16 +555,17 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   }
   function put(b,id,data,i,opacity){
     if(b.count>=b.capacity)return false;
-    const slot=b.count++,o=stride*slot,target=b.buffer.array;
+    const slot=b.count++,o=own*slot,target=b.buffer.array;
     // A cut row may be recycled while the tree is hidden. Refresh its
     // lease on every visit, even for an otherwise unchanged shadow.
-    const row=room(id,data,i).row;
+    const {row,lie}=room(id,data,i);
     if(b.slots[slot]!==id){
       b.slots[slot]=id;
       for(let j=0;j<stride;j++)target[o+j]=data[i+j];
       target[o+7]=opacity;
       target[o+15]=row;
-      b.writes.mark(o,o+stride);
+      target.set(lie,o+stride);
+      b.writes.mark(o,o+own);
     }else{
       if(target[o+7]!==Math.fround(opacity)){
         target[o+7]=opacity;
@@ -570,7 +609,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       // The shader measures from half height without observer LOD bias.
       const d=eye?Math.sqrt((eye.x-data[i])**2+(eye.y-data[i+1]-.5*data[i+3])**2+(eye.z-data[i+2])**2):0;
       if(b.count+b.skipped>=b.capacity)return false;
-      const end=frustum?visibleEnd(profile(b.source,trees[form]),data,i,frustum,.00091*d/focal):b.source.index.count;
+      const end=frustum?visibleEnd(profile(b.source,trees[form]),data,i,frustum,.00091*(d+data[i+3])/focal):b.source.index.count;
       if(!end){
         // Reserve the same LOD slot without uploading a hidden instance.
         // Nearby shoot selection still runs independently.

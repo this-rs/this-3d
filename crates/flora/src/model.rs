@@ -1,0 +1,378 @@
+//! A grown tree as triangles that any renderer can draw: its wood with its roots, and its twigs as pictures of what stands on them ([`crate::twig`]).
+//!
+//! Nadir makes its own from the lines and the sprays that [`crate::pack`] writes, for its shaders know more of a leaf than a common one does. What is here is for
+//! everything else: a file ([`crate::glb`]), a game, a scene of the engine.
+
+use crate::grow::Tree;
+use crate::light::Canopy;
+use crate::root::flares;
+use crate::twig::{BESIDE, CENTRE, END, HANG, SCALE, TALL, WIDE};
+use glam::{Vec2, Vec3};
+use std::f32::consts::TAU;
+
+/// How much of a tree there is to be seen.
+#[derive(Clone, Copy, Debug)]
+pub struct Detail {
+    /// How wide the triangles of its foot are, in radii of the stem. None: no roots, for one that is far away.
+    pub foot: Option<f32>,
+    /// How round its wood is: 1 is as round as beside it.
+    pub round: f32,
+    /// How thick what is drawn of its wood is at least, in metres (radius).
+    pub least: f32,
+    /// How many of its sprays there are at most. Fewer of them are larger, and cover as much.
+    pub sprays: usize,
+    /// Whether a spray hangs down to its sides, or is flat.
+    pub folded: bool,
+}
+/// From beside it to the horizon.
+pub const DETAILS: [Detail; 4] = [
+    Detail {
+        foot: Some(0.24),
+        round: 0.9,
+        least: 0.009,
+        sprays: 12000,
+        folded: true,
+    },
+    Detail {
+        foot: Some(0.45),
+        round: 0.5,
+        least: 0.030,
+        sprays: 2200,
+        folded: false,
+    },
+    Detail {
+        foot: None,
+        round: 0.40,
+        least: 0.060,
+        sprays: 600,
+        folded: false,
+    },
+    Detail {
+        foot: None,
+        round: 0.30,
+        least: 0.120,
+        sprays: 110,
+        folded: false,
+    },
+];
+
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub at: Vec<Vec3>,
+    pub normal: Vec<Vec3>,
+    /// On the wood: pictures of the bark around it, and up it. On the leaves: from the lower left corner of the picture of the twig.
+    pub uv: Vec<Vec2>,
+    /// How much of the sky gets there, from 0 to 1.
+    pub open: Vec<f32>,
+    pub index: Vec<u32>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Model {
+    pub wood: Mesh,
+    pub leaves: Mesh,
+}
+impl Model {
+    pub fn triangles(&self) -> usize {
+        (self.wood.index.len() + self.leaves.index.len()) / 3
+    }
+}
+/// How many metres of a stem a picture of the bark covers, around it and up it.
+pub const BARK: Vec2 = Vec2::new(0.55, 1.10);
+
+/// Family by family (spruce, beech, pine): how much wider than its tuft of leaves the piece of the picture is that a stretch takes, and how much further along its outer
+/// edge is than its middle, for a cut goes between two leaves and not through one.
+const SPREAD: [f32; 3] = [1.28, 1.0, 1.30];
+const RISE: [f32; 3] = [0.72, 0.72, 1.2];
+
+impl Tree {
+    /// `family`: that of its twig ([`crate::twig::twig`]). `seed`: that of its roots.
+    pub fn model(&self, family: usize, seed: u64, detail: &Detail) -> Model {
+        let sprays = self.sprays();
+        let canopy = Canopy::new(
+            0.4,
+            sprays
+                .iter()
+                .map(|s| (s.centre(), 2.0 * s.along.length() * s.across.length())),
+        );
+        let sky = |p: Vec3| {
+            let six = (0..6).map(|k| {
+                Vec3::new(
+                    (k as f32 * TAU / 6.0).cos(),
+                    0.6,
+                    (k as f32 * TAU / 6.0).sin(),
+                )
+                .normalize()
+            });
+            (0.4 * canopy.through(p, Vec3::Y)
+                + 0.1 * six.map(|d| canopy.through(p, d)).sum::<f32>())
+            .powf(0.7)
+        };
+        let mut out = Model::default();
+        self.timber(&mut out.wood, seed, detail, &sky);
+
+        // The middle of the crown, that its leaves look away from: lit, it is one thing and not ten thousand cards.
+        let core = sprays.iter().map(|s| s.centre()).sum::<Vec3>() / sprays.len().max(1) as f32;
+        let kept = (detail.sprays as f32 / sprays.len().max(1) as f32).min(1.0);
+        let grown = kept.sqrt().recip();
+        let mut dice = crate::Dice::new(seed ^ 0x5147);
+        let mesh = &mut out.leaves;
+        for s in sprays.iter().filter(|_| dice.draw() < kept) {
+            let (l, w) = (s.along.length(), s.across.length());
+            let (to, side) = (
+                s.along.normalize_or(Vec3::Y),
+                s.across.normalize_or(Vec3::X),
+            );
+            let up = side.cross(to).normalize_or(Vec3::Y);
+            let up = if up.y < 0.0 { -up } else { up };
+            let ahead = (TALL as f32 - 2.0 - END) / SCALE;
+            let open = sky(s.centre());
+            // One that stands for many is around the middle of what it stands for, and not further out than any of them.
+            let from = s.foot - to * (0.5 * l * (grown - 1.0) * ((grown - 1.4) / 1.6).clamp(0.0, 1.0));
+            // Needles stand all around: two cuts through them. A twig of a spruce is another thing from its side.
+            for cut in 0..if family == 1 { 1 } else { 2 } {
+                let flank = cut == 1 && family == 0;
+                let (across, off) = if cut == 0 { (side, up) } else { (up, side) };
+                let wide = if flank {
+                    (62.0 / SCALE).min(w)
+                } else {
+                    (SPREAD[family] * w).min((CENTRE - 2.0) / SCALE)
+                };
+                let first = mesh.at.len() as u32;
+                let folded = detail.folded && !flank;
+                let columns: &[f32] = if folded {
+                    &[-1.0, 0.0, 1.0]
+                } else {
+                    &[-1.0, 1.0]
+                };
+                for far in [false, true] {
+                    for &x in columns {
+                        let step = if flank {
+                            0.0
+                        } else {
+                            RISE[family] * wide * x.abs() * if folded { 1.0 } else { 0.6 }
+                        };
+                        let ahead = if s.beyond > 0.0 {
+                            step.min(s.beyond)
+                        } else {
+                            ahead
+                        };
+                        let t = if far { l + ahead } else { step.min(l) };
+                        let drop = if flank {
+                            0.0
+                        } else {
+                            -HANG[family] * wide * x.abs()
+                        };
+                        let p = from + grown * (to * t + across * (wide * x) + off * drop);
+                        let away = (p - core).normalize_or(Vec3::Y);
+                        let face = if off.dot(away) < 0.0 { -off } else { off };
+                        mesh.at.push(p);
+                        mesh.normal.push(
+                            (0.62 * away + 0.45 * face + 0.15 * Vec3::Y).normalize_or(Vec3::Y),
+                        );
+                        let middle = if flank { BESIDE } else { CENTRE };
+                        mesh.uv.push(Vec2::new(
+                            (middle + wide * x * SCALE) / WIDE as f32,
+                            (END - (s.beyond + l - t) * SCALE) / TALL as f32,
+                        ));
+                        mesh.open.push(open);
+                    }
+                }
+                let n = columns.len() as u32;
+                for i in first..first + n - 1 {
+                    mesh.index
+                        .extend([i, i + 1, i + n, i + 1, i + n + 1, i + n]);
+                }
+            }
+        }
+        out
+    }
+
+    fn timber(&self, mesh: &mut Mesh, seed: u64, detail: &Detail, sky: &dyn Fn(Vec3) -> f32) {
+        let mut top = f32::MIN;
+        if let Some(cell) = detail.foot {
+            let foot = self.foot(seed);
+            let skin = foot.skin(cell * foot.thick(), 0.25);
+            top = foot.top();
+            let around = tiles(foot.thick());
+            let light = sky(Vec3::Y * 0.5 * top);
+            mesh.uv.extend(
+                skin.bark
+                    .iter()
+                    .map(|b| Vec2::new(b.x * around, b.y / BARK.y)),
+            );
+            mesh.open.extend(skin.open.iter().map(|o| o * light));
+            (mesh.at, mesh.normal, mesh.index) = (skin.at, skin.normal, skin.index);
+        }
+        let stem = self.axes[0].radius(0);
+        for wood in self.wood() {
+            let trunk = wood.axis == 0;
+            let base = wood.line[0].1;
+            if base < detail.least || wood.line.len() < 2 {
+                continue;
+            }
+            let mut line = wood.line.clone();
+            if trunk {
+                // Its foot is there already, and it goes on from inside of that; or it goes into the ground.
+                let from = if detail.foot.is_some() {
+                    top - 0.3 * stem
+                } else {
+                    -0.3
+                };
+                let k = line
+                    .partition_point(|p| p.0.y <= from)
+                    .clamp(1, line.len() - 1);
+                let (a, b) = (line[k - 1], line[k]);
+                let t = (from - a.0.y) / (b.0.y - a.0.y).max(1e-3);
+                line.splice(..k, [(a.0.lerp(b.0, t), a.1 + (b.1 - a.1) * t.max(0.0))]);
+                if detail.foot.is_none() {
+                    line.insert(1, (Vec3::Y * 0.02, stem));
+                    line.insert(2, (Vec3::Y * 1.2 * stem, stem));
+                    line.dedup_by(|b, a| b.0.y <= a.0.y);
+                }
+                line.iter_mut().for_each(|p| {
+                    p.1 *= flares(p.0.y, stem)
+                        * if detail.foot.is_none() {
+                            1.0 + 0.5 * (-p.0.y.max(0.0) / (0.6 * stem)).exp()
+                        } else {
+                            1.0
+                        }
+                });
+            }
+            let sides = ((detail.round * (2.4 + (base * 900.0).sqrt())).round() as u32)
+                .clamp(3, if trunk { 18 } else { 9 });
+            let around = tiles(base);
+            // The bark of what is thin is as much finer. That of a trunk goes on from its foot.
+            let scale = if trunk {
+                1.0
+            } else {
+                (around * BARK.x / (TAU * base)).min(4.0)
+            };
+            let mut side = Vec3::X;
+            let mut run = if trunk { line[0].0.y } else { 0.0 };
+            for (k, &(p, r)) in line.iter().enumerate() {
+                let (a, b) = (
+                    line[k.saturating_sub(1)].0,
+                    line[(k + 1).min(line.len() - 1)].0,
+                );
+                let d = (b - a).normalize_or(Vec3::Y);
+                side = side
+                    .reject_from_normalized(d)
+                    .normalize_or(d.any_orthonormal_vector());
+                let up = d.cross(side);
+                if k > 0 {
+                    run += p.distance(line[k - 1].0);
+                }
+                let light = sky(p);
+                let ring = mesh.at.len() as u32;
+                for i in 0..=sides {
+                    let (s, c) = (TAU * i as f32 / sides as f32).sin_cos();
+                    let n = side * c + up * s;
+                    mesh.at.push(p + n * r);
+                    mesh.normal.push(n);
+                    mesh.uv.push(Vec2::new(
+                        i as f32 / sides as f32 * around,
+                        run * scale / BARK.y,
+                    ));
+                    mesh.open.push(light);
+                    if k > 0 && i < sides {
+                        let (q, o) = (ring + i, ring + i - sides - 1);
+                        mesh.index.extend([o, o + 1, q, o + 1, q + 1, q]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How many pictures of the bark go around something that thick.
+fn tiles(r: f32) -> f32 {
+    (TAU * r / BARK.x).round().max(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stand::stand;
+
+    /// Every level is a sound mesh, much lighter than the one before it, as tall and as wide.
+    #[test]
+    fn four_levels_of_one_tree() {
+        for which in [3, 10, 16] {
+            let one = &stand()[which];
+            let tree = one.grown();
+            let mut last = usize::MAX;
+            let (mut size, mut leafy) = (Vec2::ZERO, 0.0f32);
+            for (level, detail) in DETAILS.iter().enumerate() {
+                let model = tree.model(one.family, one.seed, detail);
+                assert!(
+                    model.triangles() * 2 < last,
+                    "level {level}: {} triangles after {last}",
+                    model.triangles()
+                );
+                last = model.triangles();
+                for mesh in [&model.wood, &model.leaves] {
+                    let n = mesh.at.len();
+                    assert!(n > 0 && [mesh.normal.len(), mesh.uv.len(), mesh.open.len()] == [n; 3]);
+                    assert!(mesh.index.iter().all(|&i| (i as usize) < n));
+                    assert!(mesh.normal.iter().all(|v| (v.length() - 1.0).abs() < 1e-3));
+                    assert!(mesh.open.iter().all(|o| (0.0..=1.0).contains(o)));
+                }
+                assert!(
+                    model
+                        .leaves
+                        .uv
+                        .iter()
+                        .all(|v| v.min_element() > -1e-3 && v.max_element() < 1.001)
+                );
+                let tall = model.leaves.at.iter().map(|p| p.y).fold(0.0, f32::max);
+                let wide = model
+                    .leaves
+                    .at
+                    .iter()
+                    .map(|p| p.x.hypot(p.z))
+                    .fold(0.0, f32::max);
+                // Fewer sprays, and larger ones: they cover as much.
+                let area: f32 = (model.leaves.index.chunks(3))
+                    .map(|t| {
+                        let [a, b, c] = [t[0], t[1], t[2]].map(|i| model.leaves.at[i as usize]);
+                        0.5 * (b - a).cross(c - a).length()
+                    })
+                    .sum();
+                if level == 0 {
+                    size = Vec2::new(tall, wide);
+                    leafy = area;
+                }
+                assert!(
+                    (0.7..1.4).contains(&(area / leafy)),
+                    "level {level}: {area} m² of leaves, and {leafy} beside it"
+                );
+                assert!(
+                    (tall / size.x - 1.0).abs() < if level < 3 { 0.10 } else { 0.18 } && (wide / size.y - 1.0).abs() < 0.35,
+                    "level {level}: {tall} by {wide}, and {size}"
+                );
+            }
+            assert!(last < 900, "{last} triangles on the horizon");
+        }
+    }
+
+    /// Triangles of the wood look out of it.
+    #[test]
+    fn the_wood_looks_outwards() {
+        let one = &stand()[11];
+        let wood = one.grown().model(one.family, one.seed, &DETAILS[1]).wood;
+        let wrong = (wood.index.chunks(3))
+            .filter(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| wood.at[i as usize]);
+                let n = wood.normal[t[0] as usize]
+                    + wood.normal[t[1] as usize]
+                    + wood.normal[t[2] as usize];
+                (b - a).cross(c - a).dot(n) < 0.0
+            })
+            .count();
+        assert!(
+            wrong * 100 < wood.index.len() / 3,
+            "{wrong} of {}",
+            wood.index.len() / 3
+        );
+    }
+}
