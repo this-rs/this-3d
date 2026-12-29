@@ -101,6 +101,8 @@ test('only an annotated mouth with its aperture and tissue data overrides standa
   const shader=compile(m,ShaderLib.standard);
   equal(shader.uniforms.lipOpening,field.lipOpening);
   match(shader.vertexShader,/oralKind=_kind/);
+  match(shader.vertexShader,/oralFrame\*=mat3\(skinMatrix\)/);
+  match(shader.fragmentShader,/length\(intercept\)/);
   match(shader.fragmentShader,/faceSun\(n,light.direction\)/);
   match(shader.fragmentShader,/indirectDiffuse\*=aperture/);
 });

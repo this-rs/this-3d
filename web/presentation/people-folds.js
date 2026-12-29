@@ -96,12 +96,12 @@ float expressionHeight(vec2 p,float warp,float varied){
     float crow=smoothstep(6.,22.,r)*(1.-smoothstep(34.,82.,r))*bell((a-.12)/.77);
     float t=2.2*a+.43*warp+.22*sin(.092*r+a*1.6)+.5;
     float activity=skinBrow.z+1.07*age+.045;
-    h+=.19*activity*crow*pleat(t,.135);
+    h+=.137*activity*crow*pleat(t,.173);
     // Distinct curved lower lid and tear trough, with different
     // endpoints. Closely repeating parallel lines alias in direct sun.
     float u=q.x-365.;
     float below=y-328.+.004*u*u+warp*3.;
-    h+=(.13+activity)*(.097*bell((u+2.)/55.)*furrow(below/3.6)
+    h+=(.13+activity)*(.074*bell((u+2.)/55.)*furrow(below/3.6)
        +.066*bell((u+19.)/36.)*furrow((below-12.+.08*u+3.*varied)/3.2));
     h+=.18*age*bell((u-9.)/56.)*furrow((y-357.+.006*u*u+3.*warp)/6.7);
   }
@@ -196,7 +196,8 @@ if(nearSkin>0.){
     pore=(1.-smoothstep(.02,.29,r))*h.z*fineSkin;
   }
 }
-float micro=relief+(.022+.021*ageSkin)*grain-(.051+.025*ageSkin)*pore;
+// Average micro-slopes across the epidermal scattering footprint.
+float micro=.75*relief+(.022+.021*ageSkin)*grain-(.051+.025*ageSkin)*pore;
 // Derive a surface gradient in view space, including the broad displacement
 // already applied to the vertices. Clamp slopes at silhouettes and UV cuts.
 vec3 base=nonPerturbedNormal;

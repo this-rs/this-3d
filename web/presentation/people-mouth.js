@@ -3,10 +3,9 @@ import {faceSunGLSL} from './people-sun.js';
 // People living_mouth in crates/people/gpu/surface.wgsl. The GLB carries
 // an estimate of the open mouth's visible hemisphere in COLOR_0.w.
 // It is occlusion data, not translucency. _KIND is mouth::Matter.
-const mouthLight=faceSunGLSL+/* glsl */`
+const oralVaryings='varying vec3 oralPoint,oralForward,oralUp; varying float oralKind;\n';
+const mouthLight=oralVaryings+faceSunGLSL+/* glsl */`
 uniform float lipOpening;
-varying vec3 oralPoint;
-varying float oralKind;
 float oralGrain(vec2 p){
   vec3 h=fract(p.xyx*vec3(.1031,.11369,.13787));
   h+=dot(h,h.yzx+19.19);
@@ -15,7 +14,19 @@ float oralGrain(vec2 p){
 void mouthDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial m,inout ReflectedLight lit){
   // The actual moving lips decide whether a ray reaches this tooth.
   // Never apply the diffuse cavity approximation to an unblocked sun ray.
+  vec3 l=light.direction;
   light.color*=faceSun(n,light.direction).rgb;
+  // A shop window or a lamp has no head-space sun map. Estimate whether
+  // its ray can exit the mouth through the lip ellipse. Near incisors
+  // admit a wider cone than the deep lining. Dimensions are millimetres.
+  if(faceBlend<=0.||dot(l,mat3(viewMatrix)*faceDirectionWorld)<.99999){
+    vec3 forward=normalize(oralForward),up=normalize(oralUp);
+    float facing=dot(l,forward);
+    float depth=max(4.,111.-oralPoint.z);
+    vec2 ray=vec2(dot(l,cross(up,forward)),dot(l,up))*depth/max(facing,.045);
+    vec2 intercept=(ray+vec2(oralPoint.x,0.))/vec2(18.,.38+14.*lipOpening);
+    light.color*=smoothstep(.06,.27,facing)*(1.-smoothstep(.64,1.18,length(intercept)));
+  }
   RE_Direct_Physical(light,p,n,v,cc,m,lit);
 }
 #undef RE_Direct
@@ -50,10 +61,17 @@ normal=normalize(normal-(dFdx(relief)*sx+dFdy(relief)*sy)*sign(det)/max(1.e-6,ab
 export function dressMouth(material,field){
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,field);
-    shader.vertexShader='attribute float _kind; varying vec3 oralPoint; varying float oralKind;\n'+
+    shader.vertexShader=oralVaryings+'attribute float _kind;\n'+
       shader.vertexShader.replace('#include <begin_vertex>',`$&
         oralPoint=position*1000.;
-        oralKind=_kind;`);
+        oralKind=_kind;`)
+        .replace('#include <skinnormal_vertex>',`$&
+          mat3 oralFrame=normalMatrix;
+          #ifdef USE_SKINNING
+            oralFrame*=mat3(skinMatrix);
+          #endif
+          oralUp=oralFrame[1];
+          oralForward=oralFrame[2];`);
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <lights_physical_pars_fragment>','$&\n'+mouthLight)
       .replace('#include <normal_fragment_maps>','$&\n'+surface)

@@ -58,7 +58,10 @@ export function createGaze(root,rest){
       const {weights,index}=entry;
       entry.raw=weights[index];
       const closure=MathUtils.clamp(entry.raw+held*(base?.[index]??0),0,1);
-      const follow=MathUtils.clamp(.145+1.15*lower,.055,.28);
+      // The held smile already raises the lower lid. A second resting
+      // closure here would make the pupil disappear behind the lashes.
+      const posed=MathUtils.smoothstep(entry.raw,.04,.22)*held;
+      const follow=MathUtils.clamp(.145-.123*posed+1.15*lower,.012,.28);
       lid.value=weights[index]=closure+(1-closure)*follow;
     }
     // A linear morph travels along a chord of the eyeball. Allow for the
