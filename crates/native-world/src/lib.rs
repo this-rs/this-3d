@@ -19,6 +19,8 @@ mod surfaces;
 mod tiles;
 mod wrenches;
 use actors::Walker;
+/// The upright capsule owned by a host. Existing actor implementation, not a second solver.
+pub use actors::{Motion as ActorMotion, Walker as ActorWalker};
 use convex::{Form, V};
 use fields::Fields;
 use hold::{Hold, settle};
@@ -48,6 +50,95 @@ impl std::error::Error for Error {}
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error(msg.into())
+}
+
+// Host collision queries must already be fresh. Reject inconsistent public handles
+// and dimensions before entering the internal mover.
+fn admit_actor_walkers(
+    physics: &PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+) -> Result<(), Error> {
+    if index >= walkers.len() || walkers.len() > 128 {
+        return Err(invalid("Invalid actor index or count"));
+    }
+    let (mut bodies, mut colliders) = (BTreeSet::new(), BTreeSet::new());
+    for w in walkers {
+        let body = physics
+            .bodies
+            .get(w.body)
+            .ok_or_else(|| invalid("Stale actor body"))?;
+        let collider = physics
+            .colliders
+            .get(w.collider)
+            .ok_or_else(|| invalid("Stale actor collider"))?;
+        let TypedShape::Capsule(capsule) = collider.shape().as_typed_shape() else {
+            return Err(invalid("Actor must be an upright capsule"));
+        };
+        let local = collider
+            .position_wrt_parent()
+            .ok_or_else(|| invalid("Actor needs a body"))?;
+        let half = capsule.half_height();
+        let a = capsule.segment.a;
+        let b = capsule.segment.b;
+        if !bodies.insert(w.body.into_raw_parts())
+            || !colliders.insert(w.collider.into_raw_parts())
+            || collider.parent() != Some(w.body)
+            || collider.is_sensor()
+            || !collider.is_enabled()
+            || body.body_type() != RigidBodyType::KinematicPositionBased
+            || !body.is_enabled()
+            || body.position().rotation != Rotation::IDENTITY
+            || local.translation != Vector::ZERO
+            || local.rotation != Rotation::IDENTITY
+            || !body.translation().is_finite()
+            || !w.radius.is_finite()
+            || !w.height.is_finite()
+            || !half.is_finite()
+            || !capsule.radius.is_finite()
+            || half < 0.
+            || !(a == Vector::new(0., -half, 0.) && b == Vector::new(0., half, 0.)
+                || b == Vector::new(0., -half, 0.) && a == Vector::new(0., half, 0.))
+            || w.radius <= 0.
+            || (w.radius - f64::from(capsule.radius)).abs() > 1e-6
+            || (w.height - (0.02 + f64::from(half) + w.radius)).abs() > 1e-6
+        {
+            return Err(invalid("Inconsistent actor handles, shape or pose"));
+        }
+    }
+    Ok(())
+}
+
+/// Resolve one actor's displacement for one 1/60s tick using the native conformance
+/// controller. The host refreshes queries and subsequently steps physics. Other
+/// listed walkers are actors, not platforms. Do not add platform displacement twice.
+pub fn advance_actor(
+    physics: &mut PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+    asked: [f64; 3],
+) -> Result<ActorMotion, Error> {
+    admit_actor_walkers(physics, walkers, index)?;
+    let dt = f64::from(physics.integration_parameters.dt);
+    if !dt.is_finite()
+        || (dt - 1. / 60.).abs() > 1e-8
+        || !asked.iter().all(|v| v.is_finite())
+        || convex::hypot(&asked) > LINEAR_VELOCITY_LIMIT / 60. + 1e-6
+    {
+        return Err(invalid("Invalid actor displacement for one tick"));
+    }
+    Ok(actors::advance(physics, walkers, index, asked))
+}
+
+/// Query current committed support without moving the actor or stepping time.
+/// The host must have refreshed its collision queries.
+pub fn actor_is_supported(
+    physics: &PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+) -> Result<bool, Error> {
+    admit_actor_walkers(physics, walkers, index)?;
+    Ok(actors::is_supported(physics, walkers, index))
 }
 
 #[derive(Deserialize)]
