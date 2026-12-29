@@ -4,6 +4,7 @@ import {buildRings,stride} from '../../presentation/planet-rings.js';
 import {refineTerrain} from '../../src/terrain-refine.js';
 import {bakeTerrainLight,bakeTerrainNormals} from '../../src/terrain-light.js';
 import {bakeWaterDepth} from '../../src/water-depth.js';
+import {groundForm} from './ground-form.js';
 import {grid,elevation} from './site.js';
 import {solveSurfaceRunoff} from '../../presentation/planet-runoff.js';
 import {encodeDrainage} from './drainage.js';
@@ -161,7 +162,8 @@ export function terrainJob(job,origin,sun,onGround,{transfer=false}={}) {
   if(job==='relief')return {normal:reliefNormals(origin.relief)};
   if(job==='light')return {light:terrainLight(origin.relief,sun)};
   if(job!=='mesh')throw new Error('Unknown terrain job '+job);
-  const source=buildRings({...grid,height:origin.height,reuseKnots:true});
+  const source=buildRings({...grid,height:origin.height,reuseKnots:true,
+    relief:origin.basis?groundForm(origin):undefined});
   const data=refineRelief(source,origin.height,shore);
   if(onGround)onGround(nearGround(data));
   const indices=new Uint32Array(data.annuli.length+data.coreLength);

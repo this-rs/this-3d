@@ -101,7 +101,11 @@ function propel(pose,depth,ux,uz,amount,effort,dt) {
   const drag=.5*1000*.85*area; // freshwater, quadratic drag in kg/m
   // Braced steps shorten as water rises, especially when trying to run.
   // The foot controller hands thrust over to the arms as support falls.
-  const walk=walkSpeed/(1+1.65*depth)+effort*(runSpeed-walkSpeed)/(1+3.75*depth)**1.5;
+  // The leading foot can slice through ankle-deep water while the
+  // runner is still pushing off dry sand. Apply drag immediately, but
+  // shorten the stride progressively as the lower leg enters the water.
+  const brace=depth*smooth(.03,.38,depth);
+  const walk=walkSpeed/(1+1.65*brace)+effort*(runSpeed-walkSpeed)/(1+3.75*brace)**1.5;
   const traction=mass*(17-7*reach);
   const pace=amount*(1.18+.72*effort);
   // Calibrate the stroke to a streamlined 0.1 m² swimmer. A larger area
@@ -220,7 +224,7 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
         const floor=height(pose.x,pose.z);
         if(!Number.isFinite(floor)){resetMotion(pose);break;}
         const vx=pose.vx,vz=pose.vz;
-        propel(pose,Math.max(0,-floor),ux,uz,Math.min(1,amount),effort,dt);
+        propel(pose,Math.max(0,(pose.hydro?.wave??0)-floor),ux,uz,Math.min(1,amount),effort,dt);
         if(!amount&&Math.hypot(pose.vx,pose.vz)<.028){pose.vx=pose.vz=0;break;}
         step(pose,(vx+pose.vx)*dt*.5,(vz+pose.vz)*dt*.5,dt,true);
       }

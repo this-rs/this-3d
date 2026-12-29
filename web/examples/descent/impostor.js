@@ -16,12 +16,16 @@ export const pictures=views*2;
 const project=/* glsl */`
   attribute vec4 local,leaf,beam,glow;
   attribute float rank;
+  varying float phase;
   uniform vec4 box;
   uniform vec2 turn;
   varying vec4 look,sides;
   varying vec3 ray,skin,above;
   void main(){
     float kind=floor(local.w*4.+.5);
+    // Constant over a spray and across both light passes. Adjacent
+    // whorls must not all leave the same holes in the sample mask.
+    phase=floor(16.*fract(rank*233.));
     vec3 at=(position-vec3(.5,box.z,.5))*box.x+local.xyz*1.5;
     float run=(leaf.y*65280.+leaf.w*255.)/65535.;
     look=vec4(leaf.x,kind<.5?run:run*40./2.6,kind,at.y/box.y);
@@ -34,6 +38,7 @@ const project=/* glsl */`
     sky=glow.w;
   }`.replace('varying vec4 look,sides;','varying vec4 look,sides;\n  varying float sky;');
 const measure=/* glsl */`
+  varying float phase;
   uniform highp sampler2DArray foliar;
   uniform sampler2D bark;
   uniform vec2 turn;
@@ -65,12 +70,20 @@ const measure=/* glsl */`
       shade=.45+1.1*texture(bark,vec2(look.x*16.,look.y)).a;
     }else{
       vec4 field=texture(foliar,vec3(look.xy,family));
-      if(field.a<.5)discard;
+      // Resolve thin needles over the sixteen supersamples of a picture
+      // texel. Both light layers must keep exactly the same fragments.
+      vec2 cell=mod(floor(gl_FragCoord.xy),4.);
+      float sampleAt=(mod(mod(cell.x+cell.y,4.)*4.+cell.y+phase,16.)+.5)/16.;
+      if(field.a<sampleAt)discard;
       normal=cross(dp,dq);
       normal*=inversesqrt(max(dot(normal,normal),1e-20));
-      thin=family==1.?1.:.45;
-      shade=.74+.52*field.b/field.a;
-      wood=1.-smoothstep(.10,.18,field.b/field.a);
+      float tissue=field.b/field.a;
+      wood=1.-smoothstep(.10,.18,tissue);
+      float young=smoothstep(.40,.92,tissue);
+      // The tree is lit again at display time with the mean leaf colour.
+      // Keep relative transmission and brightness of the growing tips.
+      thin=(family==1.?1.:mix(.43,.75,young*young))*(1.-wood);
+      shade=family==1.?.74+.52*tissue:mix(.75,1.52,young*young);
     }
     if(dot(normal,eye)<0.)normal=-normal;
     gl_FragColor=second<.5

@@ -210,3 +210,44 @@ test('the shore requests only the missing normal inflow and carries tangential m
   const resting=draw(0);
   ok(draw(.02)<resting&&draw(-.02)>resting);
 });
+
+test('a sole lowers the sand, preserves the column and lets neighbouring water fill it',t=>{
+  let hollow=0;
+  const x=-3.5*dx,z=.5*dx;
+  const groundAt=(a,b)=>.16*a-(Math.hypot(a-x,b-z)<dx*.6?hollow:0);
+  const shore=createShore({groundAt,lake:{height:()=>0},size,dx});
+  t.after(()=>shore.dispose());
+  equal(shore.sample(x,z),undefined);
+  shore.update(0,0,0,true);
+  equal(shore.sample(-.7,0),undefined);
+  equal(shore.sample(2,0),undefined);
+  equal(shore.sample(.25,0).waterDepth,0);
+  const before=shore.sample(x,z);
+  ok(Math.abs(before.wave)<1e-6&&before.waterDepth>0);
+  hollow=.019;
+  shore.refreshBed(x,z);
+  const lower=shore.sample(x,z);
+  equal(lower.waterDepth,before.waterDepth);
+  ok(Math.abs(lower.wave+hollow)<1e-6);
+  shore.update(0,0,1/60,true);
+  const fill=shore.sample(x,z);
+  ok(fill.vertical>0&&fill.waterDepth>before.waterDepth);
+  ok(shore.sample(x-dx,z).currentX>0);
+  ok(shore.sample(x+dx,z).currentX<0);
+  shore.update(0,0,1/60,false);
+  equal(shore.sample(x,z),undefined);
+});
+
+test('overlapping contacts never displace a shallow column twice',t=>{
+  function draw(count){
+    const shore=createShore({groundAt:x=>.16*x,lake:{height:()=>0},size,dx});
+    t.after(()=>shore.dispose());
+    const p={x:-.27,y:0,z:.03};
+    shore.update(0,0,0,true,Array(count).fill(p));
+    shore.update(0,0,1/60,true,Array(count).fill(p));
+    return shore.uniforms.shoreWater.value.image.data;
+  }
+  const dry=draw(0),one=draw(1);
+  ok(one.some((v,i)=>v!==dry[i]));
+  deepEqual(draw(2),one);
+});

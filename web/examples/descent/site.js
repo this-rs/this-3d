@@ -1,3 +1,5 @@
+import {districtSite} from './district-site.js';
+import {floodplain} from '../../presentation/alluvial-valley.js';
 import {planetKernel} from './planet-kernel.js';
 import {selectRings,smooth} from '../../presentation/planet-rings.js';
 import {radius} from './planet-cell.js';
@@ -163,12 +165,16 @@ export function elevation(x,z) {
     shore=mix(bank,mound,dry);
   }
   const grit=.14*noise(x*.42+8,z*.37-9)+.038*noise(z*1.65,x*1.45)+.011*noise(x*5.7,z*6.8);
-  return mix(shore+grit,valley,smooth((r-280)/1070));
+  return floodplain(x,z,mix(shore+grit,valley,smooth((r-280)/1070)),noise);
 }
 
 const ground=elevation(0,0);
 
 // One meandering centreline for the material, meadow and footpath.
 export function trailDistance(x,z) {
-  return Math.abs(x+.05*z+.67*Math.sin(.22*z)+.27*Math.sin(.56*z+.23)+.08*Math.sin(1.34*z));
+  const bend=.05*z+.67*Math.sin(.22*z)+.27*Math.sin(.56*z+.23)+.08*Math.sin(1.34*z);
+  // A worn turnout at the head of the avenue. All meadow, material and
+  // footing queries use the same centreline and widening.
+  const approach=districtSite?smooth((z-9)/20):0;
+  return Math.abs(x+bend*(1-approach))/(1+1.6*approach*approach);
 }

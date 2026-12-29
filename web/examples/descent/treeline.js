@@ -66,7 +66,7 @@ function indexStand(all){
   return {boxes,starts,crowns,grid:{offsets,indices,width,height,i0,j0,peak}};
 }
 
-function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
+export function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
   const mapSite=forest.origin&&createPlacement(forest.origin);
   const records=new Map(),smooth=THREE.MathUtils.smoothstep;
   // A diameter of N cells can touch N+1 cells on either axis. Limit
@@ -200,17 +200,22 @@ function planetStand(sun,origin,height){
   // centre: a camera crossing a tile must find exactly the same trees.
   mapSite.woods(20,4320,341639,(p,rand,seed)=>{
     if(p.sign>0&&Math.abs(p.u)<448&&p.v>-421&&p.v<361)return;
-    if(!place(p,rand)||p.sign<0)return;
-    // Dense woods on the slopes around the inlet. Each dispersal
-    // site has its own independent seed shadow, even at the edge
-    // of the current draw window or behind a collapsed ridge.
-    const density=1-smooth(Math.hypot(p.u,p.v),3450,4620);
-    if(!density)return;
-    const scatter=randomStream(seed^139711);
-    const count=Math.floor(density*(12+13*scatter()));
+    // Outside the historic inlet, redistribute a quarter of the
+    // isolated seed sources into small groups. At full recruitment
+    // the budget is .75 + .2 * 2 = 1.15 roots per original candidate.
+    // The draw belongs to the cell, independent of the viewing window.
+    const density=p.sign>0?1-smooth(Math.hypot(p.u,p.v),3450,4620):0;
+    const scatter=randomStream(seed^139711),draw=scatter();
+    if(draw<.25*(1-density)||!place(p,rand))return;
+    const group=draw>.8?2:0;
+    const count=Math.floor((1-density)*group+density*(12+13*draw));
+    const turn=density?0:2*Math.PI*scatter();
     for(let i=0;i<count;i++){
-      const angle=2*Math.PI*scatter(),r=2+15*Math.sqrt(scatter());
-      const q=mapSite.project(p.u+r*Math.cos(angle),p.v+r*Math.sin(angle));
+      // Whorl with jitter. Convert ground metres to chart units *before*
+      // crossing the seam. The visit margin of 20 m covers every child.
+      const angle=density?2*Math.PI*scatter():turn+i*2.39996323+.8*(scatter()-.5);
+      const r=density?2+15*Math.sqrt(scatter()):(4+6*Math.sqrt(scatter()))/p.k;
+      const q=mapSite.project(p.u+r*Math.cos(angle),p.v+r*Math.sin(angle),p.sign);
       place(q,randomStream(seed^Math.imul(i+1,95237)));
     }
   });

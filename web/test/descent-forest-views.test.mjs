@@ -5,19 +5,46 @@ import {forestSun,forestViews} from '../examples/descent/forest-views.js';
 import {sceneStart} from '../examples/descent/scene-start.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {projectSun,solarDirection} from '../src/solar-position.js';
+import {gpuTour,tourRoute} from '../examples/descent/gpu-tour.js';
 
 function elevation({lat,lon},{solarHour,solarDay}){
   const sun=solarDirection(solarHour,solarDay);
   return Math.asin(projectSun(worldFrame(lat,lon).basis,sun)[1])*180/Math.PI;
 }
 
-test('the forest menu reaches each ground camera in daylight, with low sun for the valleys',()=>{
+test('GPU zoom routes approach the same crown and crossing twice with the eye in motion',()=>{
+  for(const [name,site,limit] of [['bois','#epicea',.778],['bourg','#bourg',.785]]){
+    const route=tourRoute('#mesure-'+name),start=sceneStart(site);
+    equal(route.scene,site);
+    const path=[];
+    let loading=true;
+    const draw=gpuTour({waiting:()=>loading,draw:(p,look)=>path.push({p,...look})},route);
+    equal(draw(0),undefined);
+    equal(path.length,0);
+    loading=false;
+    for(let i=0;i<=600;i++)equal(draw(i/60),0);
+    for(const i of [0,300,600]){
+      equal(path[i].p,start.progress);
+      equal(path[i].yaw,start.yaw);
+      equal(path[i].pitch,start.pitch);
+      equal(path[i].time,i/60);
+    }
+    for(const i of [150,450])ok(Math.abs(path[i].p-limit)<1e-8);
+    for(let i=1;i<path.length;i++){
+      ok(Math.abs(path[i].p-path[i-1].p)<.003);
+      equal(path[i].x,start.x);
+      equal(path[i].z,start.z);
+    }
+  }
+});
+
+test('the forest menu reaches each camera in daylight, with low sun for the valleys',()=>{
   const html=readFileSync(new URL('../examples/descent/index.html',import.meta.url),'utf8');
   const menu=html.split('<select id="forest-site"')[1].split('</select>')[0];
   const hashes=Array.from(menu.matchAll(/value="(#[a-z]+)"/g),m=>m[1]);
   deepEqual(hashes.sort(),[...forestViews.keys()].sort());
   for(const hash of hashes){
-    equal(sceneStart(hash).progress,1,hash);
+    equal(sceneStart(hash).progress,hash==='#bourg'?.725:1,hash);
     const angle=elevation(forestViews.get(hash),forestSun(hash,new URLSearchParams()));
     ok(angle>0,hash);
     if(hash==='#pins'||hash==='#contrejour')ok(angle<10,hash);

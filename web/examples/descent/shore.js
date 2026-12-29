@@ -11,6 +11,7 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
   const count=size*size,half=size/2,step=1/60;
   const fixed=new Uint8Array(count);
   const {bed,water,u,v,step:advance}=createShoreFlow(size,dx,fixed);
+  const prior=new Float32Array(count);
   const currentX=exchange&&new Float32Array(count),currentZ=exchange&&new Float32Array(count);
   const sand=new Float32Array(count),damp=new Float32Array(count);
   let air=new Float32Array(count),nextAir=new Float32Array(count);
@@ -39,7 +40,7 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
     const fresh=reset||cx===undefined||Math.max(Math.abs(sx),Math.abs(sz))>=size-1;
     cx=a;cz=b;
     if(fresh){u.fill(0);v.fill(0);damp.fill(0);air.fill(0);}
-    else for(const field of [sand,water,u,v,damp,air])shift(field,sx,sz);
+    else for(const field of [sand,water,u,v,damp,air,prior,fixed])shift(field,sx,sz);
     open=0;
     for(let j=0,k=0;j<size;j++)for(let i=0;i<size;i++,k++){
       if(fresh||i+sx<0||j+sz<0||i+sx>=size||j+sz>=size){
@@ -49,8 +50,11 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
         sand[k]=Math.max(-.145,Math.min(.33,h));
         water[k]=Math.max(0,-sand[k]);
         damp[k]=water[k]>0?1:0;
-      }
-      fixed[k]=sand[k]<-.07?1:0;
+        prior[k]=water[k];
+        // Membership follows the undisturbed shoreline. Compacting a
+        // footprint must not convert a live column into a reservoir.
+        fixed[k]=sand[k]<-.07?1:0;
+      }else if(fixed[k])fixed[k]=1;
       if(fixed[k])edge[open++]=k;
     }
     bed.set(sand);
@@ -70,25 +74,76 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
     chart.set(cx*dx,cz*dx,active?1/(dx*size):0);
     return true;
   }
-  function block(points){
-    bed.set(sand);
-    // Raise the effective bed under a hand or boot. Keeping the same
-    // water column means each submerged part pushes its own water aside.
-    for(let m=0;m<Math.min(4,points.length);m++){
-      const p=points[m];
-      if(p.y>.21||p.y<-.29)continue;
-      const r=m<2?.071:.104;
-      const x=p.x/dx-cx+half-.5,z=p.z/dx-cz+half-.5;
-      for(let j=Math.max(0,Math.ceil(z-r/dx));j<=Math.min(size-1,z+r/dx);j++){
-        for(let i=Math.max(0,Math.ceil(x-r/dx));i<=Math.min(size-1,x+r/dx);i++){
-          const k=j*size+i;
-          if(sand[k]<-.07)continue;
-          const h=Math.sqrt(Math.max(0,r*r-dx*dx*((i-x)**2+(j-z)**2)));
-          const top=Math.min(p.y+h,sand[k]+water[k]);
-          bed[k]+=Math.max(0,top-Math.max(sand[k],p.y-h));
-        }
+  // The sediment chart changes only on a real pressure peak. Keep
+  // column mass and face discharge intact. The next flux step floods
+  // the depression from its neighbours, including across a raised rim.
+  function refreshBed(x,z,radius=.28){
+    if(!chart.z)return;
+    const a=x/dx-cx+half-.5,b=z/dx-cz+half-.5;
+    for(let j=Math.max(0,Math.ceil(b-radius/dx));j<=Math.min(size-1,b+radius/dx);j++){
+      for(let i=Math.max(0,Math.ceil(a-radius/dx));i<=Math.min(size-1,a+radius/dx);i++){
+        const k=j*size+i;
+        const h=Math.max(-.145,Math.min(.33,groundAt(px(i),pz(j))));
+        if(h===sand[k])continue;
+        bed[k]+=h-sand[k];
+        sand[k]=h;
+        pending=true;
       }
     }
+  }
+  function sphere(wx,y,wz,r){
+    if(y-r>.24||y+r<-.16)return;
+    const x=wx/dx-cx+half-.5,z=wz/dx-cz+half-.5;
+    for(let j=Math.max(0,Math.ceil(z-r/dx));j<=Math.min(size-1,z+r/dx);j++){
+      for(let i=Math.max(0,Math.ceil(x-r/dx));i<=Math.min(size-1,x+r/dx);i++){
+        const k=j*size+i;
+        if(fixed[k]||water[k]===0)continue;
+        const h=Math.sqrt(Math.max(0,r*r-dx*dx*((i-x)**2+(j-z)**2)));
+        const top=Math.min(y+h,sand[k]+water[k]);
+        // A single shallow column can be blocked once, even where
+        // adjacent cross sections share the same wrist or ankle.
+        bed[k]=Math.max(bed[k],sand[k]+top-Math.max(sand[k],y-h));
+      }
+    }
+  }
+  function segment(a,b,r,offset=0){
+    if(!b||Math.min(a.y,b.y)+offset-r>.24||Math.max(a.y,b.y)+offset+r<-.16)return;
+    const n=Math.max(1,Math.min(32,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/r)));
+    for(let i=0;i<=n;i++){
+      const t=i/n;
+      sphere(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t+offset,a.z+(b.z-a.z)*t,r);
+    }
+  }
+  function block(points,soles){
+    bed.set(sand);
+    for(let m=0;m<Math.min(4,points.length);m++){
+      const p=points[m],sole=soles?.[m-2];
+      if(sole?.heel&&sole.ball)segment(sole.heel,sole.ball,.058,.058);
+      else sphere(p.x,p.y,p.z,.071);
+      segment(p,points[m+9],m<2?.052:.058);
+    }
+  }
+  // Sample the previous completed step, in metres and m/s. Do not feed
+  // the solid excluded by the boot back as liquid into its own drag.
+  // Outside the active strip the caller samples the incident lake.
+  function sample(x,z){
+    if(!chart.z)return;
+    const a=x/dx-cx+half-.5,b=z/dx-cz+half-.5;
+    const i=Math.floor(a),j=Math.floor(b);
+    if(i<1||j<1||i>=size-1||j>=size-1||fixed[Math.round(b)*size+Math.round(a)])return;
+    const k=j*size+i,tx=a-i,tz=b-j;
+    const w0=(1-tx)*(1-tz),w1=tx*(1-tz),w2=(1-tx)*tz,w3=tx*tz;
+    const mix=(f,n=k)=>w0*f[n]+w1*f[n+1]+w2*f[n+size]+w3*f[n+size+1];
+    const h=mix(water);
+    const level=n=>sand[n]+(water[n]>.0001?water[n]:shoreDepth(n));
+    const l=level(k),r=level(k+1),t=level(k+size),d=level(k+size+1);
+    const wave=w0*l+w1*r+w2*t+w3*d;
+    const q=.5/Math.max(.003,h);
+    const limit=v=>Math.max(-2,Math.min(2,v));
+    return {wave,waterDepth:h,
+      vertical:limit((h-mix(prior))/step),
+      currentX:limit((mix(u)+mix(u,k-1))*q),currentZ:limit((mix(v)+mix(v,k-size))*q),
+      slopeX:((1-tz)*(r-l)+tz*(d-t))/dx,slopeZ:((1-tx)*(t-l)+tx*(d-r))/dx};
   }
   // Extrapolate a signed water depth onto the first dry cell. Directly
   // filtering positive depths against zero leaves a staircase of
@@ -185,7 +240,7 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
     }
     map.needsUpdate=true;
   }
-  function update(x,z,time,near,points=[]){
+  function update(x,z,time,near,points=[],soles){
     if(!near){chart.z=0;last=undefined;pending=false;return;}
     const reset=last===undefined||time<last||time-last>.5;
     const changed=move(x,z,reset);
@@ -194,8 +249,9 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
     if(!active){carry=0;pending=false;return;}
     const ticks=Math.floor(carry/step+1e-8);
     if(!ticks&&!changed)return;
-    block(points);
+    block(points,soles);
     for(let n=0;n<ticks;n++){
+      if(n===ticks-1)prior.set(water);
       lake.time=time-carry+step;
       for(let j=0;j<open;j++){
         const k=edge[j];
@@ -216,5 +272,5 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
     pending=true;
     if(!deferPresentation)publish();
   }
-  return {update,publish,uniforms,dispose(){map.dispose();}};
+  return {update,publish,sample,refreshBed,uniforms,dispose(){map.dispose();}};
 }

@@ -219,3 +219,85 @@ test('walking forward from the wetsuit exit view drains both sleeves and the bac
   const later=simulate({...pose,moving:false,elapsed:pose.elapsed+50});
   ok(later.hydro.carried<retained);
 });
+
+test('shore entry couples the same moving rig to liquid and sand during sparse redraws',async t=>{
+  const {createShore}=await import('../examples/descent/shore.js');
+  const {createSplash}=await import('../examples/descent/splash.js');
+  const {stepTour}=await import('../examples/descent/step-tour.js');
+  const {footResponse}=await import('../examples/descent/foot-response.js');
+  const {createTracks}=await import('../examples/descent/tracks.js');
+  const {worldFrame}=await import('../examples/descent/world.js');
+  function passage(run,interval){
+    const base=(_,z)=>Math.min(.7,.36*(44.7+z));
+    const tracks=createTracks(worldFrame(),base);
+    const groundAt=(x,z)=>base(x,z)-tracks.depthAt(x,z);
+    const avatar=createAvatar({height:groundAt,light:{uniforms:{}}});
+    const surfaceSample=(x,z)=>shore.sample(x,z)??lake.sample(x,z);
+    const surfaceAt=(x,z)=>surfaceSample(x,z).wave;
+    const splash=createSplash({groundAt,surfaceAt,surfaceSample,onLand:(...args)=>wake.impact(...args)});
+    const wake=createSurfaceWake({groundAt,size:64,span:6,onImpact:splash.impact});
+    const lake=createLake(wake);
+    const shore=createShore({groundAt,lake,exchange:wake.exchange,size:48,deferPresentation:true});
+    const runoff=createRunoff({groundAt,surfaceAt,sampleAt:surfaceSample,onImpact:wake.impact});
+    const footLoads=footResponse({tracks,contact:base,groundAt,surfaceAt,onDeform:shore.refreshBed,
+      walkId:1,trampling:{onLoad(){}},pebbles:{onLoad(){}}});
+    const simulate=createSwimmer({groundAt,avatar,footLoads,wake,lake,shore,runoff,splash,
+      upload:()=>{},close:()=>false,viewportHeight:()=>720});
+    t.after(()=>{for(const item of [tracks,avatar,splash,shore,runoff])item.dispose();});
+    let peak=0,entry,afloat;
+    const tour=stepTour({walkHeight:base,tracks,simulate(p){
+      const state=simulate(p);
+      if(!entry&&splash.stats.emitted)entry={z:p.z,speed:p.pace};
+      if(state.depth>1.45){
+        afloat??=tracks.count;
+        equal(tracks.count,afloat);
+      }
+      return state;
+    }},run?'course-eau':'marche-eau');
+    for(let i=0;i<=Math.round(60*tour.duration);i+=interval){
+      tour(i/60);
+      splash.update(i/60,true,720);
+      peak=Math.max(peak,splash.stats.height);
+    }
+    const {skipped,emitted,waterHits}=splash.stats;
+    equal(skipped,0);
+    ok(entry.z< -44&&entry.z> -45.4);
+    ok(peak>.05&&peak<=4.2**2/(2*9.81)+1e-6);
+    ok(tracks.last.saturated&&tracks.last.waterDepth>.5);
+    ok(waterHits>20);
+    if(run)ok(afloat>0&&entry.speed>3.9);
+    return {entry,emitted,waterHits,footprints:tracks.count};
+  }
+  const fast=passage(true,1),walk=passage(false,1);
+  deepEqual(passage(true,12),fast);
+  ok(walk.entry.speed<1.8&&fast.emitted>walk.emitted);
+});
+
+test('braking from the jogging view cannot rewind an airborne step on sparse redraws',t=>{
+  // The player caps each slow frame at 100 ms. Vary key-up across both
+  // halves of the stride, including the frame that changes camera detail.
+  for(const pressed of [6,7,8,9,10,11,12]){
+    const {simulate,avatar}=setup(t,elevation,true);
+    const walk=createWalker(elevation,[],{swim:true,inertia:true});
+    const pose={...sceneStart('#jogging'),distance:0,elapsed:0};
+    pose.hydro=simulate(pose).hydro;
+    for(let i=0;i<pressed+10;i++){
+      const run=i<pressed,dt=i===0?1/60:.1;
+      advanceWalker(walk,pose,{run,right:run?1:0},dt);
+      if(!pose.moving)pose.elapsed+=dt;
+      if(!run&&!pose.coasting)pose.moving=false;
+      const state=simulate(pose);
+      pose.hydro=state.hydro;
+      if(run)continue;
+      if(i===pressed)avatar.selectOutfit({close:true,portrait:true});
+      const hip=avatar.points[8].y-state.base;
+      ok(hip>.72,'the trailing leg must not drag the pelvis down');
+      for(const foot of avatar.soles){
+        ok(Math.abs(foot.travel)<.66,'the recovering foot stays within reach');
+        if(i>=pressed+2)ok(foot.heel.y-state.base<.14,'no horizontal airborne leg at rest');
+      }
+    }
+    ok(avatar.soles.every(foot=>foot.fixed&&foot.resting));
+    equal(avatar.settling,false);
+  }
+});

@@ -78,6 +78,25 @@ test('each new vertex samples the terrain, keeps upward unit normals and morphs 
   }
 });
 
+test('asymmetric splits do not tilt a smooth ridge towards the largest triangle',()=>{
+  // Axial ridges, diagonal bowl and saddle. The gradient of a quadratic
+  // is exact under a centred difference at any spacing and orientation.
+  for(const [a,b,c] of [[.1,0,0],[0,0,.1],[.08,.015,.075],[.023,.035,-.028]]){
+    const grid={half:12,levels:4,minStep:.5,radius:6371000,
+      height:(x,z)=>60+.38*x-.21*z+a*x*x+b*x*z+c*z*z};
+    const source=buildRings(grid);
+    const {vertices:v}=refineTerrain(source,{...grid,firstLevel:1,lastLevel:2,
+      splitsPerLevel:220,passes:4,tolerance:.00001});
+    ok(v.length>source.vertices.length);
+    for(let k=source.vertices.length;k<v.length;k+=stride){
+      const scale=2*grid.radius/(2*grid.radius+v[k+3]+v[k+1]);
+      const x=v[k]*scale,z=v[k+2]*scale,dx=-.38-2*a*x-b*z,dz=.21-b*x-2*c*z;
+      const s=1/Math.hypot(dx,1,dz);
+      ok(Math.hypot(v[k+4]-dx*s,v[k+5]-s,v[k+6]-dz*s)<1e-5);
+    }
+  }
+});
+
 test('zero budget, planar heights and excluded elevations spend no triangle budget',()=>{
   const flat={...shape,height:(x,z)=>2*x-z};
   const data=buildRings(flat);

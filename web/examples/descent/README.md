@@ -13,6 +13,63 @@ JPEG maps before drawing. The optional origin comes from
 `worldFrame(latitude, longitude)` in `world.js`. The standalone build
 embeds the maps, player and workers.
 
+### Run from the lake into a street survey
+
+From the repository root, bundle the two local exports produced by
+`npm --prefix runtime run banc:quartier` in this-game. Set `OUT` to its
+`target/quartier` directory.
+
+```sh
+node web/examples/descent/offline.mjs nadir.html --gpu-only --wasm --lead="$OUT/lead.glb" --district="$OUT/monde"
+```
+
+Open `nadir.html?meteo=0#course-ville` for the continuous run. Take
+control with the movement keys or **Piloter**. Use `#lac-ville` for a
+manual start, `#entree-ville` for the trail junction and `#portrait-ville`
+to see the skinned lead. The lake chart embeds one street survey and
+vertex stream. Off-site landings retain the original geography.
+The survey supplies planted positions to the forest generator and
+obstacle envelopes to the walker. Street blocks share vertex buffers,
+atmosphere, facade finishes, the sun depth pass and the walking rig's
+contact shadow. Street glazing approximates reflections from the sky.
+The survey contains facades and parked vehicles, with no indoor navigation.
+
+For a close look at the same face in the street, use
+`?meteo=0&heure=14&jour=345#peau-ville` or change the fragment to
+`#profil-ville`. Change the hour to see the shadow move with the sun.
+
+For a reproducible smile use
+`?meteo=0&heure=14&jour=345&age=72&veines=1&expression=joy#peau-ville`.
+The lead accepts `age` (26–86 years), `veines` (0–2, default 1) and the name
+of a clip in the embedded GLB, for example `rest`, `joy`, `anger` or `surprise`.
+An unknown clip leaves the lead at rest. The regular player without a People
+export has no character inspector.
+
+The People loader also accepts `createPeopleLead(bytes,{age,veins,expression})`
+and `lead.setSkin({age,veins})` on a live model. Muscle folds use the actual
+morph weights. A damped response to motion and gravity displaces the cheek,
+jaw and exposed soft tissue in the colour and shadow passes. Skin compression
+affects fine relief. Vessels are bind-pose landmarks for this particular
+lead. The age response adds to the age already baked into the export. It
+approximates changes in soft tissue, pigmentation and hair colour, without
+changing the skull or regenerating the underlying anatomy.
+
+The mouth uses the People tissue tags and the visible solid angle in vertex
+alpha to distinguish tongue, lining, gums and enamel. Moving lips occlude
+direct sun. The same geometry participates in the head shadow map.
+Eyelashes and eyebrows preserve projected coverage below one pixel.
+
+The build measures the path to the opposite skin surface in the rest pose
+and stores the exit normal and distance in millimetres in `_SKINPATH`.
+The original GLB is unchanged. The shader estimates red, green and blue
+transmission from this path and the incident light. A 512² depth map of
+the moving head and hair fades in between 44 and 86 projected pixels of
+head height. The renderer skips this pass at night and for distant faces.
+This is a local approximation of skin scattering. It does not recompute the
+thickness of the tissue for each facial expression.
+
+### Trees
+
 The trees are grown by `crates/flora`, year after year, from the light that
 each bud gets ([how](../../../docs/trees.md)). `materials/trees.bin` holds
 eighteen of them. `tree-mesh.js` makes their triangles: the wood as tubes that
@@ -83,6 +140,18 @@ edges in vertical and oblique views, and a control ridge. Compare against
 the linked photos and studio references. Check transitions in motion as
 well. A still cannot verify frame times or temporal stability.
 
+Compare the contact mesh at the five low viewpoints from the engine
+root. Both checkouts need web dependencies and the same WASM build.
+The second command replays the original eye in absolute coordinates.
+The JSON contains 41 contact samples over 1.25 m. The reported range
+and RMS remove each profile's linear grade. The change between heights
+uses absolute metres before removing grade and is reported in mm.
+
+```sh
+node web/examples/descent/check-ground-profile.mjs --root=../this-3d-before --out=/tmp/old-ground
+node web/examples/descent/check-ground-profile.mjs --poses=/tmp/old-ground --out=/tmp/new-ground
+```
+
 ### Playing locally
 
 With the web dependencies installed, serve the web directory and visit
@@ -94,6 +163,35 @@ node web/examples/descent/offline.mjs nadir.html
 ```
 
 Press **M** to hide or restore the controls in either renderer.
+On dry ground in first person in WebGL 2, **B** lowers the camera to
+22 cm or restores walking height. Try `#relief-terre`, `#relief-herbe`,
+`#relief-sable`, `#relief-roche` or `#relief-neige`. In third person
+**B** still changes the shoulder view.
+Compare `#course-eau` and `#marche-eau` at the same shore. The lens
+follows the legs into the lake, then holds on a submerged contact.
+**R** runs another pass. Take control with **Piloter** and hold **Shift**
+while moving to run. The live solver samples the shore film and lake
+at the contact, clips submerged volumes against sand and returns the
+spray impulse to the ripple solver. Saturated sand keeps the real
+support history after the swimmer floats. The shallow-water model,
+jet breakup and soil coefficients approximate these interactions.
+`#mesure-rive` counts completed GPU frames separately for the entry
+and underwater phases of the same run.
+Use `#pas-terre`, `#pas-sable`, `#pas-herbe` and `#pas-roche` for a fixed
+camera on a crossing. **R** repeats the walk over the same ground.
+Opening a comparison in a fresh tab isolates the footprints from the
+normal hiking journal. Add `?heure=12&jour=80&meteo=0&charge=25` before
+the hash to add 25 kg to the pressure on the soles (0–35 kg, with 73 kg
+body mass). The load affects contacts only, not the avatar's build.
+`#mesure-pas` measures four 3-second passes on the hardware player.
+Each pass tracks the moving feet, changes the lens and holds on the marks.
+Open `?heure=12&jour=80&meteo=0#approche-lisiere` for the manual approach
+just above 120 m. `#mesure-lisiere` crosses this level in both directions
+over ten seconds. Both measurements require an identified hardware GPU,
+count completed frames using WebGL fences and report the 95th percentile,
+maximum and count of completion gaps over 25 ms per phase. Initial setup
+is separate. A 60 Hz simulation tick does not imply a 60 Hz display.
+
 The full scene uses WebGL 2. Open `#monde`, drag the globe and use the
 wheel, the slider or a two-finger pinch to descend at the reticle.
 **Traverser** starts near the cloud tops at the selected coordinates.
@@ -245,6 +343,27 @@ Use `#mesure-feuilles`, `#mesure-nervures`, `#mesure-aiguilles` or
 weather. For example, run `node web/examples/descent/check-device.mjs
 --gpu --tour=aiguilles` with hardware acceleration. Compare the same
 viewport, device and browser. A software renderer cannot certify 60 fps.
+
+Use `#mesure-paroi`, `#mesure-poudre`, `#mesure-pont` and `#mesure-sable`
+for two five-second pullbacks per site. The
+walker stays at the same landing. The sun and weather source are fixed.
+Try `?heure=13&jour=355&meteo=0#sol=-49.19686,-29.55858` to move freely on
+the first slope. The camera coordinates select a view only.
+
+The shared material resolver in `presentation/surface-detail.js` uses the
+long dimension of a projected pixel, measured in metres on the receiver.
+Each band fades as its physical width goes from eight to two pixels.
+Rock joints, bonded snow grains, soil, clothing and building finishes use
+different widths. Split planetary origins preserve the local phase of the
+two oblique folds and the close rock scans. The scans affect reflectance,
+shading and the edge of snow cover. Collision and footprints still use
+the actual terrain and contact fields.
+
+From the repository root, `node web/examples/descent/check-surface-detail.mjs`
+renders the four sites at fixed simulation time. It checks image signal in
+small regions and repeatability of a round trip. Readback cost includes the
+driver queue. Contrast alone cannot establish realism or temporal stability
+in motion. Use the live tours above to inspect motion.
 
 Use `#mesure-contrejour` for two five-second pans across a backlit
 valley. Compare the mid-distance pines with the grass on their slope.
@@ -1040,12 +1159,25 @@ node "$DESCENT/prepare/pack-swimmer.mjs"
 cmp swimmer-mesh.js "$DESCENT/swimmer-mesh.js"
 ```
 
-The controller uses the full-resolution terrain triangles at eye height
-(1.70 m), including collapsed vertices between rings. A world-space
-height contribution of at most 25 mm feeds the foot, shoreline, wake
-and local mesh samples. The mesh blends back to the base surface over
-the last two metres. The simulation samples the height function directly
-between mesh vertices, independently of screen resolution. A swept disk
+The controller samples the terrain below a nominal 1.70 m eye. The
+sub-metre terrain rings displace their vertices with the engine's
+`presentation/ground-relief.js`. Each band enters only at resolutions
+that support it. The generator classifies the original grade before
+displacing it, then derives normals and parent endpoints from the new bed.
+It keeps the undisturbed heights for the next finer ring.
+
+The moving 12 m patch adds a finer height residual. Its central triangles
+have a 3.125 cm pitch. Fractured ledges, hummocks around roots, clods,
+wind ripples and sheltered snow banks share one material budget set
+by grade, elevation, trail, climate and distance above water. The
+residual fades over the last two metres and retracts during takeoff.
+Steps and hail sample the same triangle diagonal and rounded vertex
+heights underfoot, including before the patch is built. Beyond the
+central lattice the solver reconstructs the full-resolution surface,
+while the renderer subsamples it. Plant roots and drainage use the
+continuous field. Loose gravel and clods are closed meshes batched
+with stone. Individual crumbs and blades have no collision bodies.
+A swept disk
 tests trunks and large rocks in nearby
 cells. Short steps probe steep slopes. The interactive player uses
 `createWalker(height, obstacles, {swim:true, inertia:true, contact:view.contact})`.
@@ -1766,3 +1898,12 @@ contact at 800 × 450 and then checks that an uncropped render produces
 identical pixels. The two bands interfere in the full simulation, so
 the change in a neighbourhood cannot be attributed exclusively to one
 limb. Use `descent-limb-waves.test.mjs` for isolated sources.
+
+### Timing the street run
+
+In the hardware build with a survey, open `#mesure-ville`. The 35-second
+run uses the same contact solver while the camera sweeps and zooms.
+The report separates the climb, road entrance and avenue. WebGL fences
+confirm completed draws. P95 measures the gaps between confirmations.
+Keep the tab visible at a fixed size. A software context cannot certify
+the hardware target.

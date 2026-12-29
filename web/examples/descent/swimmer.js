@@ -9,6 +9,7 @@ import {createLake} from './wake-surface.js';
 export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,runoff,froth,splash,footLoads,upload,close,viewportHeight}){
   const body=createSwimmerPhysics(),rig=createSwimmerLoads();
   let input,state,loads,clock,nearShore=false;
+  const surface=(x,z)=>shore?.sample?.(x,z)??lake.sample(x,z);
   function updateCloth(){
     state.hydro.carried=runoff.carried;
     state.hydro.wetness=runoff.wetness;
@@ -18,21 +19,25 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     const floor=groundAt(x,z);
     if(!Number.isFinite(floor))throw new RangeError('Outside the terrain chart');
     lake.time=time;
-    const solved=body.update({carried:runoff.carried,elapsed,floor,speed,distance,dive,yaw:heading,loads,...lake.sample(x,z)});
+    const water=surface(x,z);
+    const solved=body.update({carried:runoff.carried,elapsed,floor,speed,distance,dive,yaw:heading,loads,...water,wave:water.waterDepth===0?floor:water.wave});
     state={x,z,yaw:heading,thrust:dive,elapsed,distance,speed,wetsuit,close:close(solved),...solved};
     // Let joints yield to the previous tick's pressure before the next
     // sample overwrites the station buffer. The body already took the impulse.
     avatar.update(state,lake.height,state.wet&&loads?rig.reactions:undefined);
     if(track)footLoads.update(state,avatar.soles,runoff.carried);
     const points=avatar.points;
-    loads=state.wet?rig.sample({...state,points},lake.sample):undefined;
-    if(!state.wet)rig.reset();
-    state.hydro={support:state.support,waterFraction:state.displacedVolume/.0825,
+    // Do not lose the approach velocity of the leading foot just
+    // because the pelvis is still above dry sand.
+    const entering=nearShore&&floor<.48;
+    loads=state.wet||entering?rig.sample({...state,points},surface):undefined;
+    if(!loads)rig.reset();
+    state.hydro={wave:water.waterDepth===0?undefined:water.wave,support:state.support,waterFraction:state.displacedVolume/.0825,
       propulsion:loads?.propulsion??0,dragArea:loads?.dragArea??0};
-    if(wake.update({...state,contacts:points,reactions:rig.reactions,surface:lake.sample}))upload();
+    if(wake.update({...state,contacts:points,reactions:rig.reactions,surface:lake.sample,contactSurface:shore?.sample}))upload();
     // Return the shore flux before the next load sample, even when a
     // slow display groups several physics steps into one render.
-    shore?.update(x,z,time,nearShore,points);
+    shore?.update(x,z,time,nearShore,points,avatar.soles);
     splash?.advance(dt,elapsed);
     froth?.advance(dt);
     runoff.update({...state,points,tips:avatar.tips,viewportHeight:viewportHeight()});
@@ -91,7 +96,7 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     }
     // A stationary view can start or stop displaying the beach when
     // the camera returns from orbit without a gameplay clock step.
-    if(duration===0&&shore)shore.update(x,z,time,nearShore,avatar.points);
+    if(duration===0&&shore)shore.update(x,z,time,nearShore,avatar.points,avatar.soles);
     if(duration===0&&track)footLoads.update(state,avatar.soles,runoff.carried);
     input=goal;
     return state;

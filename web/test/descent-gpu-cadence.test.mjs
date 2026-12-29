@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {sceneStart} from '../examples/descent/scene-start.js';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {createGpuCadence} from '../examples/descent/gpu-cadence.js';
 
@@ -502,4 +503,120 @@ test('islet tour repeats the flight and lateral sweep with a fixed sun and live 
   const last=drawn;
   run(10.1);
   deepEqual(drawn,last);
+});
+
+test('surface tours measure two complete pullbacks with the same eye and illumination',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  for(const [id,third,hour,day] of [['paroi',true,13,355],['poudre',true,12.8,355],
+      ['pont',false,8.2,80],['sable',false,12,80]]){
+    const route=tourRoute('#mesure-'+id);
+    deepEqual([route.hour,route.day,route.epoch],[hour,day,0]);
+    const frames=[];
+    const run=gpuTour({spawn:{x:1.5,z:-2},waiting:()=>false,draw:(p,look)=>frames.push([p,look])},route);
+    for(const time of [0,2.5,5,7.5,10])run(time);
+    for(const [i,[p,look]] of frames.entries()){
+      ok(Math.abs(p-(i%2?.82:1))<1e-8);
+      equal(!!look.thirdPerson,third);
+      if(third)deepEqual([look.x,look.z],[1.5,-2]);
+      equal(look.pitch,frames[0][1].pitch);
+      equal(look.time,i*2.5);
+      equal(look.weatherTime,0);
+    }
+  }
+});
+
+test('step measurements charge a delayed transition and count long confirmation gaps once per batch',async()=>{
+  const {tourMeter,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const gl=context(),meter=tourMeter(gl,tourRoute('#mesure-pas'));
+  meter.submit(0,0);
+  gl.ready=1;
+  meter.poll(16);
+  meter.submit(16,0);
+  gl.ready=2;
+  meter.poll(32);
+  meter.submit(100,1,32);
+  meter.submit(116,1);
+  gl.ready=4;
+  meter.poll(132);
+  meter.submit(132,1);
+  gl.ready=5;
+  meter.poll(148);
+  meter.submit(148,1);
+  gl.ready=6;
+  meter.poll(180);
+  const [zoom,prints,unstarted]=meter.report();
+  equal(zoom.slow,0);
+  equal(prints.slow,2);
+  equal(prints.peakMS,100);
+  equal(prints.fps,4000/148);
+  equal(prints.p95MS,100);
+  equal(unstarted,null);
+  meter.dispose();
+  equal(gl.live.size,0);
+});
+
+test('forest edge zoom crosses 121 m twice on the normal flight with destination prefetch',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const {flightClearance}=await import('../examples/descent/site.js');
+  const route=tourRoute('#mesure-lisiere');
+  deepEqual([route.duration,route.day,route.hour,route.epoch],[10,80,12,0]);
+  const frames=[];
+  let blocked=true,requested;
+  const draw=gpuTour({
+    waiting(p,goal,look){requested={p,goal,look};return blocked;},
+    draw(p,look){
+      equal(p,requested.p);
+      equal(look,requested.look);
+      equal(requested.goal,look.time<5?.84:.68);
+      deepEqual([look.x,look.z,look.yaw,look.pitch,look.weatherTime],[0,0,0,0,0]);
+      frames.push(p);
+    },
+  },route);
+  equal(draw(0),undefined);
+  equal(frames.length,0);
+  blocked=false;
+  for(let i=0;i<=600;i++){
+    equal(draw(i/60),i<300?0:1);
+    if(i>0)ok(i<=300?frames[i]>frames[i-1]:frames[i]<frames[i-1]);
+  }
+  for(const [i,p] of [[0,.68],[300,.84],[600,.68]])ok(Math.abs(frames[i]-p)<1e-10);
+  for(const start of [0,300]){
+    ok(frames.slice(start,start+300).some(p=>Math.abs(flightClearance(p)-121)<1));
+  }
+});
+
+test('the approach bookmark does not replace the walking view of the forest edge',()=>{
+  equal(sceneStart('#lisiere').progress,1);
+  equal(sceneStart('#approche-lisiere').progress,.705);
+});
+
+test('shore GPU run follows the interactive gait through entry and inspects a real support',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const {stepSite,stepTour}=await import('../examples/descent/step-tour.js');
+  const route=tourRoute('#mesure-rive');
+  deepEqual([route.duration,route.day,route.hour,route.epoch],[6,80,12,0]);
+  const frames=[],steps=[];
+  const view={
+    tracks:{},walkHeight:(x,z)=>.39*(44.7+z),
+    waiting:()=>false,draw(p,look){equal(p,1);frames.push(look);},
+    simulate(p){
+      if(p.z< -46.6)view.tracks.last={saturated:true,x:.1,z:-46.8};
+      steps.push(p.elapsed);
+      return {};
+    },
+  };
+  const measure=gpuTour(view,route);
+  equal(measure(0),0);
+  equal(measure(.8),0);
+  ok(frames.at(-1).pace>4.4);
+  equal(measure(route.duration),1);
+  equal(steps.length,361);
+  const end=frames.at(-1);
+  ok(end.thirdPerson&&end.footContact&&end.z< -48.4);
+  ok(Math.abs(end.groundCamera.x-.37)<1e-8&&end.groundCamera.elevation<0);
+  equal(stepSite('#course-eau'),'course-eau');
+  const slow=stepTour(view,stepSite('#marche-eau'));
+  const {look}=slow(.8);
+  ok(look.z>frames[1].z+2&&look.pace<1.8);
+  throws(()=>slow(.2),RangeError);
 });

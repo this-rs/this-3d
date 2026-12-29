@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {tailor} from './hiker.js';
+import {dyed,finish} from './hiker-surface.js';
 import {distant,detailed} from './swimmer-mesh.js';
 
 // Rest-space hinge just in front of the ear. Skinning then carries the
@@ -29,8 +30,8 @@ vec3 moveFace(vec3 p,vec2 breathing){
 }`;
 
 function goggles(close){
-  const {form,rod,cord,finish}=tailor(close?1:.55);
-  const rubber=0x142027;
+  const {form,rod,cord,finish:geometry}=tailor(close?1:.55);
+  const rubber=dyed(finish.rubber,0x142027);
   cord([[-.013,1.659,.141],[-.006,1.663,.143],[.006,1.663,.143],
     [.013,1.659,.141]],.0026,rubber,7);
   for(const s of [-1,1]){
@@ -51,7 +52,7 @@ function goggles(close){
     }
     rod([s*.075,1.663,.071],[s*.075,1.675,.071],.0036,0x768388,6,.35);
   }
-  return finish();
+  return geometry();
 }
 
 // Signed normal curvature, estimated on the one-ring in the fitted
@@ -104,6 +105,8 @@ export function athlete(close){
   for(let i=count;i<n;i++)rig[3*i]=rig[3*i+1]=2;
   position.set(gear.attributes.position.array,count*3);
   tint.set(gear.attributes.tint.array,count*4);
+  const surface=new Int8Array(3*n);
+  surface.set(gear.attributes.materialTag.array,count*3);
   const start=2+13*count,m=(bytes.length-start)/2;
   const index=new Uint16Array(m+gear.index.count);
   for(let i=0;i<m;i++)index[i]=buf.getUint16(start+2*i,true);
@@ -112,6 +115,7 @@ export function athlete(close){
   g.setAttribute('position',new T.BufferAttribute(position,3));
   g.setAttribute('digits',new T.BufferAttribute(digits,3));
   g.setAttribute('rig',new T.BufferAttribute(rig,3));
+  g.setAttribute('materialTag',new T.BufferAttribute(surface,3));
   g.setAttribute('tint',new T.BufferAttribute(tint,4));
   g.setAttribute('panel',new T.BufferAttribute(panel,1));
   g.setIndex(new T.BufferAttribute(index,1));

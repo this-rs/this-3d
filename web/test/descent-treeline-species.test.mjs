@@ -67,3 +67,60 @@ test('each family keeps its height, width, colour and stable record through prom
   layer.dispose();
   equal(visit,null);
 });
+
+test('both charts have close groups and clearings on the far slopes',t=>{
+  for(const [lat,lon] of [[-48,-140],[-57,49.66]]){
+    const frame=worldFrame(lat,lon);
+    const {all}=bakeTreeline(null,sun,frame,frame.height);
+    // Inspect a band outside the detailed stand. Count neighbours in
+    // ground metres, independent of the chart magnification.
+    const cells=new Map();
+    for(let i=0;i<all.length;i+=8){
+      const x=all[i],z=all[i+2],d=Math.hypot(x,z);
+      if(d<500||d>1400)continue;
+      const key=Math.floor(x/10)+1024*Math.floor(z/10);
+      if(!cells.has(key))cells.set(key,[]);
+      cells.get(key).push({x,z});
+    }
+    let count=0,grouped=0;
+    for(const [key,roots] of cells)for(const p of roots){
+      let close=false;
+      for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+        const neighbours=cells.get(key+i+1024*j);
+        if(neighbours?.some(q=>q!==p&&(p.x-q.x)**2+(p.z-q.z)**2<=100))close=true;
+      }
+      count++;
+      if(close)grouped++;
+    }
+    t.diagnostic(lat+','+lon+' within 10 m of another stem: '+grouped+'/'+count);
+    ok(count>800&&count<12500);
+    ok(grouped>.25*count&&grouped<.95*count);
+  }
+});
+
+test('the riverbed and inhabited terraces exclude stems at both scales',async()=>{
+  const {channel,occupied}=await import('../examples/descent/basin.js');
+  const {bakeForest}=await import('../examples/descent/forest.js');
+  const {radius}=await import('../examples/descent/site.js');
+  const u=channel(340),v=340;
+  const {lat,lon}=origin.location(u,radius-(u*u+v*v)/(4*radius),v);
+  const frame=worldFrame(lat,lon);
+  const {packed}=bakeForest(frame.height,sun,frame);
+  function survey(data,stride,source){
+    let nearby=0;
+    for(let i=0;i<data.length;i+=stride){
+      const x=data[i],z=data[i+2];
+      if(Math.hypot(x,z)>1000)continue;
+      const y=radius-(x*x+z*z)/(4*radius);
+      const b=source.basis,dot=k=>x*b[k]+y*b[k+3]+z*b[k+6];
+      const scale=2*radius/(Math.hypot(x,y,z)+dot(1));
+      const a=dot(0)*scale,c=dot(2)*scale;
+      if(Math.abs(a-u)>190||Math.abs(c-v)>200)continue;
+      ok(!occupied(a,c,1),'occupied root '+a+','+c);
+      nearby++;
+    }
+    ok(nearby>50,'empty river banks');
+  }
+  survey(packed,16,frame);
+  survey(stand.all,8,origin);
+});

@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import {districtDefine,embedDistrict,readDistrict} from './district-page.mjs';
+import {embedLead} from './lead-page.mjs';
 // From web/ run node examples/descent/offline.mjs /path/to/nadir.html
 import {buildSync} from 'esbuild';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -12,14 +15,14 @@ function planetDefine(){
   return {__NADIR_RUST_PLANET__:JSON.stringify(bytes)};
 }
 
-export function inlineScans(){
+export function inlineScans(district){
   const urls={};
   for(const [key,name] of Object.entries(maps)){
     const file=new URL('./materials/'+name+'.jpg',import.meta.url);
     urls[key]='data:image/jpeg;base64,'+readFileSync(file,'base64');
   }
   const worker=buildSync({entryPoints:[resolve(import.meta.dirname,'bake-worker.js')],platform:'browser',format:'iife',
-    define:{...planetDefine(),__NADIR_BUNDLE__:'true'},target:'es2022',write:false,bundle:true,minify:true,legalComments:'inline'});
+    define:{...planetDefine(),...districtDefine(district),__NADIR_BUNDLE__:'true'},target:'es2022',write:false,bundle:true,minify:true,legalComments:'inline'});
   const trees=readFileSync(new URL('./materials/trees.bin',import.meta.url),'base64');
   return {...planetDefine(),__NADIR_TREES__:JSON.stringify(trees),__NADIR_TEXTURES__:JSON.stringify(urls),__NADIR_WORKER__:JSON.stringify(worker.outputFiles[0].text)};
 }
@@ -37,12 +40,17 @@ function previewSource(value){
 // Pass the output directory from capture-weather.mjs to embed the
 // optional recording. No network request is needed in this configuration.
 let atlas;
-export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previewOrigin}={}){
+export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previewOrigin,lead,district}={}){
   if(previewOrigin!==undefined&&!gpuOnly)throw Error('Use --preview-origin with --gpu-only');
-  const connect=previewSource(previewOrigin);
+  let connect=previewSource(previewOrigin);
+  if(lead){
+    // GLTFLoader decodes the embedded image buffer views through blob URLs.
+    connect=previewOrigin?connect+' blob:':'blob:';
+  }
   if(gpuOnly&&(recordingDirectory||webgl))throw Error('Use --gpu-only without a recording or --webgl');
   const source=path=>readFileSync(new URL(path,import.meta.url),'utf8');
-  const define={...inlineScans(),__NADIR_DEVICE__:String(gpuOnly),__NADIR_WEBGL_ONLY__:String(webgl)};
+  const define={...inlineScans(district),...districtDefine(district),__NADIR_DEVICE__:String(gpuOnly),__NADIR_WEBGL_ONLY__:String(webgl)};
+  define.__NADIR_LEAD__=String(!!lead);
   define.__NADIR_PREVIEW__=String(previewOrigin!==undefined);
   if(!gpuOnly){
     atlas??=JSON.stringify(Buffer.from(bakePlanet()).toString('base64'));
@@ -58,7 +66,7 @@ export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previ
   if(bundle.outputFiles.length!==1||Object.values(bundle.metafile.outputs)[0].imports.length)throw new Error('External source in offline file');
   const js=bundle.outputFiles[0].text.replace(/<\/script/gi,m=>'<\\/'+m.slice(2));
   const license=source('../../node_modules/three/LICENSE');
-  let html=source('index.html');
+  let html=embedDistrict(embedLead(source('index.html'),lead,THREE),district);
   if(gpuOnly){
     html=html.replace(/<template(?: id="software-flight")?>[\s\S]*?<\/template>/g,'')
       .replace('<meta charset="utf-8">',`$&\n<meta http-equiv="Content-Security-Policy" content="connect-src ${connect}">`);
@@ -77,5 +85,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   if(process.argv.includes('--wasm')&&!existsSync(kernel))throw Error('Run bash wasm/build.sh --planet before bundling');
   const recording=process.argv.slice(3).find(value=>!value.startsWith('--'));
   const previewOrigin=process.argv.slice(3).find(value=>value.startsWith('--preview-origin='))?.slice('--preview-origin='.length);
-  writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin}));
+  const leadPath=process.argv.slice(3).find(value=>value.startsWith('--lead='))?.slice('--lead='.length);
+  const lead=leadPath===undefined?undefined:readFileSync(resolve(leadPath));
+  const district=readDistrict(process.argv.find(arg=>arg.startsWith('--district='))?.slice(11));
+  writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin,lead,district}));
 }

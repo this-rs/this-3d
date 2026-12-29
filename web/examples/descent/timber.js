@@ -4,7 +4,8 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
 import {scoreGLSL} from './shoots.js';
 import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
-import {boxOf,buildTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
+import {boxOf,buildTree,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
+import {instanceWrites} from './meadow.js';
 import {createClearance} from './clearance.js';
 import * as THREE from 'three';
 
@@ -25,6 +26,11 @@ export function treeForm(family,h,tint){
   const v=Math.fround(Math.fround(h*Math.fround(17.23))+Math.fround(tint*Math.fround(7.61)));
   const draw=v-Math.floor(v);
   return each*family+(h<7.6?0:h<13.4?1+Math.floor(draw*2):3+Math.floor(draw*3));
+}
+
+export function formOf(data,i){
+  const family=Math.round(.5*data[i+11]);
+  return treeForm(family,data[i+3],data[i+11]-2*family);
 }
 
 const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* glsl */`
@@ -62,7 +68,10 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     #endif
     float grows=1.;
     if(kind<.5){
-      grows=inversesqrt(kept)*(1.-smoothstep(.82*kept,kept,POSITION_RANK));
+      // When all shoots are present, the last whorl is full-sized too.
+      // Keep exactly the same upper cut as drawEnd, including in shadows.
+      float fade=max(.00001,min(.18*kept,1.2*(1.-kept)));
+      grows=inversesqrt(kept)*(1.-smoothstep(kept-fade,kept,POSITION_RANK));
       if(grows<=0.){gl_Position=vec4(0.,0.,2.,1.);return;}
     }
     // Wood thinner than a pixel is drawn as one, and as faint as it is
@@ -182,9 +191,10 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       vec4 leaf=textureGrad(foliar,vec3(st,family),du*.42,dv*.42);
       float pixels=max(dot(du,du),dot(dv,dv));
       float blur=smoothstep(.0002,.006,pixels);
-      // Near, an edge. Far, the share of the pixel that is not sky: needles
-      // are never wide enough for more.
-      cover=mix(smoothstep(.25,.75,leaf.a),min(1.,1.3*leaf.a),blur);
+      // Subpixel whorls overlap. A single shared MSAA mask across
+      // successive cards would let the same samples through every layer.
+      float layers=isBeech(family)?min(1.,1.3*leaf.a):leaf.a*(2.-leaf.a);
+      cover=mix(smoothstep(.25,.75,leaf.a),layers,blur);
       if(cover*opacity<.06)discard;
       vec3 field=leaf.rgb/max(.004,leaf.a);
       vec3 tx=dp*dv.y-dq*du.y,ty=dq*du.x-dp*dv.x;
@@ -213,13 +223,152 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
 
 const stride=16;
 
+// The picture atlas, the active site and a site being prepared all use
+// the same immutable trees. Keep their packed vertices with that library.
+const libraries=new WeakMap();
+function library(trees){
+  if(!libraries.has(trees))libraries.set(trees,[]);
+  return libraries.get(trees);
+}
+export function treeShape(trees,form,level){
+  return library(trees)[form*ranges.length+level]??=buildTree(trees[form],level);
+}
+
+// Only prepare levels that would otherwise be built synchronously on
+// descent. Level 1 already serves the atlas. Level 0 is incremental.
+export function missingShapes(trees){
+  const shapes=library(trees),jobs=[];
+  for(const level of [3,2])for(let form=0;form<trees.length;form++){
+    if(!shapes[form*ranges.length+level])jobs.push([form,level]);
+  }
+  return jobs;
+}
+
+export function prepareShape(tree,form,level){
+  const source=buildTree(tree,level);
+  return {form,level,mesh:packedTree(source),runs:profile(source,tree),
+    bound:level===3?shadowBound(source,tree):null};
+}
+
+export function primeShape(trees,{form,level,mesh,runs,bound}){
+  // The walker may have arrived before the worker, or another site
+  // may already share these vertices. Keep the existing identity.
+  const shapes=library(trees),slot=form*ranges.length+level;
+  if(shapes[slot])return;
+  const source=shapes[slot]=restoreTree(mesh);
+  profiles.set(source,runs);
+  if(bound)shadowBounds.set(source,bound);
+}
+
+// Disposing a Three geometry deletes its attribute buffers, even if a
+// second scene still uses them. Give each site its own GPU handles over
+// the same typed arrays. Keep position and rank interleaved as built.
+function siteShape(source){
+  const attributes={},streams=new Map();
+  const plain=a=>new THREE.BufferAttribute(a.array,a.itemSize,a.normalized);
+  for(const [name,a] of Object.entries(source.attributes)){
+    if(a.isInterleavedBufferAttribute){
+      if(!streams.has(a.data))streams.set(a.data,new THREE.InterleavedBuffer(a.data.array,a.data.stride));
+      attributes[name]=new THREE.InterleavedBufferAttribute(streams.get(a.data),a.itemSize,a.offset,a.normalized);
+    }else attributes[name]=plain(a);
+  }
+  return {index:plain(source.index),attributes};
+}
+
+// The index starts with every piece of wood, then whole sprays in
+// ascending rank. Never send a triangle whose three vertices would all
+// take the zero-growth exit. Keep a guard for normalized USHORT ranks.
+function drawEnd(source,kept){
+  const indices=source.index.array,rank=source.attributes.rank;
+  let lo=source.userData.wood/3,hi=indices.length/3;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(rank.getX(indices[3*mid])<=kept+.0001)lo=mid+1;
+    else hi=mid;
+  }
+  return lo*3;
+}
+
+// A walker looking at the ground often sees only the trunk. The mesh
+// already has four contiguous runs: trunk, branches, twigs, sprays.
+// Measure them once in packed coordinates so a whole invisible suffix
+// can be dropped without reordering triangles or changing the mesh.
+const profiles=new WeakMap();
+function profile(source,tree){
+  if(profiles.has(source))return profiles.get(source);
+  const {trunkEnd,branchEnd,wood}=source.userData;
+  const {position,local}=source.attributes,foot=position.array,offset=local.array;
+  const runs=[];
+  let first=0;
+  for(const end of [trunkEnd,branchEnd,wood,source.index.count]){
+    if(end===first)continue;
+    // Each run starts with its first ring or quad, never joined to
+    // the previous run. A spray grows by at most 1/sqrt(.24).
+    const spray=first===wood,scale=long/32767*(spray?2.05:1);
+    const stop=end===source.index.count?position.count:source.index.array[end];
+    let low=Infinity,high=-Infinity,r2=0;
+    for(let i=source.index.array[first]*4;i<4*stop;i+=4){
+      const x=Math.abs(foot[i]/65535-.5)*tree.size+Math.abs(offset[i])*scale;
+      const y=(foot[i+1]/65535-under)*tree.size,dy=Math.abs(offset[i+1])*scale;
+      const z=Math.abs(foot[i+2]/65535-.5)*tree.size+Math.abs(offset[i+2])*scale;
+      low=Math.min(low,y-dy);
+      high=Math.max(high,y+dy);
+      r2=Math.max(r2,x*x+z*z);
+    }
+    runs.push({low:low/tree.height,high:high/tree.height,radius:Math.sqrt(r2)/tree.height,end,spray});
+    first=end;
+  }
+  profiles.set(source,runs);
+  return runs;
+}
+
+// Apply the instance's rotation/scale and lean to each cylinder. The
+// extra radius of sub-pixel wood is bounded by one shader pixel. Add
+// the full horizontal gust at the highest vertex and a rounding guard.
+function visibleEnd(runs,data,i,frustum,pixel){
+  const x=data[i],y=data[i+1],z=data[i+2],h=data[i+3];
+  const wide=Math.sqrt(data[i+8]*(data[i+4]**2+data[i+5]**2));
+  for(let j=runs.length-1;j>=0;j--){
+    const run=runs[j],pad=run.spray?0:pixel;
+    const low=h*run.low-pad,high=h*run.high+pad;
+    const radius=wide*(h*run.radius+pad)+.063*h*THREE.MathUtils.clamp(high/h,0,1)**2;
+    let outside=false;
+    for(const {normal:n,constant} of frustum.planes){
+      const rise=n.y+n.x*data[i+9]+n.z*data[i+10];
+      if(n.x*x+n.y*y+n.z*z+constant+rise*(rise<0?low:high)
+        +radius*Math.sqrt(n.x*n.x+n.z*n.z)<-.015){outside=true;break;}
+    }
+    if(!outside)return run.end;
+  }
+  return 0;
+}
+
+// Cylinder around the shadow mesh, including the shader's maximum
+// expansion of a spray. CAST has neither wind nor wood thickening.
+const shadowBounds=new WeakMap();
+function shadowBound(source,tree){
+  if(shadowBounds.has(source))return shadowBounds.get(source);
+  const {position,local}=source.attributes;
+  let radius=0,vertical=0;
+  for(let i=0;i<position.count;i++){
+    const scale=long*(local.getW(i)<.125?1.61:1);
+    const x=Math.abs(position.getX(i)-.5)*tree.size+Math.abs(local.getX(i))*scale;
+    const z=Math.abs(position.getZ(i)-.5)*tree.size+Math.abs(local.getZ(i))*scale;
+    radius=Math.max(radius,x*x+z*z);
+    vertical=Math.max(vertical,Math.abs((position.getY(i)-under)*tree.size-.5*tree.height)+Math.abs(local.getY(i))*scale);
+  }
+  const bound={radius:Math.sqrt(radius)/tree.height,vertical:vertical/tree.height};
+  shadowBounds.set(source,bound);
+  return bound;
+}
+
 // What `add` gets is one record of the forest: the same that its other
 // batches read.
 export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   const group=new THREE.Group(),day=plantLight(sun),batches=[];
   const shared={plantWind:{value:new THREE.Vector4()},...treeAirUniforms(sun,air),light:{value:sun},plantDay:day,foliar:{value:foliar},bark:{value:bark},cuts:{value:null},...shadows,...near};
-  const shapes=[],casters=[],shades=new THREE.Group();
-  const shape=(form,level)=>shapes[form*ranges.length+level]??=buildTree(trees[form],level);
+  const shapes=library(trees),local=[],casters=[],shades=new THREE.Group();
+  const shape=(form,level)=>local[form*ranges.length+level]??=siteShape(treeShape(trees,form,level));
   // The nearest is made of half a million triangles. In flight it is made
   // a little with each image, and the next one stands there until then.
   let patient=false,growing=false,before=0;
@@ -235,6 +384,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     before=now;
     growing=pending.size>0;
     for(const [form,job] of pending){
+      if(shapes[form*ranges.length]){pending.delete(form);continue;}
       let step;
       do step=job.next();while(!step.done&&performance.now()<until);
       if(!step.done)return;
@@ -247,7 +397,9 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     const tree=trees[form],most=cast?512:capacity[level];
     // The two uses of a tree share its vertices, never its instances.
     const geometry=new THREE.InstancedBufferGeometry(),from=shape(form,level);
+    const source=shapes[form*ranges.length+level];
     geometry.setIndex(from.index);
+    if(cast)geometry.setDrawRange(0,drawEnd(source,.39));
     for(const [name,attribute] of Object.entries(from.attributes))geometry.setAttribute(name,attribute);
     const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*most),stride,1);
     buffer.setUsage(THREE.DynamicDrawUsage);
@@ -258,10 +410,9 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     const mesh=new THREE.Mesh(geometry,material);
     mesh.frustumCulled=mesh.visible=false;
     (cast?shades:group).add(mesh);
-    return {mesh,buffer,geometry,material,count:0,capacity:most};
+    return {mesh,buffer,geometry,material,source,skipped:0,end:0,nearest:Infinity,bound:cast?shadowBound(source,tree):null,count:0,capacity:most,slots:new Array(most),writes:instanceWrites(buffer)};
   }
-  const close=new Map(),pool=[];
-  let used=0;
+  const close=new Map();
   // The same place for each spray as the vertex shader gives it, in the
   // format of shoots.js.
   function stand(tree,data,i,cut){
@@ -276,7 +427,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       out[t]=data[i]+k*(c*x-s*z+data[i+9]*y);
       out[t+1]=data[i+1]+k*y;
       out[t+2]=data[i+2]+k*(s*x+c*z+data[i+10]*y);
-      out[t+3]=.5*k;
+      out[t+3]=1;
       const l=v.getUint8(o+11)/255*reach,beyond=v.getUint8(o+6)/255*reach;
       for(const [at,to] of [[8,4],[12,8]]){
         const a=v.getInt8(o+at)*wide,b=v.getInt8(o+at+1),d=v.getInt8(o+at+2)*wide;
@@ -292,19 +443,32 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       out[t+14]=rank-Math.floor(rank);
       out[t+15]=tree.spray[o+23]/255;
     }
-    return out.subarray(0,16*many);
+    // A shoot with score < 9 must be within this distance on every
+    // axis. Each eye cell sees its own slab and both neighbours. Keep
+    // the original order in the bits so ties at the budget cut replay.
+    const span=Math.fround(.5*k),cell=Math.sqrt(9*Math.max(.15,span));
+    const axes=[new Map(),new Map(),new Map()];
+    for(let axis=0;axis<3;axis++){
+      const slabs=axes[axis];
+      for(let j=0;j<many;j++){
+        const at=Math.floor(out[16*j+axis]/cell);
+        for(let i=at-1;i<=at+1;i++){
+          let mask=slabs.get(i);
+          if(!mask)slabs.set(i,mask=new Uint32Array(Math.ceil(many/32)));
+          mask[j>>>5]|=1<<(j&31);
+        }
+      }
+    }
+    return {out,axes,cell,span};
   }
-  function formOf(data,i){
-    const family=Math.round(.5*data[i+11]);
-    return treeForm(family,data[i+3],data[i+11]-2*family);
-  }
+
   // Which row of `cuts` a tree has: 0 when nothing of it is cut.
   const words=Math.ceil(Math.max(...trees.map(t=>t.axes))/32),rows=512;
   const cuts=new THREE.DataTexture(new Uint32Array(words*rows),words,rows,THREE.RedIntegerFormat,THREE.UnsignedIntType);
   cuts.internalFormat='R32UI';
   cuts.needsUpdate=true;
   shared.cuts.value=cuts;
-  const known=new Map(),holds=new Array(rows).fill(null);
+  const primed=new Map(),known=new Map(),holds=new Array(rows).fill(null);
   const clear=around?createClearance(trees,{height:around.height,
     find:(x,z,r,visit)=>around.find(x,z,r,(data,i)=>visit(data,i,formOf(data,i)))}):null;
   let turn=1,frame=0;
@@ -312,7 +476,11 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     let tree=known.get(id);
     if(!tree){
       if(known.size>4096)for(const [old,{row}] of known)if(!row){known.delete(old);if(known.size<3000)break;}
-      known.set(id,tree={bits:clear?.(data,i,formOf(data,i))??null,row:0,frame:0});
+      // null is a completed solve with no cuts. A missing result (e.g.
+      // a teleport or disabled workers) still runs the identical solver.
+      const bits=primed.has(id)?primed.get(id):clear?.(data,i,formOf(data,i))??null;
+      primed.delete(id);
+      known.set(id,tree={bits,row:0,frame:0});
     }
     if(!tree.bits)return tree;
     if(!tree.row){
@@ -333,21 +501,40 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   }
   function put(b,id,data,i,opacity){
     if(b.count>=b.capacity)return false;
-    const o=stride*b.count++;
-    for(let j=0;j<stride;j++)b.buffer.array[o+j]=data[i+j];
-    b.buffer.array[o+7]=opacity;
-    b.buffer.array[o+15]=room(id,data,i).row;
+    const slot=b.count++,o=stride*slot,target=b.buffer.array;
+    // A cut row may be recycled while the tree is hidden. Refresh its
+    // lease on every visit, even for an otherwise unchanged shadow.
+    const row=room(id,data,i).row;
+    if(b.slots[slot]!==id){
+      b.slots[slot]=id;
+      for(let j=0;j<stride;j++)target[o+j]=data[i+j];
+      target[o+7]=opacity;
+      target[o+15]=row;
+      b.writes.mark(o,o+stride);
+    }else{
+      if(target[o+7]!==Math.fround(opacity)){
+        target[o+7]=opacity;
+        b.writes.mark(o+7,o+8);
+      }
+      if(target[o+15]!==row){
+        target[o+15]=row;
+        b.writes.mark(o+15,o+16);
+      }
+    }
     return true;
   }
   function publish(list){
     for(const b of list)if(b){
       b.mesh.visible=b.count>0;
       b.geometry.instanceCount=b.count;
-      if(b.count){
-        b.buffer.clearUpdateRanges();
-        b.buffer.addUpdateRange(0,b.count*stride);
-        b.buffer.needsUpdate=true;
+      if(b.count&&!b.bound){
+        const kept=Math.max(.24,26/Math.max(1,b.nearest));
+        b.geometry.setDrawRange(0,kept>=1?b.end:Math.min(b.end,drawEnd(b.source,kept)));
+        b.end=0;
       }
+      b.skipped=0;
+      b.nearest=Infinity;
+      b.writes.publish();
       b.count=0;
     }
   }
@@ -356,13 +543,27 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   const samples=[batches[0],batches[1],casters[0]].map(b=>b.mesh);
   return {group,shades,samples,
     // What of a tree there is no room for, one bit for each axis.
+    prime(id,bits){if(!known.has(id))primed.set(id,bits);},
     cut:(id,data,i)=>room(id,data,i).bits,
-    add(id,data,i,distance,opacity){
+    add(id,data,i,distance,opacity,eye,frustum,focal){
       let level=0;
       while(distance>ranges[level])level++;
       const form=formOf(data,i);
       if(!level&&!ready(form))level=1;
-      return put(batches[form*ranges.length+level]??=batch(form,level),id,data,i,opacity);
+      const b=batches[form*ranges.length+level]??=batch(form,level);
+      // The shader measures from half height without observer LOD bias.
+      const d=eye?Math.sqrt((eye.x-data[i])**2+(eye.y-data[i+1]-.5*data[i+3])**2+(eye.z-data[i+2])**2):0;
+      if(b.count+b.skipped>=b.capacity)return false;
+      const end=frustum?visibleEnd(profile(b.source,trees[form]),data,i,frustum,.00091*d/focal):b.source.index.count;
+      if(!end){
+        // Reserve the same LOD slot without uploading a hidden instance.
+        // Nearby shoot selection still runs independently.
+        b.skipped++;
+        return true;
+      }
+      b.end=Math.max(b.end,end);
+      b.nearest=Math.min(b.nearest,d);
+      return put(b,id,data,i,opacity);
     },
     // The wind of the place, for those that are made later too.
     blow(wind){
@@ -380,19 +581,34 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
         if(close.size>=24)close.delete(close.keys().next().value);
         close.set(id,near=stand(trees[formOf(data,i)],data,i,room(id,data,i).bits));
       }
+      const {out,axes,cell,span}=near;
+      const x=axes[0].get(Math.floor(eye.x/cell));
+      const y=axes[1].get(Math.floor(eye.y/cell));
+      const z=axes[2].get(Math.floor(eye.z/cell));
+      if(!x||!y||!z)return;
       const family=Math.round(.5*data[i+11]);
-      for(let k=0;k<near.length;k+=16){
-        const score=batches.score(eye,near[k],near[k+1],near[k+2],near[k+3]);
-        if(score<9){
-          const record=pool[used++]??=new Float32Array(16);
-          record.set(near.subarray(k,k+16));
-          record[3]=1;
-          batches.collect(record,0,family,score);
-        }
+      for(let j=0;j<x.length;j++)for(let m=x[j]&y[j]&z[j];m;m&=m-1){
+        const k=16*(32*j+31-Math.clz32(m&-m));
+        const score=batches.score(eye,out[k],out[k+1],out[k+2],span);
+        if(score<9)batches.collect(out,k,family,score);
       }
     },
-    reached(){used=0;},
-    cast(id,data,i){const form=formOf(data,i);put(casters[form]??=batch(form,3,true),id,data,i,1);},
+    cast(id,data,i,offset,reach){
+      const form=formOf(data,i),b=casters[form]??=batch(form,3,true);
+      // throughTrees has zero weight beyond .98 of the map radius.
+      // Keep the entire radius for PCF taps and the snapped texel grid.
+      if(offset>reach){
+        const {radius,vertical}=b.bound;
+        const wide=radius*Math.sqrt(data[i+8])*Math.hypot(data[i+4],data[i+5]);
+        const lean=(.5+vertical)*Math.hypot(data[i+9],data[i+10]);
+        if(offset>reach+data[i+3]*Math.hypot(wide+lean,vertical)+.01){
+          // No vertex can reach a receiver. Do not solve branch
+          // collisions or rent a cut row for a rejected shadow.
+          return;
+        }
+      }
+      put(b,id,data,i,1);
+    },
     castEnd(){publish(casters);},
     dispose(){cuts.dispose();for(const b of [...batches,...casters])if(b){b.geometry.dispose();b.material.dispose();}}};
 }

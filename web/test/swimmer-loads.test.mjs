@@ -168,3 +168,15 @@ test('palm orientation redirects pressure and changes pull without changing buoy
   near(flat.propulsion,row(0,-1).propulsion);
   near(row(1,1,0,-dt).propulsion,0);
 });
+
+test('a contact slice excludes sediment below a thin moving film',()=>{
+  function litres(y,waterDepth){
+    const {sample}=createSwimmerLoads();
+    return sample(frame(0,{y}),()=>({wave:0,waterDepth})).displacedVolume*1000;
+  }
+  equal(litres(0,0),0);
+  equal(litres(-.4,.01),0);
+  ok(litres(0,.01)>0&&litres(0,.01)<litres(0,.05));
+  near(litres(0,.20),41.25);
+  near(litres(-.25,.5),82.5);
+});

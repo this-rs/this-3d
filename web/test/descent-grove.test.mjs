@@ -2,8 +2,11 @@ import {test} from 'node:test';
 import {deepEqual, equal, notEqual, ok} from 'node:assert/strict';
 import {PerspectiveCamera, Vector3} from 'three';
 import {bakeGrove,createGrove} from '../examples/descent/grove.js';
-import {elevation, fov, route} from '../examples/descent/site.js';
+import {elevation, fov, grid, route} from '../examples/descent/site.js';
 import {worldFrame} from '../examples/descent/world.js';
+import {createFooting} from '../examples/descent/footing.js';
+import {buildRings} from '../presentation/planet-rings.js';
+import {treadSurface} from '../examples/descent/tread.js';
 
 test('remote scree surrounds the landing, while tree, copse and grass distributions respect the ice cap',()=>{
   const height=()=>46,sun=new Vector3(.748,.36,-.567).normalize();
@@ -34,6 +37,36 @@ test('remote scree surrounds the landing, while tree, copse and grass distributi
   const lowland=sample(0,90),other=sample(0,90.0001);
   for(let i=0;i<lowland.length;i++)notEqual(lowland[i],other[i]);
   sample(90,0);
+});
+
+test('alpine scree stays embedded across the moving tread and shares normals at the crown',()=>{
+  const origin=worldFrame(-49.19686,-29.55858),sun=new Vector3(.748,.36,-.567).normalize();
+  const local={...grid,levels:7,height:origin.height},lod={level:0,blend:1};
+  const footing=createFooting(local,buildRings(local));
+  const bed=(x,z)=>footing(x,z,lod),detail=treadSurface(bed,origin.seed).height;
+  const {stones:{buffers:{position},cells,index}}=bakeGrove(bed,sun,null,origin.seed,detail,origin);
+  let start=0,flakes=0,blocks=0;
+  for(let i=0;i<cells.length;i+=7){
+    const end=cells[i],triangles=(end-start)/3;
+    const points=new Set(index.subarray(start,end));
+    let sunk=0;
+    for(const id of points){
+      const x=position[3*id],y=position[3*id+1],z=position[3*id+2];
+      if(y<Math.min(bed(x,z),detail(x,z))-.001)sunk++;
+    }
+    // Both chipped stones and larger blocks are closed shells. The
+    // six- and seven-sided chips have a distinct crown and buried base.
+    ok([20,24,28,80,320].includes(triangles));
+    equal(points.size,triangles/2+2);
+    ok(sunk>0);
+    if(triangles===24||triangles===28){
+      ok(sunk>=triangles/4+1);
+      flakes++;
+    }else if(triangles>=80)blocks++;
+    start=end;
+  }
+  equal(start,index.length);
+  ok(flakes>100&&blocks>10);
 });
 
 test('the lakeside trees are grown ones, with a record each and a trunk to walk around',()=>{

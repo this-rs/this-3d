@@ -91,7 +91,12 @@ export function niche(point,local,grade){
   const growth=growthSeason(X,Y,Z,normal,wet,exposure,stress,shelter,point.generation??0);
   const potential=1+.22*tropical*smooth((rooting-.55)/.45);
   const stature=treeScale(growth,rootSeed(u,v),potential);
-  const cover=trees*(1-stress)*(.075+.925*vigor);
+  // Sheltered pockets retain saplings on moderately eroded slopes.
+  // Give them a share of the open ground, leaving bare cliffs and
+  // drought limits intact. A full stand has no room for extra stems.
+  const closure=(1-stress)*(.075+.925*vigor);
+  const refuge=shelter*(1-stress)*(1-aridity);
+  const cover=trees*(closure+.33*refuge*(1-closure));
   const leaf=(.88+.09*tropical)*smooth((warmth+.18*exposure-.16)/.59)*smooth((damp+.27*(basin-.5)-.27)/.3);
   const pine=(1-leaf)*smooth((.68+.21*exposure+.15*stress-damp-.06)/.34);
   return {cover,leaf,pine,damp,warmth,vigor,stress,rooting,stature,tropical,aridity,
@@ -154,8 +159,9 @@ vec2 grazingCuts(vec3 p,float metres){
                      dot(p,normalize(cross(basinU,basinV)))));
   return smoothstep(4.,38.,metres)*(1.-smoothstep(vec2(.15),vec2(.5),area));
 }
-Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet,vec3 catchment,float metres){
-  vec3 bands=mix(climateBands(p),catchment,grazingCuts(p,metres).xyy);
+// Keep the implicit texture gradients outside material branches, even
+// when a bare or snow-covered pixel has no need for the climate model.
+Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet,vec3 bands){
   float pitch=clamp(dot(face,p),0.,1.);
   float stress=smoothstep(.028,.293,1.-pitch);
   float exposure=clamp(3.*p.z,-1.,1.)*(pitch*p.z-face.z);
@@ -171,8 +177,12 @@ Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet,vec3 catchment,f
   return Habitat(damp,vigor,leaf,pine,aridity,tropical,
     (1.-stress)*mix(1.,c.woodland,reach),mix(1.,c.pasture,reach));
 }
+Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet,vec3 catchment,float metres){
+  vec3 bands=mix(climateBands(p),catchment,grazingCuts(p,metres).xyy);
+  return forestHabitat(p,face,altitude,wet,bands);
+}
 Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet){
-  return forestHabitat(p,face,altitude,wet,vec3(0.),0.);
+  return forestHabitat(p,face,altitude,wet,climateBands(p));
 }
 vec3 standColour(Habitat stand){
   vec3 spruce=vec3(.084,.145,.117);

@@ -2,11 +2,38 @@ import * as T from 'three';
 import {daylightAirGLSL} from '../../src/daylight.js';
 
 const gravity=9.81,columns=29,mid=(columns-1)/2;
+// Match the runup chart's resolved velocity range. A finite height
+// difference across two charts is not a water velocity.
+const waterSpeed=v=>Math.max(-2,Math.min(2,v??0));
+const maxLift=4.2;
+
+// Only a fraction of the displaced water reaches the free surface.
+// Specific kinetic energy sets jet speed, momentum flux sets how much
+// of the lip stays intact. A faster strike atomises a larger fraction.
+function discharge(flow,vx,vz,normal){
+  const {volume,energy,dt}=flow;
+  if(!(volume>0&&energy>0&&dt>0))return;
+  const speed=Math.sqrt(2*energy/(1000*volume));
+  const power=-Math.expm1(-volume*speed/(dt*.024));
+  if(!(speed>.38&&power>.065))return;
+  const slide=Math.hypot(vx,vz),incidence=normal/Math.max(.001,Math.hypot(slide,normal));
+  const entry=Math.max(0,-incidence),exit=Math.max(0,incidence);
+  // Limit the fastest coherent jet as energy goes to breakup and air.
+  const jet=maxLift*Math.tanh(speed/maxLift);
+  return {
+    power,volume,radius:flow.radius,
+    vx:waterSpeed(flow.currentX),vz:waterSpeed(flow.currentZ),vy:waterSpeed(flow.vertical),
+    carry:jet*(.42+.2*exit)/Math.max(speed,slide),
+    across:jet*(.34+.21*entry-.19*exit),
+    lift:jet*(.49+.15*entry+.31*exit),
+    drops:Math.round(18*Math.tanh(Math.sqrt(volume/.0004)*speed/7))
+  };
+}
 
 // A fan of neighbouring jets leaves the free surface together. The
 // leading edge travels furthest, the slower interior falls back first.
 // One pooled, double-sided draw covers all active splashes.
-function createSheets(sun,surfaceAt) {
+function createSheets(sun,surfaceAt,groundAt,stats) {
   const capacity=18,rows=5;
   // Each cross section keeps its own launch time, position, velocity
   // and load. A new stroke can never pull the old lip along with it.
@@ -62,12 +89,12 @@ function createSheets(sun,surfaceAt) {
         vec3 area=cross(dFdx(world),dFdy(world));
         vec2 du=dFdx(flow.xy),dv=dFdy(flow.xy);
         float stretch=length(area)/max(1.e-12,abs(du.x*dv.y-du.y*dv.x));
-        float rupture=smoothstep(.075,.32,stretch);
+        float rupture=smoothstep(.075,.32,stretch/(.7+.85*power));
         float border=flow.y-.65-.22*fold-.16*textureFine+.24*life;
         float lip=1.-smoothstep(0.,.11,abs(border));
         float thickness=mix(fold,textureFine,.47)+.10*lip-.21-.68*life+.38*(spray-.5);
         float edge=max(.035,.55*fwidth(thickness));
-        float depth=thickness-.35*rupture;
+        float depth=thickness-.26*rupture;
         float intact=smoothstep(-edge,edge,depth)*(1.-smoothstep(-.05,.05,border));
         float rim=max(lip,1.-smoothstep(.0,.11,abs(depth)));
         vec3 n=area*inversesqrt(max(1.e-24,dot(area,area)));
@@ -109,6 +136,7 @@ function createSheets(sun,surfaceAt) {
   function section(f,j,t,x,y,z,vx,vy,vz,power){
     const k=j*8,a=f.jets;
     a[k]=t;a[k+1]=x;a[k+2]=y;a[k+3]=z;
+    vy=Math.min(maxLift,vy);
     a[k+4]=vx;a[k+5]=vy;a[k+6]=vz;a[k+7]=power;
     f.end=Math.max(f.end,t+2*vy/gravity+.055);
   }
@@ -117,7 +145,7 @@ function createSheets(sun,surfaceAt) {
   // *measured* positions. Join only consecutive samples of the same cut.
   // Entry ejects water across the track. Withdrawal carries a narrower
   // film higher, with more of the horizontal velocity of the limb.
-  function sweep(x,z,t,power,vx,vz,random,member,normal,speed){
+  function sweep(x,z,t,power,vx,vz,random,member,normal,speed,flow){
     const angle=Math.atan2(vz,vx);
     let fan;
     for(const f of fans){
@@ -129,33 +157,37 @@ function createSheets(sun,surfaceAt) {
     if(start){
       fan=fresh(x,z,t,power,member,random);
       fan.left=mid-3;fan.right=mid+3;
-      fan.radius=(member<2?.045:member<4?.053:.039)*(.89+.22*random());
+      fan.radius=(flow?.radius??(member<2?.045:member<4?.053:.039))*(.89+.22*random());
     }else{
       fan.left--;fan.right++;
       fan.latest=t;fan.x=x;fan.z=z;
     }
     fan.angle=angle;
     const rise=Math.min(3,Math.max(0,normal)),fall=Math.min(3,Math.max(0,-normal));
-    const carry=Math.min(.27+.055*rise,1.45/speed);
-    const across=.11+.24*power+.12*fall+.042*speed;
-    const lift=.22+.43*power+.29*rise+.21*fall+.083*speed;
+    const carry=flow?.carry??Math.min(.27+.055*rise,1.45/speed);
+    const across=flow?.across??.11+.24*power+.12*fall+.042*speed;
+    const lift=flow?.lift??.22+.43*power+.29*rise+.21*fall+.083*speed;
     const radius=fan.radius*(.85+.22*power);
     for(let j=fan.left;j<=fan.right;j+=start?1:fan.right-fan.left){
-      const theta=angle+Math.PI-.5*Math.PI*(j-mid)/(mid-fan.left);
+      // Wrap the initial front around the bow on entry, around the
+      // trailing edge on withdrawal. Both end columns lie abeam.
+      const offset=.5*Math.PI*(j-mid)/(mid-fan.left);
+      const theta=angle+(flow&&normal<=0?offset:Math.PI-offset);
       const c=Math.cos(theta),s=Math.sin(theta);
       const u=x+c*radius,w=z+s*radius;
       const ridge=.94+.09*Math.sin(fan.seed+61*(t-fan.start)+.7*j)+.10*random();
       const out=across*(1.52-.52*ridge);
-      section(fan,j,t,u,surfaceAt(u,w),w,carry*vx+out*c,
-        Math.min(1.81,lift*ridge),carry*vz+out*s,power);
+      const vy=flow?Math.max(.03,flow.vy+lift*ridge):Math.min(1.81,lift*ridge);
+      section(fan,j,t,u,surfaceAt(u,w),w,(flow?.vx??0)+carry*vx+out*c,
+        vy,(flow?.vz??0)+carry*vz+out*s,power);
     }
     return fan;
   }
 
-  function launch(x,y,z,t,power,vx,vz,random,member,normal){
-    if(power<.17)return;
+  function launch(x,y,z,t,power,vx,vz,random,member,normal,flow){
+    if(power<.17&&!flow)return;
     const speed=Math.hypot(vx,vz);
-    if(member!==undefined&&speed>.18)return sweep(x,z,t,power,vx,vz,random,member,normal,speed);
+    if(member!==undefined&&speed>.18)return sweep(x,z,t,power,vx,vz,random,member,normal,speed,flow);
     // A vertical hit lacks a resolved sweep direction. Keep a single
     // short fan per local impact patch in this case.
     for(const f of fans){
@@ -164,7 +196,7 @@ function createSheets(sun,surfaceAt) {
     const fan=fresh(x,z,t,power,member,random);
     const centre=(speed>.1?Math.atan2(vz,vx):random()*Math.PI*2)+.32*(random()-.5);
     const span=5.84-3.31*Math.min(1,speed/1.8),carry=Math.min(.29,.95/Math.max(.001,speed));
-    const radius=.043+.024*random();
+    const radius=flow?.radius??.043+.024*random();
     let phase=6.28*random(),lobe=6.28*random();
     for(let j=0;j<columns;j++){
       const u=j/(columns-1)-.5,angle=centre+span*u;
@@ -174,6 +206,12 @@ function createSheets(sun,surfaceAt) {
       phase+=.83+.94*random();
       lobe+=.24+.19*random();
       const ridge=.83+.11*Math.sin(phase)+.105*Math.sin(lobe)+.067*random();
+      if(flow){
+        const px=x+c*radius,pz=z+s*radius,out=flow.across*(1.36-.53*ridge);
+        section(fan,j,t,px,surfaceAt(px,pz),pz,flow.vx+flow.carry*vx+c*out,
+          Math.max(.03,flow.vy+flow.lift*ridge),flow.vz+flow.carry*vz+s*out,power);
+        continue;
+      }
       const lift=(.41+1.54*power)*ridge*(1-2*u*u);
       const outward=(.18+.61*power)*(1.36-.53*ridge);
       section(fan,j,t,x+c*radius,y,z+s*radius,vx*carry+c*outward,lift,vz*carry+s*outward,power);
@@ -183,6 +221,7 @@ function createSheets(sun,surfaceAt) {
 
   function update(elapsed,reset){
     let n=0;
+    stats.sheets=stats.jets=stats.height=0;
     for(const f of fans){
       if(reset){f.start=f.latest=-Infinity;continue;}
       if(!Number.isFinite(f.start)||elapsed<f.start||elapsed>=f.end)continue;
@@ -194,9 +233,14 @@ function createSheets(sun,surfaceAt) {
         const rise=age*lift,y=jets[k+2]-.5*gravity*age*age;
         const u=jets[k+1],w=jets[k+3],dx=age*jets[k+4],dz=age*jets[k+6];
         const root=Math.min(1,.5*gravity*age/lift),s=.18+.82*root*root;
-        const water=surfaceAt(u+dx*s,w+dz*s);
-        const first=rise>0?Math.min(1,Math.max(0,(water-y)/rise)):0;
+        const px=u+dx*s,pz=w+dz*s;
+        const water=surfaceAt(px,pz),floor=groundAt(px,pz);
+        const first=rise>0?Math.min(1,Math.max(0,(Math.max(water,floor)-y)/rise)):0;
         const life=first===1?1:root;
+        if(life<1){
+          stats.jets++;
+          stats.height=Math.max(stats.height,y+rise-jets[k+2]);
+        }
         for(let h=0;h<rows;h++){
           const v=first+(1-first)*h/(rows-1),travel=.18+.82*v*v;
           a[n++]=u+travel*dx;
@@ -217,6 +261,7 @@ function createSheets(sun,surfaceAt) {
     }
     if(reset)head=0;
     geometry.setDrawRange(0,n/(7*columns*rows)*(columns-1)*(rows-1)*6);
+    stats.sheets=n/(7*columns*rows);
     mesh.visible=n>0;
     if(n){
       data.clearUpdateRanges();
@@ -230,8 +275,9 @@ function createSheets(sun,surfaceAt) {
 // Each fixed-step contact releases a few drops. Keep launch data in world
 // metres so the swimmer can move away without dragging the spray along.
 export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surfaceAt=()=>0,
-  groundAt=()=>-Infinity,onLand,onAir}={}) {
-  const capacity=512,sheets=createSheets(sun,surfaceAt);
+  groundAt=()=>-Infinity,surfaceSample,onLand,onAir}={}) {
+  const stats={sheets:0,jets:0,drops:0,height:0,waterHits:0,groundHits:0,emitted:0,skipped:0};
+  const capacity=512,sheets=createSheets(sun,surfaceAt,groundAt,stats);
   const launch=new Float64Array(8*capacity);
   const clearance=new Float64Array(capacity),secondary=new Uint8Array(capacity);
   const buffer=new T.InterleavedBuffer(new Float32Array(4*capacity),4);
@@ -263,7 +309,7 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
         // Keep the head on its ballistic path, trailing towards launch.
         float capillary=sqrt(1000.*diameter*diameter*diameter/.072);
         float neck=1.-smoothstep(.92,2.85,flightTime/capillary);
-        float trail=min(flightTime,min(.034,.65*capillary)*neck+.0052);
+        float trail=min(flightTime,min(.024,.38*capillary)*neck+.0034);
         // Project both ends of the chord, including perspective at the
         // edge of a wide-angle view. Never trail behind the launch point.
         float depth=max(.001,-head.z);
@@ -275,7 +321,7 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
         vec2 axis=s>.00001?v/s:vec2(1.,0.);
         // A tracer covers a small packet of spray. Preserve its projected
         // coverage as the packet becomes smaller than the filter kernel.
-        float pixels=px*diameter*(1.82+.64*neck);
+        float pixels=px*diameter*(1.57+.65*neck);
         float width=sqrt(pixels*pixels+1.96);
         // The chord uses mean velocity, the offset perpendicular to it
         // is the ballistic arc. Detached beads retain a short exposure.
@@ -337,16 +383,17 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
     if(count===capacity&&clock!==-Infinity){
       let free=0;
       while(Number.isFinite(launch[head*8])){
-        if(++free===capacity)return;
+        if(++free===capacity){stats.skipped++;return;}
         head=(head+1)%capacity;
       }
     }
+    stats.emitted++;
     const k=head*8;
     launch[k]=t;
     launch[k+1]=x;
     launch[k+2]=z;
     launch[k+3]=vx;
-    launch[k+4]=vy;
+    launch[k+4]=Math.min(maxLift,vy);
     launch[k+5]=vz;
     launch[k+6]=size;
     launch[k+7]=level??surfaceAt(x,z);
@@ -355,19 +402,54 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
     count=Math.min(capacity,count+1);
   }
 
-  function impact(x,z,t,strength,vx=0,vz=0,member,normal=0) {
-    if(strength<.12)return;
-    const power=Math.min(1,strength);
+  function shed(flow,fan,t,x,y,z,vx,vz){
+    const drops=flow.drops;
+    // A packet traces part of the lip. Limit the represented bead
+    // volume to 0.5% of the swept volume, even for a shallow skim.
+    const diameter=Math.min(.006,Math.cbrt(.005*flow.volume*6/(Math.PI*Math.max(1,drops))));
+    for(let i=0;i<drops;i++){
+      let launchTime=t,px=x,pz=z,level=y,dx,dz,dy;
+      if(fan){
+        const a=fan.jets,left=random()<.5;
+        const k=8*(fan.start===t?fan.left+Math.floor((i+random())*(fan.right-fan.left+1)/drops)
+          :left?fan.left:fan.right);
+        const prev=k+(left?8:-8);
+        const f=fan.start===t?0:(i+random())/drops;
+        const g=1-f,b=f?prev:k;
+        px=g*a[k+1]+f*a[b+1];level=g*a[k+2]+f*a[b+2];pz=g*a[k+3]+f*a[b+3];
+        dx=g*a[k+4]+f*a[b+4];dy=g*a[k+5]+f*a[b+5];dz=g*a[k+6]+f*a[b+6];
+        launchTime=g*a[k]+f*a[b];
+      }else{
+        // A continuing vertical strike shares the existing crown.
+        const angle=2*Math.PI*(i+random())/drops;
+        dx=flow.vx+flow.carry*vx+flow.across*Math.cos(angle);
+        dz=flow.vz+flow.carry*vz+flow.across*Math.sin(angle);
+        dy=flow.vy+flow.lift;
+      }
+      const scatter=flow.across*.84;
+      const size=.24+.76*random();
+      bead(launchTime,px,pz,dx+scatter*(random()-.5),
+        Math.max(.03,flow.vy+(dy-flow.vy)*(1.43-.57*size+.26*random())),
+        dz+scatter*(random()-.5),diameter*size,level);
+    }
+  }
+
+  function impact(x,z,t,strength,vx=0,vz=0,member,normal=0,contact) {
+    const flow=contact&&discharge(contact,vx,vz,normal);
+    if(contact ? !flow : strength<.12)return;
+    const power=flow?.power??Math.min(1,strength);
     seed=Math.round(t*100000)^Math.imul(Math.round(x*1000),7919)^Math.round(z*1000);
+    const y=contact?.wave??surfaceAt(x,z);
+    const dropSeed=seed;
+    const fan=sheets.launch(x,y,z,t,power,vx,vz,random,member,normal,flow);
+    seed=dropSeed;
+    if(flow)return shed(flow,fan,t,x,y,z,vx,vz);
     // Break the same entrained volume into smaller beads at high
     // normal speed. The cube root keeps the mass budget independent
     // of the number of fragments.
     const fragments=member===undefined?1:1+Math.min(3,Math.abs(normal));
-    const drops=Math.round(power*6*fragments),y=surfaceAt(x,z);
+    const drops=Math.round(power*6*fragments);
     const scale=1/Math.cbrt(fragments);
-    const dropSeed=seed;
-    const fan=sheets.launch(x,y,z,t,power,vx,vz,random,member,normal);
-    seed=dropSeed;
     for(let i=0;i<drops;i++) {
       if(fan&&member!==undefined&&fan.angle!==undefined){
         // A plunging hand throws droplets sideways. An exiting one
@@ -407,6 +489,7 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
   }
 
   function reset(){
+    stats.drops=stats.waterHits=stats.groundHits=stats.emitted=stats.skipped=0;
     clock=previous=-Infinity;
     head=count=0;
     mesh.visible=false;
@@ -428,30 +511,49 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
       const vx=launch[k+3],vy=launch[k+4],vz=launch[k+5],d=launch[k+6];
       const x=launch[k+1]+age*vx,z=launch[k+2]+age*vz;
       const water=surfaceAt(x,z),gap=launch[k+7]+age*(vy-.5*gravity*age)-water;
-      if(gap>0&&age<1){
+      if(gap>0&&groundAt(x,z)>=water+gap){
+        stats.groundHits++;
+        launch[k]=-Infinity;
+        continue;
+      }
+      if(gap>0){
         clearance[i]=gap;
         active++;
         continue;
       }
       const started=launch[k];
       launch[k]=-Infinity;
-      if(gap>0)continue;
-      // Interpolate the moving surface over the fixed tick, keeping the
-      // ballistic acceleration exact. The derivative at the root gives
-      // the normal entry speed relative to the advancing wave.
+
+      // Interpolate only the time of intersection. A freshly released
+      // bead can already lie inside the updated wave. No separation
+      // means no falling impact, even for a very short first substep.
       const span=Math.min(age,dt),h=clearance[i],b=(gap-h)/span+.5*gravity*span;
-      const entry=Math.sqrt(b*b+2*gravity*h);
-      const hit=age-span+Math.min(span,(b+entry)/gravity);
+      if(h===0&&b<=0)continue;
+      const closing=Math.sqrt(b*b+2*gravity*h);
+      const hit=age-span+Math.min(span,(b+closing)/gravity);
       const u=launch[k+1]+hit*vx,v=launch[k+2]+hit*vz;
       const level=launch[k+7]+hit*(vy-.5*gravity*hit);
-      if(groundAt(u,v)>=level)continue;
+      if(groundAt(u,v)>=level){stats.groundHits++;continue;}
+      // Use the local water frame at the hit, never a jump in chart
+      // height divided by a tiny release interval. Height-only callers
+      // approximate the wave velocity within the same physical bounds.
+      const sample=surfaceSample?.(u,v),fall=vy-gravity*hit;
+      const sx=sample?.slopeX??0,sz=sample?.slopeZ??0,n=Math.hypot(1,sx,sz);
+      const cx=waterSpeed(sample?.currentX),cz=waterSpeed(sample?.currentZ);
+      const cy=waterSpeed(sample?sample.vertical:fall+closing);
+      const entry=(cy-fall+sx*(vx-cx)+sz*(vz-cz))/n;
+      if(!(entry>0))continue;
+      stats.waterHits++;
       // Weber number compares impact inertia with surface tension. A
       // strong cavity can eject one smaller drop; it cannot start a fan.
       const weber=1000*d*entry*entry/.072;
       const rebound=!secondary[i]&&d>.004&&weber>110;
       const jet=rebound?Math.min(.64,.26*entry):0;
-      const impulse=Math.min(.16,d*d*d*2.4e5*(entry+.42**3*jet));
-      onLand?.(u,v,started+hit,impulse);
+      // Include the recoil of the smaller outgoing bead. The fine
+      // ripple solver takes kg m/s, the broad wake a bounded strength.
+      const transfer=d*d*d*(entry+.42**3*jet);
+      const impulse=(1000*Math.PI/6)*transfer;
+      onLand?.(u,v,started+hit,Math.min(.16,2.4e5*transfer),impulse);
       if(weber>45&&!secondary[i]){
         const area=4*d*d*Math.min(1,(weber-45)/180);
         onAir?.(u,v,area,.27*vx,.27*vz,3*d);
@@ -459,11 +561,15 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
       if(!rebound)continue;
       launch[k]=started+hit;
       launch[k+1]=u;launch[k+2]=v;
-      const surfaceVelocity=vy-gravity*hit+entry;
-      launch[k+3]=.27*vx;launch[k+4]=surfaceVelocity+jet;launch[k+5]=.27*vz;
+      // Retain 27% of tangential velocity, reversing only the normal
+      // component. The smaller bead receives at most 26% of entry speed.
+      const correction=(jet+.27*entry)/n;
+      launch[k+3]=cx+.27*(vx-cx)-sx*correction;
+      launch[k+4]=Math.min(maxLift,cy+.27*(fall-cy)+correction);
+      launch[k+5]=cz+.27*(vz-cz)-sz*correction;
       launch[k+6]=.42*d;
       launch[k+7]=level;
-      clearance[i]=Math.max(0,(age-hit)*(jet-.5*gravity*(age-hit)));
+      clearance[i]=Math.max(0,(age-hit)*(n*jet-.5*gravity*(age-hit)));
       secondary[i]=1;
       active++;
     }
@@ -471,7 +577,15 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
   }
 
   function update(elapsed,enabled,viewportHeight) {
-    if(!enabled||elapsed<previous){reset();return;}
+    // With a simulation clock only advance/reset can cancel a return.
+    // Flying out of view must not destroy the pending impact.
+    if(clock===-Infinity&&(!enabled||elapsed<previous)){reset();return;}
+    if(!enabled){
+      mesh.visible=sheets.mesh.visible=false;
+      stats.drops=stats.sheets=stats.jets=stats.height=0;
+      geometry.setDrawRange(0,0);
+      return;
+    }
     sheets.update(elapsed,false);
     previous=elapsed;
     let n=0;
@@ -480,6 +594,7 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
       if(!Number.isFinite(age))continue;
       const y=age*(launch[k+4]-.5*gravity*age);
       if(y<0&&clock===-Infinity)continue;
+      stats.height=Math.max(stats.height,y);
       motion.array[n]=launch[k+3];
       motion.array[n+1]=launch[k+4]-gravity*age;
       motion.array[n+2]=launch[k+5];
@@ -489,6 +604,7 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
       buffer.array[n++]=launch[k+2]+age*launch[k+5];
       buffer.array[n++]=launch[k+6];
     }
+    stats.drops=n/4;
     mesh.visible=n>0||sheets.mesh.visible;
     geometry.setDrawRange(0,n/4);
     if(!n){
@@ -509,5 +625,5 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
     geometry.dispose();
     material.dispose();
   }
-  return {mesh,impact,advance,reset,update,dispose};
+  return {mesh,stats,impact,advance,reset,update,dispose};
 }

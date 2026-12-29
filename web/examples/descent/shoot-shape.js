@@ -80,6 +80,7 @@ export function shootShape(layer,size,{centre=size/2,foot=0,pine=false,calm=1,fi
   function bud(x,y,a,l,young,pigment){
     const main=x===centre&&Math.abs(a-Math.PI/2)<1e-6;
     if(main)at(y);
+    else tilt=(random()-.5)*1.76;
     const foot=onBranch(x,y);
     const axis=main?v(0,1):out().multiplyScalar(Math.cos(a)).add(v(0,Math.sin(a)))
       .addScaledVector(normal(),(random()-.5)*1.28).normalize();
@@ -89,8 +90,8 @@ export function shootShape(layer,size,{centre=size/2,foot=0,pine=false,calm=1,fi
     // the tip. Pine pairs share a sheath then diverge in two axes.
     // Pack the flushing bud more tightly. Draw the additional whorl
     // from a private continuation so the next branch keeps its pose.
-    const count=Math.round(l*(pine?.13:.36)),phase=tau*random();
-    const extra=young?Math.round(l*.12):0;
+    const count=Math.round(l*(pine?.24:.36)),phase=tau*random();
+    const extra=young?Math.round(l*(pine?.16:.12)):0;
     let next;
     for(let j=0;j<count+extra;j++){
       if(j===count)next=seed;
@@ -98,9 +99,13 @@ export function shootShape(layer,size,{centre=size/2,foot=0,pine=false,calm=1,fi
       const theta=phase+j*2.39996+.54*random();
       const p=foot.clone().addScaledVector(axis,l*s);
       if(main)node=p.y;
-      const spread=(pine?.93:1.32)*(1-.66*s)*(.68+.5*random())*
-        (young?(j<count?.84:.62):1);
-      const length=(pine?53+42*random():21+22*random())*(1-.18*s);
+      // A compact brush at the growing end. The inner whorl follows the
+      // stem, the older outer needles still spread away from it.
+      const spread=(pine?.93:1.32)*(1-(young?.51:.63)*s)*(.71+.44*random())*
+        (young?(j<count?(pine?.90:.72):.54):1);
+      // The short inner blades close around a flushing spruce bud. Keep
+      // the tips together instead of projecting a few long spikes.
+      const length=(pine?53+42*random():young?24+8*random():23+17*random())*(1-.18*s);
       for(let pair=0;pair<(pine?2:1);pair++){
         const angle=theta+pair*(.12+.31*random());
         const radial=u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(t,Math.sin(angle));
@@ -109,13 +114,15 @@ export function shootShape(layer,size,{centre=size/2,foot=0,pine=false,calm=1,fi
         const hue=pigment+.1*s+.09*(random()-.5)+(young?.16:0);
         const b=v().crossVectors(axis,radial);
         const c=v().crossVectors(dir,b);
-        const width=fine*(young?1.19:1);
+        // Keep the radial section of each needle when seen in profile.
+        // On flushing spruce the blades are broad almost to the end.
+        const width=fine*(pine?(young?1.56:1.27):(young?1.87:1.40));
         const tip=p.clone().addScaledVector(dir,length*(.87+.22*random()));
         // A triangular section stays visible end-on. The light edge
         // follows one ridge, even when the shoot rotates past the eye.
         // The short needles carry a narrow flat edge to the end of
         // the blade. Keep the pointed apex for paired pine needles.
-        const end=pine?0:width*(.43+.17*s);
+        const end=pine?0:width*((young?.69:.52)+.11*s);
         const k=vertex(tip.clone().addScaledVector(b,-end),0,0,1,hue+.09);
         vertex(p.clone().addScaledVector(b,-width),0,-1,0,hue*.82);
         vertex(p.clone().addScaledVector(b,width),0,1,0,hue*.86);

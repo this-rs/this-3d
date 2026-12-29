@@ -217,3 +217,53 @@ test('an eye that turns around a twig replays the exact selection of leaves, and
     deepEqual(frame(0),first);
   }
 });
+
+test('spruce has one stalk per lateral bud and broad flushing tips within the existing budget',()=>{
+  const {position,organ,node,index}=twigModels()[0];
+  const point=i=>v().fromArray(position,3*i);
+  const stalks=new Set();
+  const young=[],old=[],flushLengths=[],olderLengths=[];
+  for(let i=0;i<node.length;){
+    if(organ[4*i]===-1){
+      ok(!stalks.has(node[i]),'two stalks leaving the same lateral bud');
+      stalks.add(node[i]);
+      i+=6;
+      continue;
+    }
+    const width=point(i+1).distanceTo(point(i+2)),end=point(i).distanceTo(point(i+4));
+    ok(end<width&&width<.004);
+    (organ[4*i+3]>.80?young:old).push(end);
+    const root=point(i+1).lerp(point(i+2),.5),tip=point(i).lerp(point(i+4),.5);
+    (organ[4*i+3]>.80?flushLengths:olderLengths).push(tip.distanceTo(root));
+    i+=5;
+  }
+  const mean=a=>a.reduce((s,n)=>s+n,0)/a.length;
+  ok(stalks.size>20&&young.length>400&&old.length>600);
+  ok(mean(young)>.002&&mean(young)>1.5*mean(old));
+  // Soft growth forms a close brush. Outliers, not the mean, used to
+  // extend beyond the silhouette as far as the fully grown needles.
+  const p95=a=>a.sort((x,y)=>x-y)[Math.floor(.95*a.length)];
+  ok(p95(flushLengths)<.87*p95(olderLengths));
+  ok(index.length/3*19<=budget);
+});
+
+test('each family folds into the atlas continuously before the shoot budget cut',t=>{
+  const group=new Group(),batch=shootBatches(group,v(0,1,0),twigModels(),{grown:{}});
+  t.after(()=>batch.dispose());
+  const record=Float32Array.of(0,0,-1,1, 0,1,0,.2, 1,0,0,-1, .7,0,.5,1);
+  for(const [family,mesh] of group.children.entries()){
+    function sample(score){
+      batch.begin();
+      batch.collect(record,0,family,score);
+      batch.finish();
+      return mesh.visible?mesh.geometry.attributes.foot.getW(0):0;
+    }
+    const out=Array.from({length:101},(_,i)=>sample(7+.02*i));
+    equal(out[0],1);
+    equal(out.at(-1),0);
+    for(let i=100;i>0;i--){
+      equal(sample(7+.02*i),out[i]);
+      ok(out[i]<=out[i-1]&&out[i-1]-out[i]<.06);
+    }
+  }
+});

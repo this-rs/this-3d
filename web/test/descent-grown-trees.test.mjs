@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {Group,PerspectiveCamera,Vector3} from 'three';
+import {Frustum,Group,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
-import {buildTree,each,treeForm} from '../examples/descent/timber.js';
+import {buildTree,createTimber,each,treeForm,treeShape} from '../examples/descent/timber.js';
 import {createClearance} from '../examples/descent/clearance.js';
 import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
 import {plantWindGLSL} from '../examples/descent/plant-light.js';
@@ -65,6 +65,16 @@ test('each level is a lighter tree with the same stem, sound indices and nothing
       const g=buildTree(tree,level),{position,local,leaf}=g.attributes,n=position.count;
       ok(g.userData.triangles<last&&g.index.array.every(i=>i<n));
       last=g.userData.triangles;
+      // The cylinder scan uses the first index at each boundary as
+      // the start of the corresponding contiguous vertex range.
+      const {trunkEnd,branchEnd,wood}=g.userData;
+      let first=0;
+      for(const end of [trunkEnd,branchEnd,wood,g.index.count]){
+        if(first===end)continue;
+        const low=g.index.array[first],high=end===g.index.count?n:g.index.array[end];
+        ok(g.index.array.subarray(first,end).every(k=>k>=low&&k<high));
+        first=end;
+      }
       let foot=Infinity,top=-Infinity;
       for(let i=0;i<n;i++){
         const kind=Math.round(4*local.getW(i));
@@ -82,6 +92,173 @@ test('each level is a lighter tree with the same stem, sound indices and nothing
     }
     ok(last<26000,'a far tree costs '+last+' triangles');
   }
+});
+
+test('atlas and sites reuse packed vertices with independent GPU handles',t=>{
+  const atlas=treeShape(trees,0,1);
+  atlas.dispose();
+  const first=createTimber(trees,{sun}),next=createTimber(trees,{sun});
+  t.after(()=>next.dispose());
+  const a=first.samples[1].geometry,b=next.samples[1].geometry;
+  equal(a.index.array,atlas.index.array);
+  equal(a.index.array,b.index.array);
+  ok(a.index!==b.index&&a.index!==atlas.index);
+  for(const [name,source] of Object.entries(atlas.attributes)){
+    const x=a.attributes[name],y=b.attributes[name];
+    equal(x.array,source.array);
+    equal(x.array,y.array);
+    ok(x!==y&&x!==source);
+    equal(x.normalized,source.normalized);
+    equal(x.itemSize,source.itemSize);
+    if(source.isInterleavedBufferAttribute){
+      ok(x.data!==y.data&&x.data!==source.data);
+      equal(x.offset,source.offset);
+      equal(x.data.stride,source.data.stride);
+    }
+  }
+  equal(b.attributes.position.data,b.attributes.rank.data);
+  ok(a.attributes.root.array!==b.attributes.root.array);
+  first.dispose();
+  equal(treeShape(trees,0,1),atlas);
+});
+
+test('tree and shadow batches upload only changed records, including a temporarily hidden tail',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const roots=new Float32Array([1,2,3].flatMap(x=>[x,0,0,5,1,0,1,1,1,0,0,0,1,1,1,0]));
+  const [,tree,shade]=timber.samples;
+  const [day,cast]=[tree,shade].map(m=>m.geometry.attributes.root.data);
+  function draw(ids,opacity=1){
+    for(const id of ids){
+      timber.add(id,roots,16*id,20,id===1?opacity:1);
+      timber.cast(id,roots,16*id);
+    }
+    timber.finish();
+    timber.castEnd();
+  }
+  draw([0,1,2]);
+  const versions=[day.version,cast.version];
+  for(const buffer of [day,cast]){
+    deepEqual(buffer.updateRanges,[{start:0,count:48}]);
+    buffer.onUploadCallback();
+  }
+  draw([0,1,2]);
+  deepEqual([day.version,cast.version],versions);
+  draw([0,1,2],.37);
+  deepEqual(day.updateRanges,[{start:23,count:1}]);
+  equal(day.array[23],Math.fround(.37));
+  deepEqual(cast.updateRanges,[]);
+  day.onUploadCallback();
+  draw([0,2,1]);
+  draw([0]);
+  draw([0,2,1]);
+  for(const buffer of [day,cast]){
+    deepEqual(buffer.updateRanges,[{start:16,count:32}]);
+    deepEqual([buffer.array[0],buffer.array[16],buffer.array[32]],[1,3,2]);
+  }
+});
+
+test('sun casters outside all receiver rays drop out while the sunward and rim trees stay',t=>{
+  // Sun at positive Z. Both the corner and the deep tree would pass
+  // the old square test. A distant tree towards the sun must remain.
+  const positions=[[60,60,0],[0,0,-95],[0,0,95],[62,0,0],[0,0,-62]];
+  const packed=Float32Array.from(positions.flatMap(([x,y,z])=>[x,y-2.5,z,5,1,0,1,1,1,0,0,0,1,1,1,0]));
+  const forest=createForest(null,sun,0,null,{
+    packed,runs:[packed.length],boxes:[-5,-5,-100,70,70,100],
+    obstacles:new Float32Array(positions.length*3),shade:new Uint8Array(1024**2),
+  },undefined,grown);
+  t.after(()=>forest.dispose());
+  const camera=new OrthographicCamera(-64,64,64,-64,0,380);
+  camera.position.z=190;
+  camera.updateMatrixWorld();
+  forest.cast(camera,64);
+  const g=forest.timber.samples[2].geometry,{root}=g.attributes;
+  deepEqual(Array.from({length:g.instanceCount},(_,i)=>[root.getX(i),root.getY(i)+2.5,root.getZ(i)]),positions.slice(2));
+});
+
+test('draw ranges omit only sprays already collapsed by the shader, even on a shared shadow mesh',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const roots=Float32Array.from([0,24].flatMap(z=>[0,0,z,5,1,0,1,1,1,0,0,0,1,1,1,0]));
+  const eye=new Vector3(0,2.5,80);
+  const draw=()=>{
+    for(const i of [0,16]){
+      timber.add(i,roots,i,60,1,eye);
+      timber.cast(i,roots,i);
+    }
+    timber.finish();
+    timber.castEnd();
+  };
+  draw();
+  const day=timber.group.children.find(m=>m.visible).geometry,shade=timber.samples[2].geometry;
+  equal(day.index,shade.index);
+  function verify(g,kept){
+    const {rank,local}=g.attributes;
+    ok(g.drawRange.count<g.index.count);
+    equal(g.drawRange.count%3,0);
+    for(let i=g.drawRange.count;i<g.index.count;i++){
+      const vertex=g.index.array[i];
+      ok(rank.getX(vertex)>=kept&&local.getW(vertex)===0);
+    }
+  }
+  verify(shade,.39);
+  verify(day,26/56);
+  eye.z=40;
+  draw();
+  equal(day.drawRange.count,day.index.count);
+  verify(shade,.39);
+});
+
+test('a downward look keeps the trunk and restores the entire shared range for a visible crown',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const camera=new PerspectiveCamera(35,1.8,.1,500);
+  const clip=new Matrix4(),frustum=new Frustum();
+  const data=Float32Array.from([0,-14,40].flatMap(y=>[0,y,-.4,20,1,0,1,1,1,.04,-.03,.01,1,1,1,0]));
+  const form=treeForm(0,20,data[11]),source=treeShape(trees,form,0);
+  camera.position.y=1.7;
+  camera.rotation.x=-Math.PI/2;
+  camera.updateMatrixWorld();
+  frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  function draw(ids,cull=true){
+    for(const id of ids)ok(timber.add(id,data,id*16,10,1,camera.position,cull?frustum:null,camera.projectionMatrix.elements[5]));
+    timber.finish();
+    return timber.group.children.find(m=>m.visible)?.geometry;
+  }
+  const g=draw([0]);
+  equal(g.drawRange.count,source.userData.trunkEnd);
+  ok(g.drawRange.count>0&&g.drawRange.count<g.index.count/10);
+  // Even the lowest omitted vertex remains above the eye. Wind and
+  // lean act horizontally. Allow maximum spray growth and wood width.
+  const {position,local}=g.attributes;
+  for(let k=g.index.array[g.drawRange.count];k<position.count;k++){
+    const scale=20/trees[form].height;
+    const dy=1.5*Math.abs(local.getY(k))*(local.getW(k)===0?2.05:1);
+    ok(scale*((position.getY(k)-1/32)*trees[form].size-dy)-.01>camera.position.y);
+  }
+  equal(draw([2]),undefined);
+  equal(draw([0,1]).drawRange.count,g.index.count);
+  equal(draw([0]).drawRange.count,source.userData.trunkEnd);
+  equal(draw([0],false).drawRange.count,g.index.count);
+});
+
+test('near shoots match a full distance scan in drawing order across cell boundaries',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const root=Float32Array.of(-3,2,1,14,1,0,1,1,1,0,0,2,1,1,1,0);
+  const tree=trees[treeForm(1,14,0)],scale=14/tree.height,span=Math.fround(scale*.5);
+  const score=(eye,x,y,z,size)=>((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2)/Math.max(.15,size);
+  const points=Array.from({length:tree.sprays},(_,i)=>
+    at(tree,i).map((v,j)=>Math.fround(root[j]+scale*v)));
+  let selected=0;
+  for(let n=0;n<36;n++){
+    const eye=new Vector3(-3+2*Math.cos(n),n*.5,1+2*Math.sin(n));
+    const actual=[];
+    timber.reach(0,root,0,eye,{score,collect:(source,i)=>actual.push([source[i],source[i+1],source[i+2]])});
+    deepEqual(actual,points.filter(p=>score(eye,...p,span)<9));
+    selected+=actual.length;
+  }
+  ok(selected>0);
 });
 
 test('the tree that stands somewhere follows from its height first, and from chance only then',()=>{
@@ -298,4 +475,49 @@ test('nothing sways where the leaves of a twig are drawn one by one',()=>{
     // The centre of a spray, and the leaf at its near or far end.
     for(let d=0;d<6;d+=.01)if(batch.score(eye,d,0,0,.5*k)<9)ok(d<calm,d+' m at '+height+' m high');
   }
+});
+
+test('the approach worker transfers the exact mesh and cannot replace a live shape',async()=>{
+  const {prepareShape,primeShape,missingShapes}=await import('../examples/descent/timber.js');
+  const {buffers}=await import('../examples/descent/worker-buffers.js');
+  const library=trees.slice();
+  for(const [form,level] of [[4,3],[6,2]]){
+    const packet=prepareShape(library[form],form,level);
+    const copy=structuredClone(packet,{transfer:[...buffers(packet.mesh)]});
+    equal(packet.mesh.foot.byteLength,0);
+    primeShape(library,copy);
+    ok(!missingShapes(library).some(([f,l])=>f===form&&l===level));
+    const source=treeShape(library,form,level),reference=buildTree(library[form],level);
+    equal(source.attributes.position.data,source.attributes.rank.data);
+    deepEqual(source.userData,reference.userData);
+    deepEqual(source.index.array,reference.index.array);
+    for(const [name,a] of Object.entries(reference.attributes)){
+      const b=source.attributes[name];
+      equal(a.itemSize,b.itemSize);
+      equal(a.normalized,b.normalized);
+      deepEqual(a.array,b.array);
+    }
+    primeShape(library,copy);
+    equal(treeShape(library,form,level),source);
+  }
+});
+
+test('discarded shadows skip clearance and primed empty results are definitive',t=>{
+  let solves=0;
+  const timber=createTimber(trees,{sun,around:{height:()=>-1,find(){solves++;}}});
+  t.after(()=>timber.dispose());
+  const root=Float32Array.from([0,0,0,5,1,0,1,1,1,0,0,0,1,1,1,0]);
+  timber.cast(0,root,0,140,64);
+  equal(solves,0);
+  timber.prime(0,null);
+  timber.cast(0,root,0,33,64);
+  equal(timber.cut(0,root,0),null);
+  const mask=Uint32Array.of(2);
+  timber.prime(16,mask);
+  equal(timber.cut(16,root,0),mask);
+  equal(solves,0);
+  timber.cast(32,root,0,33,64);
+  equal(solves,1);
+  timber.prime(32,mask);
+  ok(timber.cut(32,root,0)!==mask);
 });

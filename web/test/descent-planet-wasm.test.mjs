@@ -4,12 +4,25 @@ import {readFile} from 'node:fs/promises';
 import {elevation,radius as R} from '../examples/descent/site.js';
 import {globalHeight,worldFrame} from '../examples/descent/world.js';
 import {loadPlanet,planetKernel} from '../examples/descent/planet-kernel.js';
+import {channel} from '../examples/descent/basin.js';
 
 // Keep the JS oracle independent. loadPlanet returns a new standalone
 // instance, while a bundled player installs the kernel for the whole realm.
 const bytes=await readFile(new URL('../build/planet.wasm',import.meta.url));
 const kernel=loadPlanet(bytes);
 const modes=[false,true,'orbit'];
+
+test('the inhabited valley has a connected bed and identical banks in Rust and JS',()=>{
+  for(let z=0;z<=910;z+=2){
+    const u=channel(z);
+    ok(elevation(u,z)<-.7,'bed near '+z);
+    for(const d of [-137,-45,-18,-9,0,9,18,45,137]){
+      const h=elevation(u+d,z);
+      equal(kernel.planet_elevation(u+d,z),h);
+      if(z>=224&&z<=488&&Math.abs(d)===45)ok(h>1);
+    }
+  }
+});
 
 test('Nadir planet ABI and exact regional heights across shore and inlet transitions',()=>{
   equal(planetKernel,undefined);

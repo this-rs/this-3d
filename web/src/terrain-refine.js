@@ -70,6 +70,23 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
   }
   const blockEnds=[],children=[];
   let next=base;
+  // The fan of a bisected edge is rarely symmetric. Its area normal
+  // tilts towards the larger triangles even on a smooth parabolic slope.
+  // Use a centred stencil in chart metres, as on the original lattice.
+  // Half a cell reuses the midpoints already tested for subdivision.
+  function slope(k,l,u,w,step){
+    const sample=(a,b)=>{
+      if(Number.isInteger(a)&&Number.isInteger(b)&&Math.max(Math.abs(a),Math.abs(b))<half)
+        return v[(l*count+(b+half)*width+a+half)*stride+3];
+      return height(a*step,b*step);
+    };
+    const du=Math.min(.5,half-Math.abs(u)),dw=Math.min(.5,half-Math.abs(w));
+    const dx=(sample(u-du,w)-sample(u+du,w))/(2*du*step);
+    const dz=(sample(u,w-dw)-sample(u,w+dw))/(2*dw*step);
+    const scale=1/Math.hypot(dx,1,dz);
+    if(!(scale>0))throw new RangeError('Non-finite terrain sample');
+    v[k+4]=dx*scale;v[k+5]=scale;v[k+6]=dz*scale;
+  }
   // Folded rings share a physical edge but use distinct vertex IDs.
   // Split both copies and the cap that replaces the finer ring. The new
   // knot has the COARSER level so it stays fixed while the inner ring
@@ -96,7 +113,8 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       v.set(onSphere(step*u,step*w,h,radius),k);
       v[k+3]=h;
       v[k+7]=l+1;
-      for(let j=4;j<15;j++)if(j!==7)v[k+j]=(v[a*stride+j]+v[b*stride+j])*.5;
+      slope(k,l+1,u/2,w/2,step*2);
+      for(let j=8;j<15;j++)v[k+j]=(v[a*stride+j]+v[b*stride+j])*.5;
       insert(joins,l,edge(at(u-du,w-dw),at(u+du,w+dw)),id);
       insert(joins,l+1,edge(a,b),id);
       insert(caps,l+1,edge(a,b),id);
@@ -267,24 +285,10 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       if(candidates.length)bisect(candidates,land);
     }
     if(!local)remaining-=next-start;
-    // Area-weighted geometric normals in the tangent chart. Reuse the
-    // sampled heights instead of evaluating four more samples per vertex.
-    function add(id,dx,dy,dz) {
-      if(id<start)return;
+    for(let id=start;id<next;id++){
       const k=id*stride;
-      v[k+4]+=dx;v[k+5]+=dy;v[k+6]+=dz;
-    }
-    for(let i=0;i<indices.length;i+=3) {
-      const a=indices[i],b=indices[i+1],c=indices[i+2];
-      const bx=(x[b]-x[a])*step,bz=(z[b]-z[a])*step,by=v[b*stride+3]-v[a*stride+3];
-      const cx=(x[c]-x[a])*step,cz=(z[c]-z[a])*step,cy=v[c*stride+3]-v[a*stride+3];
-      const nx=by*cz-bz*cy,ny=bz*cx-bx*cz,nz=bx*cy-by*cx;
-      add(a,nx,ny,nz);add(b,nx,ny,nz);add(c,nx,ny,nz);
-    }
-    for(let id=start;id<next;id++) {
-      const k=id*stride+4,s=1/Math.hypot(v[k],v[k+1],v[k+2]);
-      v[k]*=s;v[k+1]*=s;v[k+2]*=s;
-      if(l===levels-1)for(let j=-4;j<3;j++)v[k+8+j]=v[k+j];
+      slope(k,l,x[id],z[id],step);
+      if(l===levels-1)for(let j=0;j<7;j++)v[k+8+j]=v[k+j];
     }
     for(let i=0;i<offsets.length;i++)offsets[i]+=cursor;
     children[l]=offsets;

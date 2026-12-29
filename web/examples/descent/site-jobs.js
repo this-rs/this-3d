@@ -1,4 +1,45 @@
-import {restoreTiles} from './geography.js';
+import {missingShapes,primeShape} from './timber.js';
+import {nearGround,restoreTiles} from './geography.js';
+import {buffers} from './worker-buffers.js';
+
+function workerURL(packed,embedded){
+  return embedded?URL.createObjectURL(new Blob([__NADIR_WORKER__],{type:'text/javascript'})):
+    new URL(packed?__NADIR_WORKER__.url:'./terrain-worker.js',document.baseURI);
+}
+
+// Only packed workers have Three and the same tree library as the player.
+// A single speculative pass is owned by this site, never by the next one.
+export function primeStand(origin,prepared,trees,receive){
+  if(typeof __NADIR_WORKER__==='undefined'||typeof Worker!=='function'||
+    !prepared?.forest?.packed?.length||!prepared.grove||!prepared.trees)return;
+  const embedded=typeof __NADIR_WORKER__==='string';
+  let url,worker;
+  function stop(){
+    if(!worker)return;
+    worker.terminate();
+    worker=undefined;
+  }
+  try{
+    url=workerURL(true,embedded);
+    worker=new Worker(url);
+    worker.onerror=event=>{event.preventDefault();stop();};
+    worker.onmessageerror=stop;
+    worker.onmessage=({data:{entries,shape}})=>{
+      if(!worker)return;
+      if(shape)primeShape(trees,shape);
+      else if(entries)receive(entries);
+      else stop();
+    };
+    const {packed}=prepared.forest,{stand}=prepared.grove,{all,grid}=prepared.trees;
+    const {lat,lon,generation}=origin;
+    // Transfer only a fresh local prefix. The renderer retains every
+    // original array, including the immutable, shared tree templates.
+    const ground=nearGround(prepared.data);
+    worker.postMessage({job:'clearance',lat,lon,generation,
+      stand:{packed,stand,all,grid,trees,ground,jobs:missingShapes(trees)}},Array.from(buffers(ground)));
+    return stop;
+  }catch{stop();}finally{if(embedded&&url)URL.revokeObjectURL(url);}
+}
 
 // Limit core occupancy so input, animation and the old globe can keep
 // running. Each flight owns its workers. Cancellation stops CPU work too.
@@ -9,8 +50,7 @@ export async function prepareSite({lat,lon,generation=0},{x,y,z},signal,{planet=
   // A desktop build supplies a sibling script under worker-src 'self'.
   // The self-contained HTML instead carries a string of worker code.
   const embedded=packed&&typeof __NADIR_WORKER__==='string';
-  const url=embedded?URL.createObjectURL(new Blob([__NADIR_WORKER__],{type:'text/javascript'})):
-    new URL(packed?__NADIR_WORKER__.url:'./terrain-worker.js',document.baseURI);
+  const url=workerURL(packed,embedded);
   const workers=[],result={};
   const cores=navigator.hardwareConcurrency||4;
   const count=packed&&cores>=6?4:Math.max(1,Math.min(3,cores-1));

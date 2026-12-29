@@ -1,3 +1,4 @@
+import {districtSite,districtHeight} from './district-site.js';
 import {planetKernel} from './planet-kernel.js';
 import {radius as R,elevation,noise,range} from './site.js';
 import {smooth} from '../../presentation/planet-rings.js';
@@ -26,8 +27,9 @@ export function worldFrame(lat=0,lon=0,generation=0){
     const d=(x*x+z*z)/(4*R*R),k=1/(R*(1+d)),h=R*(1-d);
     return globalHeight(k*(x*v+h*up[0]+z*south[0]),k*(-x*u+h*up[1]+z*south[1]),k*(z*c-h*s),coarse);
   }
+  const terrain=home&&districtSite?(x,z,coarse)=>districtHeight(x,z,sample(x,z,coarse)):sample;
   return {lat,lon,home,seed,generation,basis:[...east,...up,...south],location,
-    height:(x,z)=>sample(x,z,false),relief:(x,z)=>sample(x,z,true)};
+    height:(x,z)=>terrain(x,z,false),relief:(x,z)=>terrain(x,z,true)};
 }
 
 // The input is a unit vector in the global frame, not longitude and

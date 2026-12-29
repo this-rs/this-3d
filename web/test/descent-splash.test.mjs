@@ -115,11 +115,12 @@ test('surface contacts coalesce locally, preserve distant hits and keep the shee
 });
 
 test('returns intersect a moving, inclined lake at ballistic time, independently of render cadence',t=>{
-  function run(frames){
+  function run(frames,sampled=false){
     let elapsed=0;
     const hits=[],air=[];
     const surfaceAt=(x,z)=>.16*elapsed+.054*x-.08*z;
-    const spray=createSplash({surfaceAt,onLand:(...p)=>hits.push(p),onAir:(...p)=>air.push(p)});
+    const surfaceSample=sampled?()=>({vertical:.16,slopeX:.054,slopeZ:-.08}):undefined;
+    const spray=createSplash({surfaceAt,surfaceSample,onLand:(...p)=>hits.push(p),onAir:(...p)=>air.push(p)});
     t.after(()=>spray.dispose());
     spray.impact(0,0,0,1,1.8);
     spray.advance(1/60,0);
@@ -129,7 +130,8 @@ test('returns intersect a moving, inclined lake at ballistic time, independently
       const vx=velocity.getX(i),vz=velocity.getZ(i);
       const entry=velocity.getY(i)-.16-.054*vx+.08*vz;
       const time=2*entry/9.81;
-      return {x:position.getX(i)+time*vx,z:position.getZ(i)+time*vz,time,entry,d:diameter.getX(i)};
+      return {x:position.getX(i)+time*vx,z:position.getZ(i)+time*vz,time,
+        entry:sampled?entry/Math.hypot(1,.054,.08):entry,d:diameter.getX(i)};
     });
     for(let i=1;i<=60;i++){
       elapsed=i/60;
@@ -146,21 +148,25 @@ test('returns intersect a moving, inclined lake at ballistic time, independently
       ok(match);
       const incoming=d*d*d*2.4e5*entry;
       ok(Math.abs(match[3]/incoming-1)<.021);
+      const jet=d>.004&&1000*d*entry**2/.072>110?Math.min(.64,.26*entry):0;
+      const expected=1000*Math.PI*d**3/6*(entry+.42**3*jet);
+      ok(Math.abs(match[4]/expected-1)<1e-6);
     }
     equal(spray.mesh.visible,false);
     return {hits,air};
   }
   deepEqual(run(20),run(60));
+  deepEqual(run(20,true),run(60,true));
 });
 
 test('returning droplets excite the real wake once without generating runaway spray or dry impacts',t=>{
   let recycling=0,excursion=0,count=0;
   const wake=createSurfaceWake({size:64,span:6,groundAt:()=>-2,onImpact:()=>recycling++});
   const spray=createSplash({surfaceAt:(x,z)=>wake.sample(x,z).wave,groundAt:x=>x<0?1:-2,
-    onLand:(x,z,time,strength)=>{
+    onLand:(x,z,time,strength,impulse)=>{
       ok(x>=0&&strength>0&&strength<=.16);
       count++;
-      wake.impact(x,z,time,strength);
+      wake.impact(x,z,time,strength,impulse);
     }});
   t.after(()=>spray.dispose());
   spray.impact(0,0,0,1,1.8);
@@ -286,4 +292,151 @@ test('a moving edge sheds spray along its measured trajectory between ticks, ind
   deepEqual(flightTime.data.array.slice(0,4*total),motion);
   equal(flightTime.data.updateRanges.length,1);
   equal(flightTime.data.updateRanges[0].count,4*total);
+});
+
+test('measured limb discharge scales with swept volume and energy in the frame of the water',t=>{
+  const spray=createSplash();
+  t.after(()=>spray.dispose());
+  function burst(volume,speed,currentX=0,normal=-2){
+    spray.reset();
+    spray.impact(0,0,0,1,4,0,2,normal,{currentX,volume,energy:500*volume*speed**2,dt:1/60,radius:.06});
+    spray.update(0,true,720);
+    const {velocity,diameter}=spray.mesh.geometry.attributes;
+    const {drops,jets}=spray.stats;
+    let mass=0,vx=0,vz=0,energy=0;
+    for(let i=0;i<drops;i++){
+      const m=1000*Math.PI*diameter.getX(i)**3/6;
+      mass+=m;
+      vx+=velocity.getX(i);
+      vz+=Math.abs(velocity.getZ(i));
+      energy+=.5*m*((velocity.getX(i)-currentX)**2+velocity.getY(i)**2+velocity.getZ(i)**2);
+    }
+    ok(mass<=5*volume);
+    ok(energy<=500*volume*speed**2);
+    spray.update(.1,true,720);
+    return {drops,jets,height:spray.stats.height,vx:vx/drops,vz:vz/drops};
+  }
+  equal(burst(0,4).jets,0);
+  equal(burst(.001,0).drops,0);
+  const fast=burst(.0006,4),slow=burst(.0006,1.8),skim=burst(.0001,4);
+  ok(fast.jets>0&&fast.drops>skim.drops&&fast.drops>slow.drops);
+  ok(fast.height>slow.height+.06&&fast.vx>slow.vx);
+  const current=burst(.0006,4,-.8);
+  ok(Math.abs(fast.vx-current.vx-.8)<1e-6);
+  equal(current.height,fast.height);
+  const exit=burst(.0006,4,0,2);
+  ok(exit.vz<fast.vz&&exit.height>fast.height);
+});
+
+test('a dry bank stops incoming spray before it can return to open water',t=>{
+  let hits=0;
+  const spray=createSplash({groundAt:x=>x>.09&&x<.32?1:-1,onLand:()=>hits++});
+  t.after(()=>spray.dispose());
+  spray.impact(0,0,0,.8,4,0,2,-2,{volume:.0006,energy:4.8,dt:1/60,radius:.06});
+  for(let i=0;i<=90;i++)spray.advance(1/60,i/60);
+  spray.update(1.5,true,720);
+  const {stats}=spray;
+  ok(stats.emitted>0);
+  equal(stats.groundHits,stats.emitted);
+  equal(stats.waterHits,hits);
+  equal(hits,0);
+  equal(stats.height+stats.drops+stats.jets+stats.sheets,0);
+  spray.reset();
+  equal(stats.groundHits+stats.emitted,0);
+});
+
+test('the same foot and shank path through the water throws more spray at running speed',t=>{
+  function cross(speed){
+    const spray=createSplash();
+    t.after(()=>spray.dispose());
+    const wake=createSurfaceWake({size:64,span:6,onImpact:spray.impact});
+    const contacts=Array.from({length:14},()=>({x:0,y:.36,z:0}));
+    let peak=0;
+    for(let i=0;i<=120;i++){
+      const elapsed=i/60,x=Math.min(.8,speed*elapsed);
+      contacts[2].x=contacts[11].x=x;
+      contacts[2].y=Math.max(-.25,.12-.85*x);
+      wake.update({elapsed,x,z:0,depth:.3,contacts});
+      spray.advance(1/60,elapsed);
+      spray.update(elapsed,true,720);
+      peak=Math.max(peak,spray.stats.height);
+    }
+    const {skipped,emitted,waterHits,drops}=spray.stats;
+    equal(skipped+drops,0);
+    ok(waterHits>=emitted&&emitted>0);
+    return {peak,emitted};
+  }
+  const walk=cross(1.75),run=cross(4.6);
+  ok(run.peak>walk.peak+.1&&run.emitted>walk.emitted);
+});
+
+test('hiding a simulated splash preserves its pending returns and their impulses',t=>{
+  function run(visible){
+    const hits=[];
+    const spray=createSplash({onLand:(...args)=>hits.push(args)});
+    t.after(()=>spray.dispose());
+    spray.impact(0,0,0,1,1.8);
+    for(let i=0;i<=60;i++){
+      spray.advance(1/60,i/60);
+      spray.update(i/60,visible,720);
+      if(!visible)equal(spray.mesh.visible,false);
+    }
+    equal(hits.length,spray.stats.waterHits);
+    ok(hits.length>0&&hits.every(hit=>hit[4]>0));
+    return hits;
+  }
+  deepEqual(run(false),run(true));
+});
+
+test('a change of water chart during release cannot launch a secondary jet',t=>{
+  for(const sampled of [false,true]){
+    let wave=0;
+    const hits=[];
+    const spray=createSplash({surfaceAt:()=>wave,
+      surfaceSample:sampled?()=>({wave,vertical:0}):undefined,
+      onLand:(...args)=>hits.push(args)});
+    t.after(()=>spray.dispose());
+    spray.advance(1/60,0);
+    spray.impact(0,0,1/60-.0001,1,1.8);
+    spray.update(1/60-.0001,true,720);
+    ok(spray.stats.drops>0);
+    // The new shore level is 25 mm above the interpolated release
+    // site after 0.1 ms. This is not a wave rising at 250 m/s.
+    wave=.025;
+    spray.advance(1/60,1/60);
+    spray.update(.2,true,720);
+    equal(spray.stats.drops,0);
+    equal(hits.length,0);
+  }
+});
+
+test('a discontinuity after takeoff cannot supply rebound energy from a height derivative',t=>{
+  let wave=0;
+  const hits=[];
+  const spray=createSplash({surfaceAt:()=>wave,surfaceSample:()=>({wave,vertical:0}),
+    onLand:(...args)=>hits.push(args)});
+  t.after(()=>spray.dispose());
+  spray.impact(0,0,0,1,1.8);
+  spray.advance(1/60,0);
+  spray.advance(1/60,1/60);
+  // All drops still travel upward relative to the calm local water.
+  wave=.14;
+  spray.advance(1/60,2/60);
+  spray.update(.3,true,720);
+  equal(hits.length,0);
+  equal(spray.stats.drops,0);
+});
+
+test('extreme vertical readings cannot exceed the launch head of a breaking jet',t=>{
+  const spray=createSplash({surfaceSample:()=>({vertical:80,wave:0})});
+  t.after(()=>spray.dispose());
+  spray.impact(0,0,0,1,4,0,2,12,{volume:.001,energy:80,dt:1/60,radius:.05,vertical:80});
+  let peak=0;
+  for(let i=0;i<=120;i++){
+    spray.advance(1/60,i/60);
+    spray.update(i/60,true,720);
+    peak=Math.max(peak,spray.stats.height);
+  }
+  ok(peak>.25&&peak<=4.2**2/(2*9.81));
+  equal(spray.stats.drops+spray.stats.jets,0);
 });

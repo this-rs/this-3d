@@ -469,3 +469,73 @@ test('fast shin sweeps approach a bounded spray load without identical clipped e
   }
   deepEqual(shank({speed:4}),shank({speed:4}));
 });
+
+// A shoreline cell can be wet even before the walker's centre reaches
+// the lake. The fine shore solver already transports the blocked water.
+function filmStrike({member=2,waterDepth=.16,vy=-3,vx=0,currentX=0,vertical=0,y=0}={}){
+  const events=[];
+  const w=createSurfaceWake({size,span,groundAt:()=>.1,onImpact:(...e)=>events.push(e)});
+  const contacts=Array.from({length:member+1},()=>({x:0,z:0,y:1}));
+  const contactSurface=()=>({waterDepth,wave:.12,currentX,vertical});
+  for(let i=0;i<2;i++){
+    const t=(i-.5)/60;
+    contacts[member]={x:vx*t,z:.1,y:.12+y+vy*t};
+    w.update({elapsed:i/60,x:0,z:0,depth:0,contacts,contactSurface,reactions:[]});
+  }
+  ok(w.snapshot().every(h=>h===0));
+  return events;
+}
+
+test('the first running boot draws on the local film and a dry or drowned boot ejects nothing',()=>{
+  const [deep]=filmStrike(),[thin]=filmStrike({waterDepth:.005});
+  equal(deep[6],2);
+  equal(deep[8].wave,.12);
+  equal(deep[8].dt,1/60);
+  ok(deep[8].volume>0&&deep[8].volume<.0019);
+  ok(Math.abs(thin[8].volume-.005*.019)<1e-10);
+  // Toe centre finishes 71 mm above the bed, with only 9 mm of
+  // free water. Contact begins at the sole, below the load station.
+  equal(filmStrike({waterDepth:.009,y:.087}).length,1);
+  equal(filmStrike({waterDepth:0}).length,0);
+  equal(filmStrike({y:-.25}).length,0);
+  equal(filmStrike({y:.25}).length,0);
+});
+
+test('swept hand, boot, elbow and knee contacts distinguish entry and withdrawal',()=>{
+  for(const member of [0,1,2,3,9,10,11,12]){
+    const [entry]=filmStrike({member}),[exit]=filmStrike({member,vy:3});
+    equal(entry[6],member);
+    ok(entry[7]<0&&exit[7]>0);
+    ok(entry[8].volume>exit[8].volume&&exit[8].volume>0);
+    ok(Math.abs(entry[8].energy-4500*entry[8].volume)<1e-9);
+  }
+  const [fast]=filmStrike({vy:-9});
+  ok(Math.abs(fast[8].volume-.0019)<1e-10);
+});
+
+test('spray direction and kinetic energy use the water frame including vertical motion',()=>{
+  equal(filmStrike({vx:3,currentX:3,vy:1,vertical:1}).length,0);
+  const [left]=filmStrike({vx:1,currentX:3,vy:0});
+  const [right]=filmStrike({vx:2,vy:0});
+  ok(Math.abs(left[4]+2)<1e-10&&left[8].currentX===3);
+  ok(Math.abs(left[8].energy-right[8].energy)<1e-10);
+  ok(Math.abs(left[8].volume-right[8].volume)<1e-10);
+  const [up]=filmStrike({vy:-1,vertical:-4});
+  ok(up[7]>0);
+});
+
+test('shore-owned displacement and pressure reach the lake only through its open boundary',()=>{
+  const w=createSurfaceWake({size,span,groundAt:()=>-.06});
+  const foot={x:0,z:0,depth:.03,radius:.052,volume:0,fx:0};
+  const contactSurface=()=>({waterDepth:.06,wave:0});
+  const step=i=>w.update({elapsed:i/60,x:0,z:0,depth:.06,reactions:[foot],contactSurface});
+  step(0);
+  foot.volume=.001;
+  foot.fx=24;
+  step(1);
+  step(2);
+  ok(w.snapshot().every(h=>h===0));
+  equal(w.exchange(0,0,.0001),.0001);
+  step(3);
+  ok(w.snapshot().some(h=>h>0));
+});

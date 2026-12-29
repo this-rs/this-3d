@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {smooth} from '../../presentation/planet-rings.js';
 import {noise} from './site.js';
+import {groundForm} from './ground-form.js';
 
 // Coordinates for the three rings are integers on a common 1/32 m lattice.
 const unit=1/32,half=6,rim=half/unit,width=2*rim+1,skirt=.12;
@@ -92,9 +93,35 @@ function topology(){
     border:Uint16Array.from(border),indices:Uint16Array.from(indices)};
 }
 
+function grade(normal,k=0){
+  // The mesh interpolates the unit normals of adjacent vertices. The
+  // result is generally shorter than one, especially beside a fracture.
+  const x=normal[k],y=normal[k+1],z=normal[k+2];
+  return y/Math.sqrt(x*x+y*y+z*z||1);
+}
+
 // Planting needs the same centimetre heights as the walker, but none
 // of the moving mesh, skirt, culling or shadow buffers.
-export function treadSurface(rootHeight,seed=0){
+export function treadSurface(rootHeight,seed=0,origin){
+  if(origin){
+    const material=groundForm(origin);
+    const slope=new Float32Array([0,1,0]);
+    function relief(x,z,y,up){
+      if(!Number.isFinite(y)||y<=-.22)return 0;
+      if(up===undefined){
+        rootHeight(x,z,slope);
+        up=grade(slope);
+      }
+      return material.sample(x,z,y,up,0);
+    }
+    function height(x,z,normal){
+      const n=ArrayBuffer.isView(normal)?normal:slope;
+      const base=rootHeight(x,z,n);
+      return base+relief(x,z,base,grade(n));
+    }
+    return {height,relief};
+  }
+  // Legacy height-only fields have no geographic basis or climate.
   const a=12.91+(Math.imul(seed,0x597ca985)>>>0)/16777216;
   const b=-7.63+(Math.imul(seed,0x8db3d749)>>>0)/16777216;
   function relief(x,z,y){
@@ -114,8 +141,8 @@ export function treadSurface(rootHeight,seed=0){
   return {height,relief};
 }
 
-export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
-  const {height,relief}=treadSurface(rootHeight,seed);
+export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin}={}){
+  const {height,relief}=treadSurface(rootHeight,seed,origin);
   const {count,lookup,adjacent,fade,xs,zs,border,indices,tiles}=layout??=topology();
   const geometry=new T.BufferGeometry();
   const data=new Float32Array(8*(count+border.length));
@@ -133,8 +160,13 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
   geometry.boundingSphere=new T.Sphere();
   geometry.boundingBox=new T.Box3();
   let current=new Float64Array(2*count),prior=new Float64Array(2*count);
-  const normal=terrainNormals?new Float32Array(3):undefined;
+  const normal=terrainNormals?new Float32Array([0,1,0]):undefined;
   let normals=terrainNormals?new Float32Array(3*count):null,oldNormals=normals?.slice();
+  // Displacement and the two horizontal normal differences let the GPU
+  // retract the residual into the static rings as the eye takes off.
+  const offsets=new T.BufferAttribute(new Float32Array(4*(count+border.length)),4)
+    .setUsage(T.DynamicDrawUsage);
+  geometry.setAttribute('treadOffset',offsets);
   // Transfer the existing 24 texel/m shadow to the moving mesh. The
   // littoral material already uses all 16 fragment texture slots.
   const shadow=new T.BufferAttribute(new Uint8Array(count+border.length).fill(255),1,true);
@@ -144,7 +176,9 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
   // Keep the receiver until even its outskirts are under water. Cache
   // the test on the same lattice as move(), including during a dive.
   function nearShore(x,z,floor){
-    if(floor>-.7)return true;
+    // Even on a flat submerged shelf a wader can still plant a foot.
+    // Allow for the 1.3 m swim transition and a passing trough.
+    if(floor> -1.65)return true;
     const cx=Math.round(4*x)/4,cz=Math.round(4*z)/4;
     if(cx===shoreX&&cz===shoreZ)return coast;
     shoreX=cx;shoreZ=cz;
@@ -159,6 +193,41 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
     const i=Math.floor(u),j=Math.floor(v),k=i+j*width;
     const a=u-i,b=v-j;
     return Math.round((1-b)*((1-a)*data[k]+a*data[k+1])+b*((1-a)*data[k+width]+a*data[k+width+1]));
+  }
+  // At a foot or a hail strike, intersect the actual two triangles of
+  // the contact lattice, not a second, smoother continuous noise field.
+  // Read the moving mesh when present and regenerate the same vertices
+  // outside its cache. A pose replay must work even before the first draw.
+  function knot(i,j){
+    if(center){
+      const u=i-center.x/unit,v=j-center.z/unit;
+      if(Math.max(Math.abs(u),Math.abs(v))<48)
+        return data[8*lookup[key(u,v)]+1];
+    }
+    return Math.fround(height(i*unit,j*unit));
+  }
+  function vertex(i,j,sink){
+    const y=knot(i,j);
+    return sink?y-sink(i*unit,j*unit):y;
+  }
+  // Sample the displaced triangle, including its pitch and bank.
+  // Interpolating a height first and subtracting a texel afterwards
+  // would leave pebbles hovering above the tread along a steep lip.
+  function contact(x,z,normal,sink){
+    const i=Math.floor(x/unit),j=Math.floor(z/unit),u=x/unit-i,v=z/unit-j;
+    const a=vertex(i,j,sink);
+    if(u===0&&v===0&&!normal)return a;
+    const d=vertex(i+1,j+1,sink),mid=u>v?vertex(i+1,j,sink):vertex(i,j+1,sink);
+    if(!Number.isFinite(a+d+mid)){
+      if(ArrayBuffer.isView(normal))normal[0]=normal[1]=normal[2]=NaN;
+      return -Infinity;
+    }
+    if(ArrayBuffer.isView(normal)){
+      const dx=u>v?a-mid:mid-d,dz=u>v?mid-d:a-mid;
+      const k=1/Math.hypot(unit,dx,dz);
+      normal[0]=dx*k;normal[1]=unit*k;normal[2]=dz*k;
+    }
+    return a+(d-a)*Math.min(u,v)+(mid-a)*Math.abs(u-v);
   }
   function select(frustum){
     if(!center)return;
@@ -202,12 +271,12 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
         const from=j>=0?oldNormals:normal,k=j>=0?3*j:0;
         normals[3*i]=from[k];normals[3*i+1]=from[k+1];normals[3*i+2]=from[k+2];
       }
-      const detail=current[2*i+1]=j>=0?prior[2*j+1]:relief(px,pz,base);
+      const detail=current[2*i+1]=j>=0?prior[2*j+1]:relief(px,pz,base,terrainNormals?grade(normals,3*i):undefined);
       const k=8*i,y=base+detail*fade[i];
       if(shade)shadow.array[i]=lightAt(shade,px,pz);
       data[k]=px;data[k+1]=y;data[k+2]=pz;data[k+3]=y;data[k+7]=99;
-      low=Math.min(low,data[k+1]);
-      high=Math.max(high,data[k+1]);
+      low=Math.min(low,data[k+1],base);
+      high=Math.max(high,data[k+1],base);
     }
     for(let i=0;i<count;i++){
       const l=adjacent[4*i],r=adjacent[4*i+1],t=adjacent[4*i+2],b=adjacent[4*i+3];
@@ -216,9 +285,17 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
         // recovers its flat face, producing a moving angular boundary.
         // Inherit the interpolated slope; differentiate only the added
         // microrelief. Its displacement and gradient vanish at the rim.
-        const nx=(current[2*l+1]-current[2*r+1])/(data[8*r]-data[8*l]);
-        const nz=(current[2*t+1]-current[2*b+1])/(data[8*b+2]-data[8*t+2]);
-        const s=normals[3*i+1]*fade[i];
+        const nx=(current[2*l+1]*fade[l]-current[2*r+1]*fade[r])/(data[8*r]-data[8*l]);
+        const nz=(current[2*t+1]*fade[t]-current[2*b+1]*fade[b])/(data[8*b+2]-data[8*t+2]);
+        const s=fade[i]>0?normals[3*i+1]:0;
+        // The extra sky occluded by both rims of a hollow is measured
+        // from the displaced neighbours. Opposing slopes cancel on a
+        // plane. Ignore one-sided stencils at a collapsed edge.
+        const centerY=data[8*i+1];
+        const ax=l===i||r===i?0:(data[8*l+1]+data[8*r+1]-2*centerY)/(data[8*r]-data[8*l]);
+        const az=t===i||b===i?0:(data[8*t+1]+data[8*b+1]-2*centerY)/(data[8*b+2]-data[8*t+2]);
+        const cavity=.26*fade[i]*Math.min(1,s*(Math.max(0,ax)+Math.max(0,az)));
+        offsets.setXYZW(i,current[2*i+1]*fade[i],nx*s,nz*s,cavity);
         data[8*i+4]=normals[3*i]+nx*s;
         data[8*i+5]=normals[3*i+1];
         data[8*i+6]=normals[3*i+2]+nz*s;
@@ -243,16 +320,17 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
       const {left,right,near,far,samples}=tiles[i];
       let ymin=Infinity,ymax=-Infinity;
       for(let j=0;j<samples.length;j++){
-        const y=data[8*samples[j]+1];
-        ymin=Math.min(ymin,y);ymax=Math.max(ymax,y);
+        const k=samples[j],y=data[8*k+1],base=y-offsets.array[4*k];
+        ymin=Math.min(ymin,y,base);ymax=Math.max(ymax,y,base);
       }
       boxes[i].min.set(Math.fround(cx+left),ymin-.1,Math.fround(cz+near));
       boxes[i].max.set(Math.fround(cx+right),ymax+.02,Math.fround(cz+far));
     }
     if(shade)shadow.needsUpdate=true;
+    offsets.needsUpdate=true;
     buffer.needsUpdate=true;
     center={x:cx,z:cz,half};
     return center;
   }
-  return {geometry,height,relief,move,select,nearShore};
+  return {geometry,height,contact,relief,move,select,nearShore};
 }

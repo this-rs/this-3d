@@ -1,8 +1,9 @@
+import {districtSite} from './district-site.js';
 import {sunMapGLSL} from './sun-map.js';
 import {surfaceMaterials as surfaces} from '../../src/material-impact.js';
 import {orbitalWaterGLSL} from './orbital-water.js';
 import {transmissionGLSL} from './transmission.js';
-import {lakeSurface,lakeOptics} from './wake-surface.js';
+import {lakeSurface,lakeOptics,windHeightBound} from './wake-surface.js';
 import {causticLight} from './caustics.js';
 import {bodyShadow} from './body-shadow.js';
 import {weatherGLSL,weatherShadowGLSL} from './weather.js';
@@ -114,13 +115,14 @@ export const groundVertex = /* glsl */`
 ${printGLSL}
 #ifdef TREAD
 attribute float groveLight;
+attribute vec4 treadOffset;
 varying float localLight;
 #endif
 attribute float elevation;
 attribute vec4 slopeLevel;
 attribute vec4 parent;
 attribute vec3 parentSlope;
-uniform float fineLevel, blend;
+uniform float fineLevel, blend, clearance;
 varying float localGrid;
 // A steep coastal triangle may cover only one MSAA sample. At the
 // pixel centre its extrapolated height can already be underwater.
@@ -129,7 +131,6 @@ centroid varying vec3 vSlope;
 centroid varying vec3 site;
 centroid varying float h;
 #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
-uniform float clearance;
 varying float cloudShade;
 ${weatherShadowGLSL}
 #endif
@@ -143,10 +144,11 @@ void main() {
     cloudShade=weatherShade(site,h,clearance);
   #endif
   #ifdef TREAD
-    float depth=sinkAt(site.xz);
+    float retreat=smoothstep(3.,6.,clearance);
+    float depth=sinkAt(site.xz)+retreat*treadOffset.x;
     h-=depth;
     site.y-=depth;
-    localLight=groveLight;
+    localLight=groveLight*(1.-(1.-retreat)*treadOffset.w);
   #endif
   #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(GLOBE) && !defined(REGIONAL)
   // A submerged receiver several hundred metres down leaves a gap
@@ -169,6 +171,9 @@ void main() {
   }
   #endif
   vSlope=mix(parentSlope,slopeLevel.xyz,weight);
+  #ifdef TREAD
+    vSlope.xz-=retreat*treadOffset.yz;
+  #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
 }`;
 
@@ -233,14 +238,17 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 face=n;
   vec4 patchiness=texture(pathMask,vec3(p/64.+.5,0.));
   vec2 noise=patchiness.rg-.5;
-  float path=patchiness.b*(1.-smoothstep(27.,32.,max(abs(p.x),abs(p.y))));
+  float path=patchiness.b*(1.-smoothstep(${districtSite?'(p.y>0.?30.:27.)':'27.'},32.,max(abs(p.x),abs(p.y))));
   // Shift each scale in its own direction. Drift is smooth in world
   // space, so moving across the tile boundary never swaps a sample.
   float drift=patchiness.a-.5;
   vec2 bend=drift*vec2(1.14,.42-1.37*drift);
   vec2 offset=p+.63*bend.yx+.064*noise;
-  vec4 chips=grainSample(offset/4.15);
-  vec4 dust=grainSample(mat2(.8,.6,-.6,.8)*(p-.53*bend+.049*noise)/1.69);
+  mat2 dp=mat2(pixelGround.dx.xz,pixelGround.dy.xz);
+  mat2 twist=mat2(.8,.6,-.6,.8);
+  vec4 chips=textureGrad(minerals,vec3(offset/4.15,0.),dp[0]/4.15,dp[1]/4.15);
+  vec4 dust=textureGrad(minerals,vec3(twist*(p-.53*bend+.049*noise)/1.69,0.),
+                        twist*dp[0]/1.69,twist*dp[1]/1.69);
   float stony=clamp(.65+.9*noise.x+.52*noise.y,.24,.98);
   vec4 material=mix(dust,chips,stony);
   float grit=material.r-.5;
@@ -249,9 +257,17 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float waterline=smoothstep(.22,2.1,h+.39*noise.x+.23*grit);
   float seam=smoothstep(.11,.68,path+.47*grit+.29*(dust.a-.5));
   vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
-  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
+  vec3 climate=climateBands(groundUp);
   float vegetated=waterline*(1.-seam);
-  float sprouts=vegetated*understory.pasture;
+  // A washed bank or compact trail has neither litter nor regional
+  // pigment. The grain reads and relief derivatives still span the quad.
+  float sprouts=0.,aridity=0.;
+  Habitat understory;
+  if(vegetated>0.){
+    understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g,climate);
+    sprouts=vegetated*understory.pasture;
+    aridity=understory.aridity;
+  }
   float tint=sat(.495+.495*noise.x-.692*noise.y);
   vec3 clay=mix(vec3(.322,.27,.207),vec3(.566,.481,.376),tint);
   clay=mix(clay,vec3(.375,.372,.356),max(0.,gravel)*1.7);
@@ -259,9 +275,6 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float aggregate=smoothstep(.22,.69,patchiness.r-.25*noise.y);
   clay*=.99+mix(.44,.8,aggregate)*grit+.49*(dust.r-.5)+.17*(chips.a-.5)+.31*noise.x;
   clay+=vec3(.068,.063,.050)*seam*(1.-aggregate);
-  vec3 litter=mix(vec3(.115,.186,.08),vec3(.352,.397,.183),patchiness.r);
-  litter=mix(litter,vec3(.396,.341,.228),smoothstep(.52,.98,patchiness.g+.29*stems));
-  litter*=.96+.96*stems+.68*(dust.b-.5)+.51*grit+.26*noise.y;
   // Keep the ecotone fixed to the site while the camera moves. Let the
   // ground carry the shapes of the plants once individual blades resolve
   // to less than a pixel. Fine gravel and the larger fans share lighting.
@@ -270,53 +283,64 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec4 bed=grainSample(mat2(.28,.96,-.96,.28)*(p-.83*bend.yx+.14*noise)/20.3);
   float bank=(1.-waterline)*(.4+.6*aggregate);
   // Dry pockets expose the bed of coarse grains between windblown fines.
-  float gravelBed=understory.aridity*vegetated*smoothstep(.22,.75,bed.g+.28*noise.x);
+  float gravelBed=aridity*vegetated*smoothstep(.22,.75,bed.g+.28*noise.x);
   float debris=mix(.13+.28*aggregate,.87,max(bank,gravelBed));
   float shingle=smoothstep(.52,.89,bed.g)*debris;
   clay=mix(clay,vec3(.39,.375,.345),shingle);
   clay*=1.+debris*(.85*(bed.r-.5)+.39*(bed.a-.5));
+  vec3 fall=vec3(0.);
   if(distanceFade>0.) {
     // Leaf litter and grass clearings extend beyond the tuft geometry.
     vec4 heath=texture2D(field,(p+2.6*bend)/105.);
     vec4 needles=texture2D(field,(p+3.8*(heath.ab-.5)-bend)/14.);
-    vec3 fall=mix(vec3(.128,.155,.067),vec3(.425,.44,.199),sat(.75*heath.a+.45*heath.b-.045));
+    fall=mix(vec3(.128,.155,.067),vec3(.425,.44,.199),sat(.75*heath.a+.45*heath.b-.045));
     vec2 tuft=texture(pathMask,vec3(mat2(.6,-.8,.8,.6)*p/26.+heath.ba*.04,0.)).rg-.5;
     float nest=sat(.5+1.23*tuft.x+.54*noise.y+.66*(needles.a-.5));
     fall=mix(fall,vec3(.347,.284,.163),.48*smoothstep(.36,.79,nest)*sat(.49+tuft.y*2.));
     fall*=.48+.65*needles.b+.20*needles.a+.33*(heath.g-.5)+.26*nest
         +.56*tuft.y+.59*(bed.b-.5)+.36*(bed.r-.5);
-    litter=mix(litter,fall,distanceFade);
     clay*=1.+distanceFade*(.44*(heath.a-.5)+.57*(needles.a-.5));
   }
   vec2 stones=vec2(0.);
-  mat2 footprint=mat2(dFdx(p),dFdy(p));
   vec3 scan=vec3(0.);
   // Fully vegetated pixels still receive the filtered normal but the
   // mineral pigment has zero weight, including in the wash zone.
-  if(groundDistance<67.)scan=groundScan(p,footprint,true,sprouts<1.,stones);
+  if(groundDistance<67.)scan=groundScan(p,dp,true,sprouts<1.,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
-  // Follow the same dry clearings, mossy slopes and broadleaf pockets
-  // as the canopy. Keep the mineral trail and the wash zone intact.
-  float moss=smoothstep(.21,.59,understory.damp);
-  vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
-  mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
-  litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
-  // Drought exposes the fine gravel between tufts. Preserve the mineral
-  // scan there and carry the regional soil tint up to the nearest blades.
-  vec3 soil=mix(clay,litter,sprouts);
-  soil=mix(soil,soilPigment(soil,understory),vegetated);
-  soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
+  vec3 soil=clay;
+  if(vegetated>0.){
+    vec3 litter=mix(vec3(.115,.186,.08),vec3(.352,.397,.183),patchiness.r);
+    litter=mix(litter,vec3(.396,.341,.228),smoothstep(.52,.98,patchiness.g+.29*stems));
+    litter*=.96+.96*stems+.68*(dust.b-.5)+.51*grit+.26*noise.y;
+    if(distanceFade>0.)litter=mix(litter,fall,distanceFade);
+    // Follow the same dry clearings, mossy slopes and broadleaf pockets
+    // as the canopy. Keep the mineral trail and the wash zone intact.
+    float moss=smoothstep(.21,.59,understory.damp);
+    vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
+    mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
+    litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
+    // Drought exposes the fine gravel between tufts. Preserve the mineral
+    // scan there and carry the regional soil tint up to the nearest blades.
+    soil=mix(clay,litter,sprouts);
+    soil=mix(soil,soilPigment(soil,understory),vegetated);
+    soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
+  }
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.
-  vec3 dx=dFdx(site),dy=dFdy(site);
+  vec3 dx=pixelGround.dx,dy=pixelGround.dy;
   vec3 u=cross(dy,n),v=cross(n,dx);
+  float gritWeight=detailWeight(pixelGround.span,width_gravel);
+  float fibreWeight=detailWeight(pixelGround.span,width_fibres);
   float relief=material.a*.0024+.014*debris*(bed.a-.5);
+  // Frayed dry stems and soil grains have different aspect ratios.
+  // Return the mean reflected light when neither is resolved.
+  soil*=1.+sprouts*fibreWeight*(.46*(dust.b-.5)+.19*stems);
   float det=dot(dx,u);
   vec3 gradient=(u*dFdx(relief)+v*dFdy(relief))*sign(det)/max(1e-8,abs(det));
   vec3 chipsNormal=vec3(2.*stones,0.).xzy;
-  n=normalize(n-gradient*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
+  n=normalize(n-gradient*gritWeight*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
   float sand=0.;
   #ifdef LITTORAL
     // Graded sand in the wash zone. Keep individual gravel inclusions
@@ -331,7 +355,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
     vec3 quartz=vec3(.592,.519,.422)*(.98+.25*noise.x+.44*grit+.29*(dust.r-.5));
     quartz=mix(quartz,scan,(.23+.54*shingle)*(1.-smoothstep(27.,67.,groundDistance)));
     soil=mix(soil,quartz,sand);
-    n=normalize(mix(n,normalize(vSlope),.74*sand*(1.-shingle)));
+    // Smooth individual grains, retaining the pressure-induced
+    // normal of the displaced bed at the edges of a shoe.
+    n=normalize(mix(n,face,.74*sand*(1.-shingle)));
   #endif
   vec3 vis=light.rgb;
   // Capillary uptake darkens the porous grains. It does not create an
@@ -344,6 +370,11 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float mm=runoff.r,glaze=runoff.a;
   vec2 rain=retainedRain(light.a,mineral,hollow,mm);
   rain.x=max(wick,rain.x);
+  // Pore closure exposes damp grains and polishes the compressed
+  // floor. Uplifted grains outside the tread remain loose and dry.
+  float packedBed=contact.z*(2.-contact.z)*mineral;
+  rain.x+=(1.-rain.x)*packedBed*(.18+.47*wick);
+  soil*=1.-packedBed*vec3(.113,.128,.139);
   float puddle=mineral*filmArea(mm,glaze,hollow,face.y,runoff.gb);
   rain.y*=puddle;
   // Mix the dry response first. Porous sand wicks water into the
@@ -351,7 +382,7 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float porous=mix(${surfaces.soil.roughness},${surfaces.sand.roughness},sand);
   float bareRoughness=mix(porous,${surfaces.rock.roughness},shingle);
   float dry=mix(bareRoughness,${surfaces.vegetation.roughness},sprouts);
-  float roughness=mix(dry-(.10+.04*shingle)*rain.x,.46,puddle);
+  float roughness=mix(dry-(.10+.04*shingle)*rain.x-.072*packedBed,.46,puddle);
   float film=mix(.046,.11+.11*shingle,mineral)+(.10-.06*sand)*rain.x+.41*puddle;
   // The FOOT pass can be inside the polar cap even at sea level. Cover
   // the exposed soil after the wet sand pass, just like exposed rock.
@@ -415,7 +446,7 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
                       depth-printDepth(site.xz+.029*beam)-.029);
     block=smoothstep(-.008,.012,horizon);
     compression=1.-exp(-34.*max(0.,depth));
-    n=normalize(n+vec3(slope.x,0.,slope.y)*30.);
+    n=normalize(n+vec3(slope.x,0.,slope.y)*38.);
   }
   vec3 contact=vec3(shade*shade*(1.-body)*(1.-block),
         (1.-.24*compression)*(1.-.15*body)*(.64+.36*shade),compression);
@@ -520,10 +551,29 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     vec2 hit=p+offset*depth;
     vec3 bed=vec3(.073,.108,.107);
     if(depth<12.){
-      vec2 bars=sedimentBars(hit,dp,field).ba-.5;
+      // Follow the refracted ray into the hollow before evaluating
+      // sediment, shadows and caustics. The shore sheet already measures
+      // its depth from displaced ground.
+      float cut=printDepth(hit);
+      if(abs(cut)>.0001){
+        depth=max(0.,depth+cut*(1.-weight));
+        hit=p+offset*depth;
+        cut=printDepth(hit);
+      }
+      vec4 depositBed=sedimentBars(hit,dp,field);
+      vec2 bars=depositBed.ba-.5;
       vec2 unusedSlope;
       vec3 gravel=sediment(hit,dp*(1.+.52*broken),false,unusedSlope);
-      float seams=1.+.45*bars.x+.34*bars.y;
+      float fine;
+      gravel=bedSediment(hit,dp,depositBed,gravel,depth,cut,fine);
+      float seams=1.+(.45*bars.x+.34*bars.y)*(1.-fine);
+      if(abs(cut)>.0001){
+        vec3 face=vec3(0.,1.,0.);
+        float transmission=bedImprint(hit,cut,face);
+        vec3 light=-refract(-sun,vec3(0.,1.,0.),1./1.333);
+        float diffuse=max(.0,dot(face,light))/max(.6,light.y);
+        gravel*=transmission*mix(1.,diffuse,.72*smoothstep(.0,.18,sun.y));
+      }
       bed=mix((.013+gravel)*vec3(.61,.72,.74)*seams,bed,smoothstep(3.,12.,depth));
     }
     // Two optical paths. Attenuate the incoming solar beam independently
@@ -635,6 +685,9 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
 #endif
 
 void main(){
+  #ifndef LAKE
+    pixelGround=surfacePixel(site);
+  #endif
   #if !defined(MIRROR) && defined(SOFTWARE_CUT)
     vec2 gap=abs(site.xz-treadChart.xy);
     if(localGrid<.5&&max(gap.x,gap.y)<treadChart.z)discard;
@@ -696,11 +749,11 @@ void main(){
       // then return to the spherical shoreline with the wave envelope.
       float reach=1.-smoothstep(42.,116.,d);
       float bankHeight=mix(h,site.y,reach);
-      float level=0.;
-      if(abs(bankHeight)<.65 && reach>0.)level=lakeSample(site.xz).z*reach;
-    #endif
-    #if defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
-      if(site.y<level || bankHeight<level) discard;
+      #ifdef MIRROR
+        float level=0.;
+        if(abs(bankHeight)<.65 && reach>0.)level=lakeSample(site.xz).z*reach;
+        if(site.y<level || bankHeight<level) discard;
+      #endif
     #endif
     vec4 bankLight=vec4(0.);
     #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
@@ -713,7 +766,7 @@ void main(){
     #else
       float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(bankHeight));
       beach=mix(min(.8,beach),beach,smoothstep(2000.,4500.,clearance));
-      float exposed=bankHeight-level;
+      float swash=0.;
       vec4 sheet=vec4(0.);
       float weight=0.;
       #if defined(LITTORAL) && !defined(WIND_ONLY)
@@ -724,9 +777,21 @@ void main(){
             smoothstep(-.105,-.051,bankHeight)*(1.-smoothstep(.18,.31,bankHeight));
           float grit=grainSample(p/4.15).a-.5;
           beach=mix(beach,.0017,weight);
-          exposed=mix(exposed,.0019+.005*grit-sheet.x,weight);
+          swash=.0019+.005*grit-sheet.x;
         }
       #endif
+      // The wake can lift the water independently of the wind. Sample
+      // it first. Outside the entire blend band even the sum of all
+      // crest amplitudes cannot move an unmixed pixel across an edge.
+      // The fully solved shore sheet replaces both wave heights.
+      float level=0.;
+      if(weight<1.&&abs(bankHeight)<.65&&reach>0.){
+        float wake=lakeContact(site.xz).z;
+        if(weight>0.||abs(bankHeight-wake*reach)<=beach+${windHeightBound})
+          wake=windWave(site.xz,0.).z+wake;
+        level=wake*reach;
+      }
+      float exposed=mix(bankHeight-level,swash,weight);
       if(exposed>-beach||weight>0.){
         c=shore(n,p,-ray);
         // Moisture remains behind a retreating front, including

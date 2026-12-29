@@ -1,3 +1,4 @@
+import {reliefChart} from './relief-material.js';
 import {impactTerrain} from './surface-material.js';
 import {followHail,sampleHail} from './hail-lens.js';
 import {packCanopies,createTransmission} from './transmission.js';
@@ -12,7 +13,7 @@ import {createPlanetMap,restorePlanetMap} from './planet-map.js';
 import {createBodyContact} from './walk.js';
 import {createFooting} from './footing.js';
 import {createTracks} from './tracks.js';
-import {createFootLoads} from './foot-loads.js';
+import {footResponse} from './foot-response.js';
 import {snowChart,flatSnow} from './biome.js';
 import {createHabitat} from './habitat.js';
 import {createCloudColumns} from './software-clouds.js';
@@ -34,16 +35,21 @@ import {sunMask} from './sun.js';
 import {createForest,barkRelief} from './forest.js';
 import {createGrove} from './grove.js';
 import {createTreeline} from './treeline.js';
+import {lightPeople} from './people-light.js';
+import {districtSite} from './district-site.js';
+import {streetDeck,streetObstacles} from './district-walk.js';
+import {createTown} from './district.js';
+import {createWaterfront} from './waterfront.js';
+import {shadeBanks} from './roof-shade.js';
 import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
 import {loadScans} from './scans.js';
-import {loadTrees} from './timber.js';
+import {loadTrees,treeShape} from './timber.js';
 import {createSunMap} from './sun-map.js';
 import {createImpostors} from './impostor.js';
-import {buildTree} from './timber.js';
 import {chartSize,spans,terrainJob} from './geography.js';
 import {foliageAtlas} from './foliage.js';
 import {twigAtlas} from './twigs.js';
-import {prepareSite} from './site-jobs.js';
+import {prepareSite,primeStand} from './site-jobs.js';
 import {depositChart} from './sediment.js';
 import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
 import {createObserverLod} from '../../src/observer-lod.js';
@@ -130,6 +136,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   const reflectedRidge=surface({MIRROR:1,RIDGE:1});
   const reflectedFoot=surface({MIRROR:1,FOOT:1});
   const lakeFloor=new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,fragmentShader:lakeFloorFragment});
+  const submergedTread=new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,fragmentShader:lakeFloorFragment,defines:{TREAD:1}});
   const passes=[[direct,foot,ridge,lake],[reflected,reflectedFoot,reflectedRidge],[lakeFloor]];
   function patch(indices) {
     const g=new THREE.BufferGeometry();
@@ -293,7 +300,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
     },
     globe,regional,direct,approach,openLake,foot,ridge,walker,littoral,lake,
     reflection:[reflected,reflectedFoot,reflectedRidge],
-    walkingMaterial,overlays,mask,resolve,windResolve,waterResolve,
+    walkingMaterial,overlays,mask,resolve,windResolve,waterResolve,lakeFloor,submergedTread,
     // The lake is evaluated on the *submerged mesh*. A visible dry block
     // cannot sample the reflection, even with the maximum shoreline filter.
     seesWater({level}) {
@@ -317,10 +324,10 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       const core=cores[level];
       // A high plateau can enter the cloud volume even at walking height.
       const specialise=!uniforms.projectedClouds.value;
-      ground.visible=!mirror&&!under&&uniforms.treadChart.value.z>0;
+      ground.visible=!mirror&&uniforms.treadChart.value.z>0;
       if(ground.visible){
         tread.select(cull?frustum:null);
-        ground.material=walkingMaterial(contact);
+        ground.material=under?submergedTread:walkingMaterial(contact);
       }
       // When looking straight down the lake covers large triangles.
       // Trace them directly instead of doing an extra full-screen pass.
@@ -396,6 +403,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       ridge.dispose();
       lake.dispose();
       lakeFloor.dispose();
+      submergedTread.dispose();
       direct.dispose();
       globe.dispose();
       regional.dispose();
@@ -410,7 +418,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
   const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -453,17 +461,22 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,tr
       return {scans,powder,minerals};
     });
   const cloudDensity=cloudDetail(),weather=weatherField();
-  const [initial,materials,trees]=await Promise.all([terrain,images,loadTrees()]);
+  // The optional People build has its own offline payload. Keep both
+  // its decoder and the GLB out of the ordinary lightweight player.
+  const character=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
+    ?import('../../presentation/people-lead.js').then(({embeddedBytes,createPeopleLead})=>
+      createPeopleLead(embeddedBytes(document.getElementById('people-lead')),skin)):undefined;
+  const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  const shared={lead,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,initial?.twigs);
   const bark=shared.library.atlas=barkRelief();
   // The pictures of the trees are taken once, whatever the site and hour.
   const shapes=[];
-  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=buildTree(trees[form],1),{foliar,bark},
+  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=treeShape(trees,form,1),{foliar,bark},
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   return assemble(canvas,origin,shared,initial,true,solar);
@@ -499,7 +512,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const heightAt=createFooting(grid,data);
   const reference={level:0,blend:1};
   const rootHeight=(x,z,normal)=>heightAt(x,z,reference,normal);
-  const tread=createTread(rootHeight,seed,{terrainNormals:true});
+  const tread=createTread(rootHeight,seed,{origin});
   // A change of hour rebuilds directional lighting, not the footprint
   // history. Keep one owner per live view through async swaps/aborts.
   if(!trackSet){
@@ -510,14 +523,19 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   const tracks=trackSet.data;
   function saveGround(){
-    if(tracks.revision||tracks.count||tracks.compactedCells)
-      trackSet.record.save({...tracks.snapshot(),deposit:trackSet.deposit});
+    const stones=trackSet.pebbles?.snapshot()??trackSet.record.snapshot?.pebbles;
+    if(tracks.revision||tracks.count||tracks.compactedCells||stones?.length)
+      trackSet.record.save({...tracks.snapshot(),pebbles:stones,deposit:trackSet.deposit});
   }
   // Share the recent water balance across relighting of the same site.
   const column=t=>precipitationAt(shared.columns,origin.basis,0,0,landing,t);
   const receiver=trackSet.receiver??=surfaceWater(column);
   const flow=trackSet.flow??=createRunoffMap(tread.height,column,tread.relief);
-  const groundAt=(x,z,normal)=>tread.height(x,z,normal)-tracks.depthAt(x,z);
+  let district;
+  const site=origin.home?districtSite:null;
+  const streets=site?streetDeck(site,tread.height):null;
+  const deck=(x,z,n)=>streets?.(x,z,n)??district?.deck(x,z,n);
+  const groundAt=(x,z,normal)=>deck(x,z,normal)??tread.contact(x,z,normal,tracks.depthAt);
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
   // would release the foot mid-stance and double-count its push-off.
@@ -526,8 +544,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // an old print elsewhere in the same journal.
   const walkId=(trackSet.walkId??0)+1;
   trackSet.walkId=walkId;
-  const footLoads=createFootLoads({groundAt:tread.height,refresh:tracks.update,
-    onLoad:load=>tracks.onLoad({...load,step:walkId+'/'+load.step})});
   const seconds={value:0},textures=prepared?.textures;
   await yieldFrame();
   const light=sunMask(sun,regional,prepared?.light);
@@ -538,21 +554,37 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   light.uniforms.dayObscuration=dayObscuration;
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
   const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
+  district=createWaterfront(origin,tread.height,sun,treeLight);
+  const walkHeight=district||site?(x,z,n)=>deck(x,z,n)??tread.contact(x,z,n):tread.contact;
   await yieldFrame();
   const sunMap=createSunMap(sun,renderer);
+  const town=site?createTown(site,sun,treeLight,sunMap,district):null;
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
+  if(district){
+    shadeBanks(forest.shadow.image,district.buildings,sun);
+    Object.assign(district.mesh.material.uniforms,sunMap.uniforms);
+    const depth=new THREE.MeshDepthMaterial({side:THREE.DoubleSide,colorWrite:false});
+    sunMap.scene.add(new THREE.Mesh(district.mesh.geometry,depth));
+    district.mesh.material.addEventListener('dispose',()=>depth.dispose());
+  }
   // The regional seed is derived from the landing point in planetary
   // space. Fine sediment, scree and short waves should not restart with
   // the same arrangement at each new landing.
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
   const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
-    scans,seed,groundAt,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
+    scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
+  const {pebbles,trampling}=grove;
+  const surfaceSample=(x,z)=>shore.sample(x,z)??lake.sample(x,z);
+  const surfaceAt=(x,z)=>surfaceSample(x,z).wave;
+  const footLoads=footResponse({tracks,pebbles,trampling,groundAt,contact:tread.contact,walkId,
+    surfaceAt,onDeform:(x,z)=>shore.refreshBed(x,z),
+    mass:shared.walkerMass,deck:district||site?deck:undefined,rest:trackSet.rest??=new Map()});
   forest.attachGrove(grove.stand);
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
-  const rockFace=textures?tile(textures.rockFace,512):bedding(region);
+  const rockFace=textures?tile(textures.rockFace,512):bedding(origin.generation);
   const minerals=mineralLayers(grains,shared.minerals);
   grains.dispose();
   // RGBA16F keeps the sun and snow above diffuse white until Fresnel
@@ -565,7 +597,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   });
   const size=new THREE.Vector2();
   await yieldFrame();
-  const hiker=origin.home?createHiker({...trailPose,height:rootHeight,sun,light,baked:prepared?.hiker}):null;
+  const hiker=origin.home?createHiker({...trailPose,height:tread.height,sun,light,baked:prepared?.hiker}):null;
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
   const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
@@ -574,8 +606,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   forest.aerial=undefined; // The array texture now owns the restoration copy.
   trail.dispose();
   const onAir=(x,z,area,vx,vz,radius)=>froth.emit(x,z,area,vx,vz,radius);
-  const splash=createSplash({sun,surfaceAt:(x,z)=>lake.height(x,z),groundAt,
-    onLand:(x,z,t,strength)=>wake.impact(x,z,t,strength),onAir});
+  const splash=createSplash({sun,surfaceAt,groundAt,surfaceSample,
+    onLand:(x,z,t,strength,impulse)=>wake.impact(x,z,t,strength,impulse),onAir});
   const wakeSize=128,wakeSpan=9;
   // Current, limb contacts and falling water share a single sampler
   // and a fixed world grid, with 9 m, 3 m and 1.5 m spans respectively.
@@ -602,7 +634,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...flow.uniforms,showers,showerBase,showerStrength,rainFilm:{value:new THREE.Vector3()},
     frostFilm:{value:new THREE.Vector3()},freshSnow:{value:new THREE.Vector2()},
     treadChart:{value:new THREE.Vector3()},
-    ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,...storms.uniforms,
+    ...depositChart(origin),...snowChart(origin),...reliefChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,...storms.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
     planetBasis:{value:basis.clone()},planetMap:{value:null},
     ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:eyeClearance,
@@ -681,6 +713,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   let submerged;
   scene.add(underside);
   scene.add(sky,grove.group,forest.mesh,forest.timber.group,treeline.mesh,storms.group);
+  if(town){
+    Object.assign(town.material.uniforms,shadow.uniforms,{actor:uniforms.actor});
+    scene.add(town.group);
+  }
+  if(district)scene.add(district.mesh);
   scene.traverse(object=>{
     const uniforms=object.material?.uniforms;
     if(uniforms?.plantWind)uniforms.plantWind=storms.wind;
@@ -689,8 +726,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const lightPlants=plantWeather(scene);
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
 
-  const obstacles=[...grove.obstacles,...forest.obstacles];
-  obstacles.nearby=treeline.nearby;
+  const obstacles=[...grove.obstacles,...forest.obstacles,...(district?.obstacles??[])];
+  obstacles.nearby=site?streetObstacles(site,treeline.nearby):treeline.nearby;
   await yieldFrame();
   const avatar=createAvatar({height:groundAt,sun,light,wardrobe:shared.wardrobe});
   await yieldFrame();
@@ -713,6 +750,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const contact=hiker?createBodyContact(avatar,hiker.body):undefined;
   const froth=createFroth({sample:wake.sample,uniforms});
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
+  const lead=shared.lead;
+  if(lead){
+    const key=new THREE.DirectionalLight();
+    key.position.copy(sun);
+    scene.add(key);
+  }
   // Animated ripples change the lookup direction, not the radiance
   // captured by a fixed reflected camera. Never reuse after a pose,
   // culling mode or viewport change.
@@ -736,6 +779,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   for(const [key,label] of Object.entries({globe:'globe',regional:'altitude',direct:'relief',
     approach:'approche',openLake:'lac',foot:'sol',ridge:'crêtes',walker:'marche',
+    lakeFloor:'lit du lac',submergedTread:'appuis immergés',
     littoral:'rive active',lake:'lac actif',mask:'masque',windResolve:'reflets',waterResolve:'reflets actifs'}))
     observe(planet[key],label);
   planet.reflection.forEach((m,i)=>observe(m,['rive','sol','crêtes'][i]));
@@ -748,7 +792,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries};
   }
   const invalidate=()=>{reflectionPose=visiblePose=undefined;};
-  const runoff=createRunoff({groundAt,surfaceAt:lake.height,sampleAt:lake.sample,onImpact:wake.impact});
+  const runoff=createRunoff({groundAt,surfaceAt,sampleAt:surfaceSample,onImpact:wake.impact});
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
   for(const item of forest.mesh.children)roles.set(item.material,'forêt distante');
@@ -759,14 +803,29 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   observe(forest.shoots.sample.material,'rameaux');
   observe(forest.leaves.sample.material,'feuilles des arbres');
   observe(treeline.mesh.material,'lisière');
+  if(town)observe(town.material,'quartier');
+  if(district)observe(district.mesh.material,'bourg');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
   observe(flakes.mesh.material,'précipitations');
   observe(strikes.mesh.material,'impacts de pluie et de neige');
   observe(runoff.mesh.material,'ruissellement');
   splash.mesh.traverse(o=>observe(o.material,'éclaboussures'));
-  const simulate=createSwimmer({groundAt,footLoads,avatar,wake,lake,shore,runoff,froth,splash,viewportHeight:()=>size.y,upload:()=>{surface.needsUpdate=true;},
+  const solveBody=createSwimmer({groundAt,footLoads,avatar,wake,lake,shore,runoff,froth,splash,viewportHeight:()=>size.y,upload:()=>{surface.needsUpdate=true;},
     close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
+  function simulate(input){
+    // Transfer only when this view is actually used. Building an
+    // asynchronous relight may be aborted while the old walker moves.
+    if(trackSet.pebbles!==pebbles){
+      const saved=trackSet.pebbles?.snapshot()??trackSet.record.snapshot?.pebbles;
+      if(Array.isArray(saved))pebbles.restore(saved,groundAt,trackSet.pebbles?undefined:input?.elapsed??0);
+      trackSet.pebbles=pebbles;
+    }
+    const state=solveBody(input);
+    pebbles.update(state.elapsed);
+    trampling.update(state.elapsed);
+    return state;
+  }
   canvas.addEventListener('webglcontextlost',forgetGpu);
   canvas.addEventListener('webglcontextrestored',invalidate);
   if(trackSet.owners++===0){
@@ -908,13 +967,21 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     before=320;
     shader('lisière',treeline.mesh);
     shader('lisière réfléchie',treeline.mesh,null,mirror);
+    if(town){
+      shader('quartier',town.group.children[0]);
+      shader('quartier réfléchi',town.group.children[0],null,mirror);
+    }
+    if(district){
+      shader('bourg',district.mesh);
+      shader('bourg réfléchi',district.mesh,null,mirror);
+    }
     for(const item of habitat.group.children)shader('habitat',item);
     // Predict only the landing material. The live solver and the tile
     // bounds still select the actual materials on every frame.
     const initial=trace.progress===undefined?spawn:{x:uniforms.actor.value.x,z:uniforms.actor.value.y};
     const floor=groundAt(initial.x,initial.z);
     const hasTread=tread.nearShore(initial.x,initial.z,floor);
-    let preparedWater=false,preparedActor=false;
+    let preparedWater=false,preparedActor=false,preparedBed=false;
     function prepareWater(deadline){
       if(preparedWater)return;
       preparedWater=true;
@@ -954,6 +1021,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         before=7;
         shader('personnage',avatar.mesh);
         shader('personnage réfléchi',avatar.mesh,null,mirror);
+      }
+      if(!preparedBed&&look?.groundCamera&&clearance<=contactHeight&&groundAt(look.x,look.z)<1.55){
+        preparedBed=true;
+        before=7;
+        shader('lit du lac',null,planet.lakeFloor);
+        shader('appuis immergés',null,planet.submergedTread);
       }
       if(!preparedWater&&look&&clearance<=contactHeight){
         const height=groundAt(look.x??initial.x,look.z??initial.z);
@@ -1008,8 +1081,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     return pickLocation(origin,eye,ray.applyQuaternion(attitude));
   }
 
-  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,
-    thirdPerson=false,detail=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
+  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
+    thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -1145,7 +1218,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     froth.update(clearance<contactHeight,size.y);
     const local=1-THREE.MathUtils.smoothstep(clearance,eyeHeight,contactHeight);
     if(local>0) {
-      const eye=base+eyeHeight+state.dive*(.55*Math.sin(state.pitch)-.21);
+      let eye=base+eyeHeight+state.dive*(.55*Math.sin(state.pitch)-.21);
+      // Lower only the lens. Blend back to the swimmer's eye in the
+      // shallows so crossing the waterline still follows the body.
+      if(grazing&&!thirdPerson)eye=THREE.MathUtils.lerp(eye,floor+.22,THREE.MathUtils.smoothstep(floor,-.3,0));
       // The flight path is still several metres from the landing site.
       // Ease the height reference with the eye instead of switching the
       // readout to the actor's floor as soon as the blend becomes nonzero.
@@ -1155,8 +1231,21 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }
     // Pivot around the chest. Sweep the boom against the same trunks and
     // rocks as the walker and lift the eye above a rising bank.
+    // Optical close-up only on the extra portrait stops. Keep the same
+    // working distance and pose; release the lens when leaving the ground.
+    const closeup=thirdPerson&&!groundCamera?THREE.MathUtils.clamp(Number(detail)-2,0,1)*local:0;
+    camera.zoom=1+1.66*closeup;
     avatar.mesh.visible=false;
-    if(thirdPerson&&local>0) {
+    if(groundCamera&&progress===1){
+      // A fixed lens for side-on contact inspection. The terrain, feet
+      // and animation continue to follow the same live walking solver.
+      camera.position.x=groundCamera.x;
+      camera.position.z=groundCamera.z;
+      y=groundCamera.elevation??groundAt(groundCamera.x,groundCamera.z)+.22;
+      tilt=pose.pitch+groundCamera.pitch;
+      yaw=groundCamera.yaw;
+      avatar.mesh.visible=thirdPerson;
+    }else if(thirdPerson&&local>0) {
       tilt=THREE.MathUtils.clamp(tilt,-1.28,.21+.75*state.dive);
       const dx=Math.sin(yaw),dz=Math.cos(yaw);
       // A tracking camera can pull back smoothly to include the steps
@@ -1176,7 +1265,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       }
       camera.position.x+=behind*dx;
       camera.position.z+=behind*dz;
-      const target=base+zoom(1.09+.26*swim,1.16+.25*swim+.32*macro*macro*(1-swim))+clearance-eyeHeight;
+      const target=base+zoom(1.09+.26*swim,1.16+.25*swim+(.32*macro*macro+.123*closeup)*(1-swim))+clearance-eyeHeight;
       const limit=groundAt(camera.position.x,camera.position.z)+.29;
       const submergedEye=target+.18-behind*Math.tan(Math.max(-.82,tilt));
       const surfaceEye=Math.max(.4,target-behind*Math.tan(tilt)+zoom(.64,.23));
@@ -1197,7 +1286,16 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       }
       avatar.mesh.visible=behind>.65;
     }
-    if(avatar.mesh.visible)shadow.update(avatar.points,avatar.soles,wetsuit);
+    if(avatar.mesh.visible){
+      // A collision can shorten the boom even without changing the zoom.
+      // Select skin detail after that sweep, without moving the skeleton
+      // or taking an extra physics step in a paused view.
+      const distanceToHead=Math.hypot(camera.position.x-avatar.mouth.x,
+        y-avatar.mouth.y,camera.position.z-avatar.mouth.z);
+      avatar.selectOutfit({wetsuit,close:state.close||distanceToHead<2,
+        portrait:!wetsuit&&distanceToHead<1.6});
+      shadow.update(avatar.points,avatar.soles,wetsuit);
+    }
     uniforms.actor.value.set(x,z,base,avatar.mesh.visible?1:0);
     uniforms.clearance.value=clearance;
     lake.time=time;
@@ -1223,7 +1321,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
     return {...result,storm,under,eyeY:y,split,snowy,hailSample,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,compactedCells:tracks.compactedCells,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
-      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,growing:forest.timber.growing,
+      swash,drag:state.drag,draining:runoff.active||spray||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,growing:forest.timber.growing,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
     function orientEye(mirror){
@@ -1250,13 +1348,30 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       avatar.mesh.material.uniforms.waterPass.value=0;
       transmission.begin();
 
-      camera.near=under?.035:Math.max(.12,clearance*.035);
+      camera.near=under?.035:Math.max(grazing?.04:.12,clearance*.035);
       camera.far=under?105:Math.min(4*radius,y+Math.sqrt(y*(2*radius+y))+103000.);
       camera.updateProjectionMatrix();
       const focal=size.y*camera.projectionMatrix.elements[5]/2;
       uniforms.cloudPixelAngle.value=1/focal;
       camera.position.y=y;
       orientEye(false);
+      if(lead){
+        // Give the active view ownership only at draw time. A site being
+        // prepared behind it must never steal the rig or step its clock.
+        if(lead.group.parent!==scene){
+          lightPeople(lead.group,sunMap,light.uniforms);
+          scene.add(lead.group);
+        }
+        lead.group.visible=avatar.mesh.visible&&!wetsuit;
+        avatar.mesh.layers.mask=lead.group.visible?0:1;
+        if(lead.group.visible){
+          camera.updateMatrixWorld();
+          // A dry, planted walker can stop its gait clock. Blinks and
+          // hair still follow the live surface clock, including at rest.
+          lead.update(camera,size.y,time,avatar,moving);
+          lead.shade(renderer,camera,size.y,sun);
+        }
+      }
       // The old fixed 2 km switch changed terrain batches and the entire
       // sky in one draw. Below the shell an inward-looking camera can
       // already use the approach material. No need to clear or sample
@@ -1278,6 +1393,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         buoyancy:state.buoyancy,displacedVolume:state.displacedVolume,velocity:state.velocity,
         pitchBody:state.pitch,roll:state.roll,base,...lod,spacing:tile.z?grid.minStep:lod.spacing});
       strikes.mesh.visible=flakes.mesh.visible=habitat.group.visible=false;
+      if(town)town.group.visible=!under&&clearance<4500;
+      if(district)district.mesh.visible=!under&&clearance<4500;
       if(under) {
         trace.pass='immersion';
         visiblePose=reflectionPose=undefined;
@@ -1329,7 +1446,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       // Leaving the swimming gait does not mean leaving the lake. Until
       // the feet come out, the visible water surface must own refraction
       // and occlusion, including partial coverage on a sloping bank.
-      if(hdr&&wet&&avatar.mesh.visible&&!split)
+      if(hdr&&wet&&avatar.mesh.visible&&!lead?.group.visible&&!split)
         transmission.capture(renderer,camera,avatar.mesh,avatar.points,size.x,size.y,cull);
       // A descent over a dry trail must never bind the swimmer or the
       // caustics target. A receding sheet can remain after the actor
@@ -1337,7 +1454,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       const effects=clearance<contactHeight&&(wet||wake.active||swash||
         uniforms.focusStrength.value>0||uniforms.traceSwimmer.value||uniforms.inspectWaves.value);
       trace.effects=effects;
-      const key=[camera.position.x,y,camera.position.z,tilt,camera.rotation.y,clearance,cull,observer,effects,
+      const key=[camera.position.x,y,camera.position.z,tilt,camera.rotation.y,clearance,cull,observer,effects,focal,
         target?.scissor.y??0,target?.scissor.w??size.y,
         storm.lightning||storm.tornado>.04?weatherTime:0,
         tracks.revision,attitude.x,attitude.y,attitude.z,attitude.w,
@@ -1436,7 +1553,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
 
   // Allocate diagnostic data only on explicit request by the capture tool.
   function inspectWater(){
-    return {cx:wake.centerX,cz:wake.centerZ,size:wakeSize,span:wakeSpan,
+    return {spray:{...splash.stats},shore:shore.sample,cx:wake.centerX,cz:wake.centerZ,size:wakeSize,span:wakeSpan,
       heights:wake.snapshot(),ripples:rippleData.slice(),drops:dropData.slice(),sample:wake.sample,level:lake.height,points:avatar.points.map(p=>({...p})),
       // Render a frozen reference with only the short-wave atlas masked.
       // Keep all physical fields, the pose, the coarse wake and spray.
@@ -1498,6 +1615,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
+      shared.lead?.dispose();
       shared.impostors.dispose();
       forgetSharedGpu();
       renderer.dispose();
@@ -1518,6 +1636,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     treeline.mesh.geometry.dispose();
     treeline.mesh.material.dispose();
     treeline.shadow.dispose();
+    town?.dispose();
+    district?.dispose();
     releaseGpu();
     forgetSharedGpu();
   }
@@ -1562,9 +1682,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   shared.refs++;
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,resize,groundAt,walkHeight:tread.height,basin:flow.basin,tracks,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
+  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
+    stopCuts?.();
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
     if(--trackSet.owners===0){
@@ -1576,6 +1698,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }
     canvas.removeEventListener('webglcontextlost',forgetGpu);
     treeline.dispose();
+    town?.dispose();
+    district?.dispose();
     releaseGpu();
     release();
   }};

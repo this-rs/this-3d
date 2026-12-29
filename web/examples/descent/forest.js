@@ -1,3 +1,4 @@
+import {districtSite,districtDistance} from './district-site.js';
 import {plantWindGLSL,growingSun,plantLight,crownShadow} from './plant-light.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
@@ -10,6 +11,7 @@ import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {noise,radius,elevation} from './site.js';
+import {channel,crossing,halfWidth,occupied,paved} from './basin.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
 import {createAerialForest} from './aerial-forest.js';
@@ -54,7 +56,9 @@ export function siteHabitat(seed,origin) {
   function grass(h,c=climate(h,.5)) {
     return grassEstablishment(h,thaw,c);
   }
-  return {seed,thaw,moisture,trees,grass,climate,warmth:growingSeason(z,0)};
+  const streets=y>0&&Math.hypot(radius*x+555,radius*z-355)<1500
+    ? (east,south)=>paved(radius*x+ex*east+sx*south,radius*z+ez*east+sz*south) : null;
+  return {seed,thaw,moisture,trees,grass,climate,streets,warmth:growingSeason(z,0)};
 }
 
 function map(pixels,size,format=THREE.RedFormat) {
@@ -209,7 +213,9 @@ const standFragment=daylightGLSL+/* glsl */`
   varying float opacity,beyond,family,forward;
   void main(){
     vec4 v=mix(readPicture(seen.w,seen.x,st,sunA),readPicture(seen.w,seen.y,st,sunB),seen.z);
-    float cover=smoothstep(.10,.80,v.w);
+    // Filter the projected needle area before the alpha-to-coverage test.
+    // Preserve fractional conifer fringes instead of eroding each mip.
+    float cover=isBeech(family)?smoothstep(.10,.80,v.w):v.w*(2.-v.w);
     if(cover*opacity<.06)discard;
     v.xyz/=v.w;
     vec3 front,back,dark,pale;
@@ -369,6 +375,14 @@ export function bakeForest(height,sun,origin) {
   const rand=sequence(457421),traits=sequence(93356),shade=new Uint8Array(1024*1024).fill(255);
   const cells=new Map(),lakeRoots=new Map(),obstacles=[];
   const growth=sequence(717161);
+  function register(x,z,h,data){
+    const key=Math.floor(x/32)+64*Math.floor(z/32);
+    let cell=cells.get(key);
+    if(!cell)cells.set(key,cell={trees:[]});
+    cell.trees.push(data);
+    obstacles.push(x,z,trunkRadius(h));
+    castCrown(shade,data,sun,projection);
+  }
   function plant(point,y,stand,growthRate,random,form,age,lake,habitat){
     const {x,z,turn,u,v}=point;
     const {vigor,tropical,aridity}=habitat;
@@ -396,6 +410,8 @@ export function bakeForest(height,sun,origin) {
     // Reject overlapping roots after sampling all traits, so a rejected
     // sapling does not perturb the rest of the seeded forest.
     if(lake){
+      if(occupied(u,v,point.sign))return;
+      if(origin?.home&&districtSite&&districtDistance(x,z)<.35*h+1)return;
       const i=Math.floor(u),j=Math.floor(v),key=i+j*1024;
       for(let m=i-1;m<=i+1;m++)for(let n=j-1;n<=j+1;n++){
         const neighbours=lakeRoots.get(m+n*1024);
@@ -407,12 +423,7 @@ export function bakeForest(height,sun,origin) {
       if(x*x+z*z>600*600)return;
     }
     aerial?.stamp(x,z,h,width,low,tint,family,vigor);
-    const key=Math.floor(x/32)+64*Math.floor(z/32);
-    let cell=cells.get(key);
-    if(!cell)cells.set(key,cell={trees:[]});
-    cell.trees.push(data);
-    obstacles.push(x,z,trunkRadius(h));
-    castCrown(shade,data,sun,projection);
+    register(x,z,h,data);
   }
   // The original trailhead stand is a geographic landmark too. Replay
   // its seed stream in the lake chart, even after landing beside it.
@@ -457,6 +468,25 @@ export function bakeForest(height,sun,origin) {
       plant(point,y,wet,size,regen,regen,regen,true,habitat);
     }
   }
+  // Riparian recruits follow the damp, recently exposed bench. Test
+  // geography before projecting so the same clumps persist on both banks.
+  if(origin&&origin.basis[4]>0&&Math.hypot(radius*origin.basis[3]+555,radius*origin.basis[5]-355)<1400){
+    for(const side of [-1,1]){
+      const bank=sequence(489046+side);
+      for(let v=110;v<730;v+=3+6*bank()){
+        const distance=halfWidth(v)+2+5*bank();
+        const u=channel(v)+side*distance;
+        const wet=.74+.25*noise(u/24,v/35);
+        if(occupied(u,v,1)||Math.abs(v-crossing)<9||bank()>wet)continue;
+        const y=elevation(u,v);
+        if(y<.75||y>6)continue;
+        const p=mapSite.project(u,v),terrain=grade(p,y,2);
+        if(terrain.slope>.55)continue;
+        const habitat=niche(p,{y,trees:1,grass:1,wet},terrain);
+        if(bank()<.32+.68*habitat.cover)plant(p,y,wet,wet,bank,bank,bank,true,habitat);
+      }
+    }
+  }
   if(origin)mapSite.woods(5.6,900,84188,(point,random)=>{
     const {u,v,sign}=point;
     if(sign>0&&Math.abs(u)<448&&v>-181&&v<361)return;
@@ -466,6 +496,19 @@ export function bakeForest(height,sun,origin) {
     if(random()*trees>=habitat.cover)return;
     plant(point,y,wet,trees,random,random,random,false,habitat);
   });
+  // Street broadleaves join the same stand before lighting, packing,
+  // collision indexing and branch clearance. Keep the survey's curb height.
+  if(origin?.home&&districtSite){
+    const variation=sequence(57137);
+    for(const tree of districtSite.trees){
+      const x=districtSite.x+tree.x,z=districtSite.z+tree.z;
+      const y=districtSite.y+tree.y,h=8.2*tree.scale;
+      const tint=.42*(variation()-.5),a=tree.yaw;
+      aerial.stamp(x,z,h,1.18,0,tint,1,1);
+      register(x,z,h,new Float32Array([x,y,z,h,Math.cos(a),Math.sin(a),.92+.13*variation(),1,
+        1.18,0,0,2+tint,1,1,1,0]));
+    }
+  }
   bakeCrowns(cells,growingSun);
   // One backing store for all tree records. Avoid transferring a
   // separate typed array and bounding sphere for each individual tree.
@@ -489,6 +532,33 @@ export function bakeForest(height,sun,origin) {
   return {packed,runs,boxes,shade,growth:growingSun,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
+export function standIndex(packed){
+  // The trees that stand around a place, whichever stand they are of.
+  let squares,treesOfSlopes;
+  const planted=[];
+  const square=(x,z)=>Math.floor(x/8)+4096*Math.floor(z/8);
+  function find(x,z,r,visit){
+    if(!squares){
+      squares=new Map();
+      const put=(data,i)=>{
+        const key=square(data[i],data[i+2]);
+        if(!squares.has(key))squares.set(key,[]);
+        squares.get(key).push([data,i]);
+      };
+      for(let i=0;i<packed.length;i+=stride)put(packed,i);
+      for(const tree of planted)put(tree,0);
+    }
+    for(let a=x-r;a<x+r+8;a+=8)for(let b=z-r;b<z+r+8;b+=8)
+      for(const [data,i] of squares.get(square(a,b))??[])visit(data,i);
+    treesOfSlopes?.(x,z,r,data=>visit(data,0));
+  }
+  function attachGrove(stand){
+    squares=null;
+    for(let i=0;i<stand.length;i+=stride)planted.push(stand.subarray(i,i+stride));
+  }
+  return {find,planted,attachGrove,attachSlopes(query){treesOfSlopes=query;}};
+}
+
 export function createForest(height,sun,seed=0,origin,baked,library,{trees,impostors},sunMap,air) {
   const habitat=siteHabitat(seed,origin);
   const {packed,runs,boxes,shade,aerial,growth=sun,obstacles:discs}=baked??bakeForest(height,sun,origin);
@@ -506,24 +576,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const far=batch(obstacles.length+treelineBudget,stand);
   const mesh=new THREE.Group();
   mesh.add(far.mesh);
-  // The trees that stand around a place, whichever stand they are of.
-  let squares;
-  const square=(x,z)=>Math.floor(x/8)+4096*Math.floor(z/8);
-  function find(x,z,r,visit){
-    if(!squares){
-      squares=new Map();
-      const put=(data,i)=>{
-        const key=square(data[i],data[i+2]);
-        if(!squares.has(key))squares.set(key,[]);
-        squares.get(key).push([data,i]);
-      };
-      for(let i=0;i<packed.length;i+=stride)put(packed,i);
-      for(const tree of planted)put(tree,0);
-    }
-    for(let a=x-r;a<x+r+8;a+=8)for(let b=z-r;b<z+r+8;b+=8)
-      for(const [data,i] of squares.get(square(a,b))??[])visit(data,i);
-    treesOfSlopes?.(x,z,r,data=>visit(data,0));
-  }
+  const {find,planted,attachGrove,attachSlopes}=standIndex(packed);
   const mine=new THREE.Group(),leaves=shootBatches(mine,sun,twigModels(),{grown:sunMap?.uniforms??{}});
   const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
   timber.group.add(mine);
@@ -533,8 +586,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
   let roof=-Infinity;
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
-  let localTrees,treesOfSlopes;
-  const planted=[];
+  let localTrees;
   // How much of a wood is around, from 0 to 1.
   function closed(x,z){
     let sum=0,many=0;
@@ -545,14 +597,18 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     }
     return Math.min(1,2.5*(1-sum/many/255));
   }
-  return {mesh,shadow,closed,shoots,leaves,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query,find){localTrees=query;treesOfSlopes=find;},
+  return {mesh,shadow,closed,shoots,leaves,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query,find){localTrees=query;attachSlopes(find);},
     // Every tree whose shadow can fall where the map looks, also behind
     // the eye. `camera` looks from the sun.
     cast(camera,reach){
       const view=camera.matrixWorldInverse;
       function near(data,i){
         const h=data[i+3],p=bound.center.set(data[i],data[i+1]+.5*h,data[i+2]).applyMatrix4(view);
-        if(Math.abs(p.x)<reach+.5*h&&Math.abs(p.y)<reach+.6*h)timber.cast(data===packed?i:data,data,i);
+        if(Math.abs(p.x)>=reach+.5*h||Math.abs(p.y)>=reach+.6*h)return;
+        // A caster must lie on a ray from the receiver sphere towards
+        // the sun. Beyond its centre, count depth behind it as well.
+        const behind=Math.min(0,p.z+camera.far*.5);
+        timber.cast(data===packed?i:data,data,i,Math.hypot(p.x,p.y,behind),reach);
       }
       clip.multiplyMatrices(camera.projectionMatrix,view);
       frustum.setFromProjectionMatrix(clip);
@@ -566,7 +622,13 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       timber.castEnd();
     },
     // The trees of the grove around the landing, in the same records.
-    attachGrove(stand){squares=null;for(let i=0;i<stand.length;i+=stride)planted.push(stand.subarray(i,i+stride));},
+    attachGrove,
+    // Messages carry stable record offsets. Rows in the GPU texture are
+    // assigned only on first use, in the same order as a synchronous draw.
+    primeCuts(entries){
+      for(const [offset,bits] of entries)
+        timber.prime(offset<0?planted[-offset-1]:offset,bits);
+    },
     update(clearance,camera,cull=true,observer=null,grove) {
     const limit=cull?drawLimit:horizon;
     const resident=camera?camera.position.y-roof<limit:clearance<horizon;
@@ -584,7 +646,6 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     }
     shoots.begin(camera);
     leaves.begin(camera);
-    timber.reached();
     // Keep roots in the transferred buffer. A single scratch sphere
     // replaces one Vector3, Sphere and subarray per loaded tree.
     function show(data,i,alpha) {
@@ -608,7 +669,8 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       // A resident tree has a unique offset. Promoted distant trees
       // have separate persistent records and therefore a stable id too.
       const id=data===packed?i:data;
-      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full));
+      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full),camera?.position,
+        camera&&cull?frustum:null,camera?.projectionMatrix.elements[5]);
       if(camera&&d2<(.62*h+5)**2)timber.reach(id,data,i,camera.position,leaves);
       if(full<1||!stands)far.add(id,data,i,stands?alpha*lodCoverage(1-full):alpha);
     }

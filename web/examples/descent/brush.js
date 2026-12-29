@@ -76,21 +76,23 @@ export function createBrush({data,width,height,rand,model}){
     const pigment=.33+.2*rand()+(young?.28:0);
     model?.bud(x,y,angle,l,young,pigment);
     shaft(x,y,angle,l,1.3,.6,0,.09);
-    const n=Math.round(l*(pine?.60:.91));
+    const n=Math.round(l*(pine?.86:.91));
     for(let i=0;i<n;i++){
       const t=(i+rand()*.85)/n,side=i%2?1:-1;
       const bx=x+c*l*t,by=y+s*l*t;
-      const spread=(pine?.93:1.28)*(1-.6*t);
+      const spread=(pine?.93:1.28)*(1-(young?.51:.63)*t)*(young?.90:1);
       const a=angle+side*spread*(.46+.76*rand());
       const m=clamp(pigment+.105*t+.12*(rand()-.5)+(young?.16:0));
       if(pine){
         const len=(45+43*rand())*(1-.21*t),bend=(rand()-.5)*len*.27;
         const div=.047+.164*rand();
         for(const sign of [-1,1])shaft(bx,by,a+sign*div,len*(.84+.25*rand()),
-          1.2,.3,bend+sign*len*.021,m,(rand()-.5)*.93);
+          young?1.62:1.43,.41,bend+sign*len*.021,m,(rand()-.5)*.93);
       }else{
-        const len=(12+23*rand())*(1-.25*t);
-        shaft(bx,by,a,len,.93+.94*rand(),.59,(rand()-.5)*len*.29,m,(rand()-.5)*.94);
+        // A projected whorl still has a broad, light end when the
+        // individual radial needles become too small to resolve.
+        const len=(16+19*rand())*(1-.20*t);
+        shaft(bx,by,a,len,(young?1.61:1.18)+.78*rand(),young?1.13:.77,(rand()-.5)*len*.29,m,(rand()-.5)*.94);
       }
     }
   }

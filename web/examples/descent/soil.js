@@ -1,3 +1,4 @@
+import {districtSite} from './district-site.js';
 import * as THREE from 'three';
 import {noise} from '../../presentation/sea-noise.js';
 import {trailDistance} from './site.js';
@@ -98,7 +99,7 @@ export function trailMask(withTrail=true,region=0) {
     const k=i+n*j,x=((i+.5)/n-.5)*64,z=((j+.5)/n-.5)*64;
     const edge=(withTrail?trailDistance(x,z):5)+.27*bank[k]+.31*wear[k];
     const trail=1-THREE.MathUtils.smoothstep(edge,.42,1.19);
-    const track=trail*(1-THREE.MathUtils.smoothstep(Math.abs(z),28,32));
+    const track=trail*(1-THREE.MathUtils.smoothstep(Math.abs(z),districtSite&&z>0?30:28,32));
     bytes[4*k]=127+190*bank[k];
     bytes[4*k+1]=127+169*wear[k];
     bytes[4*k+2]=255*track;
