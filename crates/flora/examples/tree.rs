@@ -1,6 +1,7 @@
 //! `cargo run --release -p this-3d-flora --features glb --example tree -- DIR [WHICH] [LEVEL]`: a tree of the stand (0 to 17) as a file that any engine reads, `LEVEL` from 0 (beside
 //! it) to 3 (on the horizon).
-use this_3d_flora::model::DETAILS;
+use this_3d_flora::far::Picture;
+use this_3d_flora::model::{DETAILS, Model};
 use this_3d_flora::{bark, glb, stand::stand, twig};
 
 fn main() {
@@ -15,13 +16,24 @@ fn main() {
         _ => bark::grow(&bark::PINE, 512, 1024, 13),
     };
     let leaves = twig::leaves().map(|l| l.picture(256, 384));
-    let model = one.grown().model(one.family, one.seed, &DETAILS[level]);
-    let bytes = glb::write(
-        one.family,
-        &model,
-        &relief,
-        &twig::twig(one.family).picture(&leaves),
-    );
+    let tree = one.grown();
+    let mut picture = Picture::twig(twig::twig(one.family).picture(&leaves));
+    let model = if let Some(detail) = DETAILS.get(level) {
+        let mut model = tree.model(one.family, one.seed, detail);
+        if detail.sprays == 0 {
+            picture = tree.bough(one.family, &picture.texels);
+            model.leaves = tree.crown(one.family, &picture, 160);
+        }
+        model
+    } else {
+        let (portrait, leaves) = tree.portrait(one.family, &picture.texels);
+        picture = portrait;
+        Model {
+            leaves,
+            ..Model::default()
+        }
+    };
+    let bytes = glb::write(one.family, &model, &relief, &picture);
     let name = format!(
         "{dir}/{}-{which}-{level}.glb",
         ["spruce", "beech", "pine"][one.family]

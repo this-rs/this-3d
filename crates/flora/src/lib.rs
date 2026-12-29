@@ -8,6 +8,7 @@
 //! A species is a set of numbers for these same rules ([`Species`]), and not a model of its own.
 
 pub mod bark;
+pub mod far;
 #[cfg(feature = "glb")]
 pub mod glb;
 pub mod grow;

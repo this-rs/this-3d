@@ -30684,12 +30684,13 @@
     "-p",
     "this-3d-flora",
     "--lib",
-    "four_levels"
+    "a_tree_that_goes"
    ],
    "fails": [
-    "four_levels_of_one_tree"
+    "a_tree_that_goes_away"
    ]
   },
+  {"id": "boughs-that-stand-as-their-wood-does", "issue": 432, "why": "A bough far away lies as its wood does, which rises, and not as its leaves do: from above, a beech is half bare.", "file": "crates/flora/src/far.rs", "find": "let up = faces.sum::<Vec3>().normalize_or(Vec3::Y);", "replace": "let up = to.cross(Vec3::Y).cross(to) + 0.0 * faces.sum::<Vec3>();", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_tree_that_goes"], "fails": ["a_tree_that_goes_away"]},
   {
    "id": "flowers-out-of-the-bark",
    "issue": 432,
