@@ -132,7 +132,7 @@ export async function createPeopleLead(bytes,options={}){
   const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest'));
   const gaze=createGaze(root,rest.getClip());
   const faceSun=createFaceSun(root),skin=createSkin(root,options);
-  const field={...faceSun.uniforms,...skin.uniforms,hippus:{value:0}};
+  const field={...gaze.uniforms,...faceSun.uniforms,...skin.uniforms,hippus:{value:0}};
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
   root.traverse(obj=>{
     if(!obj.isMesh)return;

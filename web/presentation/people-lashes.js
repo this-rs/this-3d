@@ -1,3 +1,4 @@
+import {lidContact} from './people-lid.js';
 import {BufferAttribute,Vector3,Vector4} from 'three';
 import {faceSunGLSL} from './people-sun.js';
 
@@ -38,7 +39,11 @@ const project=/* glsl */`
         axisStep+=getMorph(neighbour,k,0).xyz*morphTargetInfluences[k];
     }
   #endif
+  // Move both sides of each fibre together and recompute its tangent.
   transformed-=normal*abs(lashStep.w);
+  float lift=lidLift(transformed);
+  axisStep.z+=lidLift(transformed+axisStep)-lift;
+  transformed.z+=lift;
   #include <skinning_vertex>
   #include <project_vertex>
   vec3 axisView=mat3(modelViewMatrix)*mat3(skinMatrix)*axisStep*(tip?-1.:1.);
@@ -75,7 +80,7 @@ export function dressLashes(mesh,material,field){
   material.alphaTest=0;
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,field,{lashViewport:{value:viewport}});
-    shader.vertexShader=`attribute vec4 lashStep;
+    shader.vertexShader=lidContact+`attribute vec4 lashStep;
       uniform vec4 lashViewport;
       varying vec2 lashSpan;
     `+shader.vertexShader

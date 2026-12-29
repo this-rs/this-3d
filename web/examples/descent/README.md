@@ -57,7 +57,12 @@ changing the skull or regenerating the underlying anatomy.
 The mouth uses the People tissue tags and the visible solid angle in vertex
 alpha to distinguish tongue, lining, gums and enamel. Moving lips occlude
 direct sun. The same geometry participates in the head shadow map.
-Eyelashes and eyebrows preserve projected coverage below one pixel.
+For leads with `_DENTAL`, per-tooth wear changes the highlight and the
+thinner incisal edge scatters incident light over a broader angle. Only
+older exports receive the original vertex correction for the two central
+incisors. Eyelashes and eyebrows preserve projected coverage below one pixel.
+After morphing, the upper lid and eyelash roots follow the rotating
+7.8 mm corneal cap. The face depth passes use the same displacement.
 The lip surface responds to the pose and moisture, with a damped specular
 lobe at grazing angles. The iris rotates with each eye. Its lower tear
 meniscus uses the lid margin in the head frame. Both pupils share a small
@@ -65,6 +70,9 @@ variation in radius. Fixations lead the neck turn and ease into the walk.
 At portrait distances, short guides grow from the forehead triangles in
 the direction of the exported strands. Their density and colour derive
 from the parting, with a separate budget of at most 2,000 fine hairs.
+Exposed guides receive a separate coverage pass with finer curves. Dense
+bundles attenuate backlighting. The same rest-space waves move with
+their guide when viewed from different angles.
 
 The build measures the path to the opposite skin surface in the rest pose
 and stores the exit normal and distance in millimetres in `_SKINPATH`.

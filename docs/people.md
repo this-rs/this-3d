@@ -300,8 +300,8 @@ uses directional, ambient and hemisphere lights. Test with
 With the web dependencies installed and the planet kernel built, run this
 from the repository root. Supply the trusted local GLB from the
 [this-game profile](https://github.com/this-rs/this-game/tree/codex/nadir-water-game/tools/people-banc).
-The optional profile expects the People format at commit
-`2aeacfe68b78a3ca1fa54b57488520448ffa3ffb`.
+Generate the GLB and the viewer from the same revision. A lead made before
+the introduction of `_DENTAL` remains readable.
 
 ```sh
 node web/examples/descent/offline.mjs nadir.html --gpu-only --wasm --lead=/tmp/quartier/lead.glb
@@ -322,3 +322,34 @@ For the generated runner, run
 This measures the lowest weighted shoe vertex during flat-ground stance
 at rest and at 1.3, 3.8 and 5.5 m/s. The 1 mm limit checks only that pose
 and shoe profile. It is independent of rendering performance.
+
+
+### Proportions and adult teeth
+
+```json
+{
+  "for": "lead",
+  "seed": 31,
+  "age": 36,
+  "build": {"chest": 0.3, "belly": 0.2, "thighs": 0.6, "calves": 0.2, "arms": 0.3, "leg_length": -0.5, "arm_length": -0.1},
+  "mouth": {"jaw":"oval", "bite":-0.12, "spacing":0.03, "shade":0.34, "translucency":0.78, "care":0.9}
+}
+```
+
+All seven local build controls range from −1 to 1. Zero preserves the
+previous solver result. The existing shoulder, waist, hip, weight and
+muscle measures retain their original ranges. Fit the body before cutting
+its clothes. See `design::KEYS` for the supported clothing and dimensions.
+
+`mouth.jaw` accepts `oval`, `square` and `tapered`. Positive bite advances
+the mandible. Positive spacing leaves gaps and negative spacing crowds
+the teeth. Both range from −1 to 1. Shade, translucency and care range
+from zero to one. Age and care influence wear and deposit at export.
+The renderer does not model disease, tooth loss or primary dentition.
+
+`_DENTAL` is a float VEC4 containing the FDI number, crown height from
+neck to edge, local light transmission and surface alteration. All four
+are zero outside enamel. The material carries its parameters in
+`extras.this.dentition`. The lead mesh reserves a third of its mouth
+triangle target for the twelve incisors and canines. Other profiles
+keep their own reduction targets.

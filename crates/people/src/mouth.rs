@@ -377,6 +377,18 @@ mod tests {
             }
             assert_eq!(numbers.len(), 32);
             if form == crate::glb::Form::Lead {
+                for incisor in [11, 21, 31, 41] {
+                    let points = dental
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|d| d[0] as u8 == incisor)
+                        .count();
+                    assert!(
+                        points >= 100,
+                        "incisor {incisor} reduced to {points} vertices"
+                    );
+                }
                 // Check the final simplified mesh, including the rest expression.
                 let face = floats(&primitives[0]["attributes"]["POSITION"]);
                 let indices = data(&primitives[0]["indices"]);

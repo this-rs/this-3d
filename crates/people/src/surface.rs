@@ -81,21 +81,21 @@ pub fn rounded(quads: &[Quad], uv: &[Vec2], points: usize, times: usize) -> Surf
         uv: uv.to_vec(),
     };
     for _ in 0..times {
-        s = once(&s, &|_, _| true);
+        s = finer(&s, &|_, _| true);
     }
     s
 }
 
 /// Cuts and rounds, once more, the faces that are told of (by their part and the middle of their place on the picture); the others stay, and still join.
 pub fn finer(s: &Surface, which: &dyn Fn(Part, Vec2) -> bool) -> Surface {
-    once(s, which)
+    finer_by_quad(s, &|q, uv| which(q.part, uv))
 }
 
 fn corners(q: &Quad) -> usize {
     if q.at[3] == q.at[2] { 3 } else { 4 }
 }
 
-fn once(s: &Surface, which: &dyn Fn(Part, Vec2) -> bool) -> Surface {
+pub(crate) fn finer_by_quad(s: &Surface, which: &dyn Fn(&Quad, Vec2) -> bool) -> Surface {
     let n = s.sums.len();
     let cut: Vec<bool> = s
         .quads
@@ -103,7 +103,7 @@ fn once(s: &Surface, which: &dyn Fn(Part, Vec2) -> bool) -> Surface {
         .map(|q| {
             let k = corners(q);
             which(
-                q.part,
+                q,
                 q.uv[..k].iter().map(|i| s.uv[*i as usize]).sum::<Vec2>() / k as f32,
             )
         })

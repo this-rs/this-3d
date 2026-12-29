@@ -126,7 +126,7 @@ const SCENE: Aims = Aims {
 const LEAD: Aims = Aims {
     face: 44_000,
     scalp: 12_000,
-    mouth: 8_000,
+    mouth: 10_400,
     skin: 34_000,
     cloth: 22_000,
     shoes: 6_000,
@@ -241,7 +241,32 @@ fn less(m: &mut Mesh, names: &[String], aim: usize) -> Vec<usize> {
     } else {
         grouped(m, names)
     };
-    let indices = fewer(&m.places, &m.indices, &moves, aim);
+    let indices = if !m.dental.is_empty() && aim == LEAD.mouth {
+        // A broad flat incisor is cheap for a geometric error metric to
+        // collapse, but a moving highlight reveals even tiny facets.
+        // Reserve part of the lead's budget for the 12 anterior teeth.
+        let mut front = Vec::new();
+        let mut rest = Vec::new();
+        for tri in m.indices.as_chunks::<3>().0 {
+            let id = m.dental[tri[0] as usize][0] as u8;
+            let group = if (1..=3).contains(&(id % 10)) {
+                &mut front
+            } else {
+                &mut rest
+            };
+            group.extend_from_slice(tri);
+        }
+        let mut kept = fewer(&m.places, &front, &moves, aim / 3);
+        kept.extend(fewer(
+            &m.places,
+            &rest,
+            &moves,
+            aim.saturating_sub(kept.len() / 3),
+        ));
+        kept
+    } else {
+        fewer(&m.places, &m.indices, &moves, aim)
+    };
     let (kept, old) = only(m, &indices);
     *m = kept;
     old

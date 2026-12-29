@@ -1,3 +1,4 @@
+import {cornealContact} from './people-lid.js';
 import {Euler,MathUtils,Quaternion,Vector3} from 'three';
 
 const {smoothstep,clamp}=MathUtils;
@@ -62,6 +63,7 @@ export function createGaze(root,rest){
   const neck=head?.parent?.name==='Neck'?head.parent:null;
   const joints=neck?[neck,head].map(bone=>({bone,raw:bone.quaternion.clone()})):[];
   const eyes=['eye_left','eye_right'].map(name=>root.getObjectByName(name)).filter(Boolean);
+  const contact=cornealContact(root,eyes);
   const track=rest.tracks.find(t=>t.name.endsWith('.morphTargetInfluences'));
   const blink=track?.createInterpolant();
   const scans=eyes.map(eye=>rest.tracks.find(t=>t.name===eye.name+'.quaternion')?.createInterpolant());
@@ -187,6 +189,7 @@ export function createGaze(root,rest){
     const inset=.00123*smoothstep(lid.value,.13,.43)
       +.00087*smoothstep(lid.value,.36,.83);
     for(const eye of eyes)eye.position.z-=inset;
+    contact.update();
   }
-  return {lid,restore,update};
+  return {lid,restore,update,uniforms:contact.uniforms};
 }

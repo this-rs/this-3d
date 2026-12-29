@@ -187,12 +187,23 @@ fn surface(rounds: usize, close: bool) -> &'static Surface {
             m.neutral.len(),
             if close { r } else { 0 },
         );
-        // (From further away, its teeth are fine as they are.)
+        // Preserve the contour of incisors and canines even in a smile.
+        // On the first round the indices still refer to the source model.
+        // Each tooth is a separate island. Leave hidden molars coarse.
         let s = if close {
             s
         } else {
-            (0..r).fold(s, |s, _| {
-                finer(&s, &|part, _| !matches!(part, Part::Teeth | Part::Gums))
+            (0..r).fold(s, |s, pass| {
+                crate::surface::finer_by_quad(&s, &|q, _| match q.part {
+                    Part::Gums => false,
+                    Part::Teeth => {
+                        pass == 0
+                            && mouth::TEETH.iter().any(|&(first, last, back)| {
+                                back <= 0.3 && (first..=last).contains(&q.at[0])
+                            })
+                    }
+                    _ => true,
+                })
             })
         };
         // (Finer still where a face is finest: the ears, the lids, the lips, the nostrils.)

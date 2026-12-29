@@ -228,3 +228,33 @@ test('gait changes blend the head and eyes together, while pauses and seeks stay
   deepEqual(pose(17,true),moving);
   deepEqual(pose(7.76,false),rest);
 });
+
+test('the cap under each lid follows the rotated eye in bind space through a blink and a root move',()=>{
+  const root=new Group(),head=new Group(),camera=new PerspectiveCamera();
+  head.name='Head';
+  head.position.set(0,1.59,0);
+  root.add(head);
+  const eyes=['eye_left','eye_right'].map((name,i)=>{
+    const eye=new Group();
+    eye.name=name;
+    eye.position.set(i?-.031:.031,.052,.086);
+    head.add(eye);
+    return eye;
+  });
+  head.morphTargetDictionary={'eye-blink':0};
+  head.morphTargetInfluences=[.34];
+  const gaze=createGaze(root,new AnimationClip('rest',2,[]));
+  camera.position.set(.13,1.71,.7);
+  for(const time of [0,.24,.8,1.23,.24]){
+    gaze.restore();
+    root.position.x+=.025;
+    root.rotation.y+=.04;
+    gaze.update(camera,time,0,false);
+    for(const [i,name] of ['corneaLeft','corneaRight'].entries()){
+      const eye=eyes[i];
+      const expected=eye.position.clone().set(0,0,.00535)
+        .applyQuaternion(eye.quaternion).add(eye.position).add(head.position);
+      ok(gaze.uniforms[name].value.distanceTo(expected)<1e-8);
+    }
+  }
+});
