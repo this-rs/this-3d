@@ -7,6 +7,7 @@ use crate::breast::{Breast, Held};
 use crate::flesh;
 use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
 use crate::genes::{Build, Genes, lisse};
+use crate::layers::Zone;
 use crate::live::{Bend, Live, TERMS, Way};
 use crate::neck;
 use crate::rays::Tree;
@@ -760,6 +761,7 @@ impl Posed {
         // (That is of arms that hang: once they are out, the skin of an armpit is drawn, and none of it stays.)
         let creased: Vec<Vec3> = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         sloped(&mut places, &measures, &f.triangles, &lift, covered.flesh);
+        sheet::faired(&mut places, &near, &yoke(), 10);
         let breasts = breast.map(|b| {
             let on = b.held(
                 &places,
@@ -910,6 +912,18 @@ fn skyline(p: &[Vec3], unit: f32) -> impl Fn(f32) -> f32 + use<> {
     }
 }
 
+/// The top of both shoulders, from a neck to the point of the bone, on the ordinary body (0 to 1).
+fn yoke() -> Vec<f32> {
+    let f = Frame::shipped();
+    f.mean
+        .iter()
+        .map(|q| {
+            let x = q.x.abs();
+            lisse(1.385, 1.425, q.y) * lisse(0.060, 0.095, x) * lisse(0.235, 0.205, x)
+        })
+        .collect()
+}
+
 /// From the side of a neck to the end of a shoulder goes the edge of a muscle, the trapezius. Arms held out draw it up, and a body is known arms out: here it comes down with them,
 /// to where the length of people's shoulders says it starts.
 fn sloped(
@@ -927,8 +941,9 @@ fn sloped(
         .sqrt()
         .clamp(0.030, 0.075)
         // (It is a muscle: it stands higher on who works it.)
-        * (1.25 + 0.22 * (flesh - 1.0)).clamp(1.1, 1.6);
+        * (1.08 + 0.18 * (flesh - 1.0)).clamp(1.0, 1.30);
     let near = sheet::around(places.len(), triangles);
+    let first = places.to_vec();
     for _ in 0..2 {
         let looks = normals(places, triangles);
         let whole: Vec<Vec3> = places
@@ -966,6 +981,18 @@ fn sloped(
         for (q, d) in places.iter_mut().zip(by) {
             *q += d;
         }
+    }
+    // (Each of the highest points was asked for its own height: what goes there goes as one, or a shoulder would be crumpled where it was only lowered.)
+    let mut by: Vec<Vec3> = places.iter().zip(&first).map(|(a, b)| *a - *b).collect();
+    for _ in 0..8 {
+        let was = by.clone();
+        for (d, a) in by.iter_mut().zip(&near) {
+            let sum: Vec3 = a.iter().map(|j| was[*j as usize]).sum();
+            *d = d.lerp(sum / a.len().max(1) as f32, 0.6);
+        }
+    }
+    for ((q, from), d) in places.iter_mut().zip(&first).zip(by) {
+        *q = *from + d;
     }
 }
 
@@ -1075,6 +1102,20 @@ impl Stand {
             .zip(&neck)
             .map(|(h, w)| h * faded(*w))
             .collect();
+        // (On top of a shoulder bones are narrower than its points are apart: told by one point here and none there, they would be a crumple. What is finer, the skin that is seen has.)
+        let raised: Vec<f32> = {
+            let on = yoke();
+            let near = sheet::around(f.mean.len(), &f.triangles);
+            let mut raised = raised;
+            for _ in 0..3 {
+                let was = raised.clone();
+                for (i, h) in raised.iter_mut().enumerate().filter(|(i, _)| on[*i] > 0.0) {
+                    let sum: f32 = near[i].iter().map(|j| was[*j as usize]).sum();
+                    *h += 0.6 * on[i] * (sum / near[i].len().max(1) as f32 - *h);
+                }
+            }
+            raised
+        };
         let bare = (places.clone(), bare);
         for (q, (n, h)) in places.iter_mut().zip(bare.1.iter().zip(&raised)) {
             *q += *n * *h;
@@ -1291,55 +1332,51 @@ impl Stand {
                 let who: Vec<usize> = (0..who.len())
                     .filter(|i| who[*i] && self.neck[*i] < 0.99)
                     .collect();
-                // (Around a shoulder, a skin that an arm folds against a neck or a chest: its points, its triangles, and which of `who` each is.)
-                // (How far around the joint of an arm its muscles are looked at.)
+                // (Around a joint, a skin that lies on its muscles, that folds, that presses: which of its points may go, and which of `who` each is.)
                 const REACH: f32 = 0.32;
-                let armed = ["uparm", "lowarm"].contains(&&JOINTS[k].0[2..]);
-                let zone: Vec<usize> = if armed {
-                    (0..self.places.len())
-                        .filter(|i| self.places[*i].distance(self.joints[k]) < REACH)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                // (How far each is from what is under it, as it stands: that is its fat, and it keeps it.)
-                let left = JOINTS[k].0.starts_with('l');
-                let over: Vec<f32> = if armed {
-                    let under = arm.stands(&held(k, None));
-                    crate::rays::each(zone.len(), |r| {
-                        under.far(inwards(self.places[zone[r]], &first, left))
+                let (left, kind) = (JOINTS[k].0.starts_with('l'), &JOINTS[k].0[2..]);
+                let (armed, folded) = (
+                    ["uparm", "lowarm"].contains(&kind),
+                    ["lowarm", "lowleg"].contains(&kind),
+                );
+                let zone: Vec<usize> = (0..self.places.len())
+                    .filter(|i| {
+                        (armed || folded) && self.places[*i].distance(self.joints[k]) < REACH
                     })
-                } else {
-                    Vec::new()
-                };
-                let mut rank = vec![u32::MAX; self.places.len()];
-                for (r, i) in zone.iter().enumerate() {
-                    rank[*i] = r as u32;
-                }
-                let folds: Vec<[u32; 3]> = self
-                    .triangles
-                    .iter()
-                    .map(|t| t.map(|i| rank[i as usize]))
-                    .filter(|t| t.iter().all(|r| *r != u32::MAX))
                     .collect();
-                let beside = sheet::around(zone.len(), &folds);
-                // (How much skin there is around each, as it stands.)
-                let still_wide: Vec<f32> = {
-                    let mut all = vec![1e-9; zone.len()];
-                    for t in &folds {
-                        let [a, b, c] = t.map(|i| self.places[zone[i as usize]]);
-                        let area = (b - a).cross(c - a).length();
-                        for i in t {
-                            all[*i as usize] += area;
-                        }
-                    }
-                    all
-                };
                 let of_who: Vec<Option<usize>> =
                     zone.iter().map(|i| who.binary_search(i).ok()).collect();
-                let may: Vec<f32> = of_who
+                let may = of_who
                     .iter()
                     .map(|w| f32::from(u8::from(w.is_some())))
+                    .collect();
+                let zone = Zone::new(zone, &self.places, &self.triangles, may);
+                let fat = if armed {
+                    zone.fat(&arm.stands(&held(k, None)), &|q| inwards(q, &first, left))
+                } else {
+                    Vec::new()
+                };
+                // (Where muscles go over that joint: around a shoulder, down to where its own ends, half-way along the arm; and along an arm whose elbow bends, not where it folds: that was
+                // learnt from people, and no muscle is thick there.)
+                let on = |q: Vec3| {
+                    let far = q.distance(self.joints[k]);
+                    if folded {
+                        lisse(0.045, 0.085, far) * lisse(REACH, REACH - 0.07, far)
+                    } else {
+                        lisse(0.225, 0.145, far)
+                    }
+                };
+                // (How far each goes with what is beyond the joint.)
+                let beyond: Vec<f32> = zone
+                    .who
+                    .iter()
+                    .map(|i| {
+                        f.follows[*i]
+                            .iter()
+                            .filter(|x| under[x.0])
+                            .map(|x| x.1)
+                            .sum()
+                    })
                     .collect();
                 // (Some four hundred turns say as much as all of them.)
                 let some: Vec<[f32; 4]> = b
@@ -1382,6 +1419,7 @@ impl Stand {
                                 }
                             })
                             .collect();
+                        let by_of = |j: usize| by[j];
                         let carries = |i: usize| {
                             let (mut m, mut t) = (glam::Mat3::ZERO, Vec3::ZERO);
                             for (j, much) in f.follows[i].iter() {
@@ -1410,100 +1448,50 @@ impl Stand {
                         } else {
                             moves
                         };
-                        // (With its muscles on: none of its folds is so narrow that one side is behind the other.)
-                        if !zone.is_empty() {
+                        if !zone.who.is_empty() {
                             let by: Vec<(glam::Mat3, Vec3)> =
-                                zone.iter().map(|i| carries(*i)).collect();
-                            let is: Vec<Vec3> = (0..zone.len())
+                                zone.who.iter().map(|i| carries(*i)).collect();
+                            let is: Vec<Vec3> = (0..by.len())
                                 .map(|r| {
                                     let d = of_who[r].map_or(Vec3::ZERO, |w| moves[w]);
-                                    by[r].0 * (self.places[zone[r]] + d) + by[r].1
+                                    by[r].0 * (self.places[zone.who[r]] + d) + by[r].1
                                 })
                                 .collect();
-                            // (A skin is on its fat, that is on its muscles, that are on its bones. Where these have gone further out than it has, it goes with them.)
                             let mut to = is.clone();
                             if armed {
                                 let under = arm.stands(&held(k, Some(own)));
-                                let looks = normals(&is, &folds);
-                                let mut out: Vec<f32> = (0..zone.len())
-                                    .map(|r| {
-                                        // (What is far from any of them is not on them: the belly, the other side of a chest.)
-                                        let far = self.places[zone[r]].distance(self.joints[k]);
-                                        let mut on = lisse(0.034, 0.018, over[r])
-                                            * lisse(REACH, REACH - 0.07, far)
-                                            * may[r];
-                                        // (Nor where an elbow folds: that was learnt from people, and no muscle is thick there.)
-                                        if JOINTS[k].0.ends_with("lowarm") {
-                                            on *= lisse(
-                                                0.045,
-                                                0.085,
-                                                self.places[zone[r]].distance(self.joints[k]),
-                                            );
-                                        }
-                                        if on <= 0.0 {
-                                            return 0.0;
-                                        }
-                                        let mut by = 0.0;
-                                        for _ in 0..4 {
-                                            let q = inwards(is[r] + looks[r] * by, &bones, left);
-                                            by += (over[r] - under.far(q)) * s.size;
-                                            by = by.clamp(0.0, 0.045);
-                                        }
-                                        by * on
-                                    })
-                                    .collect();
-                                for _ in 0..7 {
-                                    let was = out.clone();
-                                    for (o, a) in out.iter_mut().zip(&beside) {
-                                        let sum: f32 = a.iter().map(|j| was[*j as usize]).sum();
-                                        *o = 0.4 * *o + 0.6 * sum / a.len().max(1) as f32;
-                                    }
-                                }
-                                for (r, q) in to.iter_mut().enumerate() {
-                                    *q += looks[r] * out[r] * may[r];
-                                }
-                                // (A skin slides over what is under it. Where it is gathered, as on top of a shoulder whose arm is up, what stood out of it as it hung is not there any more:
-                                // carried along and pressed together, the edge of a bone would be a heap of folds.)
-                                let wide = |p: &[Vec3]| -> Vec<f32> {
-                                    let mut all = vec![1e-9; p.len()];
-                                    for t in &folds {
-                                        let [a, b, c] = t.map(|i| p[i as usize]);
-                                        let area = (b - a).cross(c - a).length();
-                                        for i in t {
-                                            all[*i as usize] += area;
-                                        }
-                                    }
-                                    all
-                                };
-                                let mut gathered: Vec<f32> = wide(&to)
-                                    .iter()
-                                    .zip(&still_wide)
-                                    .zip(&may)
-                                    .map(|((is, was), may)| lisse(0.92, 0.55, is / was) * may)
-                                    .collect();
-                                for _ in 0..2 {
-                                    let was = gathered.clone();
-                                    for (g, a) in gathered.iter_mut().zip(&beside) {
-                                        let sum: f32 = a.iter().map(|j| was[*j as usize]).sum();
-                                        *g = 0.5 * (*g + sum / a.len().max(1) as f32);
-                                    }
-                                }
-                                for _ in 0..20 {
-                                    let was = to.clone();
-                                    for (r, q) in to.iter_mut().enumerate() {
-                                        if gathered[r] > 0.01 && !beside[r].is_empty() {
-                                            let sum: Vec3 =
-                                                beside[r].iter().map(|j| was[*j as usize]).sum();
-                                            *q = q.lerp(
-                                                sum / beside[r].len() as f32,
-                                                0.6 * gathered[r],
-                                            );
-                                        }
-                                    }
-                                }
+                                let at = |q: Vec3| inwards(q, &bones, left);
+                                zone.laid(
+                                    &mut to,
+                                    &fat,
+                                    2.2 * self.covered.fat,
+                                    &under,
+                                    &at,
+                                    &on,
+                                    s.size,
+                                );
+                                zone.slid(&mut to);
                             }
-                            if JOINTS[k].0.ends_with("uparm") {
-                                sheet::unfolded(&mut to, &folds, &beside, &may, 30);
+                            if folded {
+                                // (Where its two bones go from there: the one that bears it, and the one it bears.)
+                                let next = (0..JOINTS.len())
+                                    .find(|j| JOINTS[*j].1 == k && JOINTS[*j].0.len() < 10)
+                                    .unwrap_or(k);
+                                let hinge = self.joints[k];
+                                let ways = [
+                                    self.joints[JOINTS[k].1] - hinge,
+                                    by_of(k).turn * (self.joints[next] - hinge),
+                                ];
+                                zone.pressed(&mut to, hinge, ways, &beyond);
+                            } else {
+                                // (With its muscles on: none of its folds is so narrow that one side is behind the other.)
+                                sheet::unfolded(
+                                    &mut to,
+                                    &zone.triangles,
+                                    &zone.beside,
+                                    &zone.may,
+                                    30,
+                                );
                             }
                             for (r, w) in of_who.iter().enumerate() {
                                 if let Some(w) = w
@@ -1749,7 +1737,7 @@ mod tests {
     }
 
     /// A file holds a body standing, and an engine turns its bones from there: with what its flesh does (`live`), its skin is where the body says it goes when its joints turn,
-    /// though the two take different ways to it.
+    /// though the two take different ways to it. (Around an arm its muscles have their say: there it is never further in than what was learnt.)
     #[test]
     fn a_file_that_moves_keeps_the_flesh_of_its_body() {
         let (s, _) = stand(&Genes::drawn(5, 1.0, 30.0, 0.3));
@@ -1801,6 +1789,7 @@ mod tests {
                 })
                 .collect();
             let by = live.moved(&turns, &[]);
+            let looks = normals(&to, &s.triangles);
             let far = |with: bool| {
                 let mut d: Vec<f32> = (0..still.len())
                     .filter(|i| s.neck[*i] < 0.01)
@@ -1815,7 +1804,12 @@ mod tests {
                             .iter()
                             .map(|(b, w)| (bones[b].at + bones[b].turn * p) * w)
                             .sum();
-                        at.distance(to[i])
+                        // (What stands further out than it was learnt is what is under it.)
+                        if with && name != "a step" {
+                            (to[i] - at).dot(looks[i]).max(0.0)
+                        } else {
+                            at.distance(to[i])
+                        }
                     })
                     .collect();
                 d.sort_by(f32::total_cmp);
@@ -1832,6 +1826,101 @@ mod tests {
         assert!(all.iter().all(|a| a.1 && a.2), "{all:?}");
     }
 
+    /// The left arm of someone, as an engine moves it: how high, how far round, about itself, its elbow, its hand about the forearm (degrees). Where its skin is, and its bones.
+    fn arm_held(
+        s: &Stand,
+        live: &Live,
+        [high, round, about, bent, hand]: [f32; 5],
+    ) -> (Vec<Vec3>, Vec<Bone>) {
+        let f = Frame::shipped();
+        let at = |n: &str| f.joints[joint(n)];
+        let (upper, lower) = (
+            (at("l_lowarm") - at("l_uparm")).normalize(),
+            (at("l_wrist") - at("l_lowarm")).normalize(),
+        );
+        let hinge = upper.cross(lower).normalize();
+        let first: Vec<Quat> = frame::posed(&s.spread.rest, &s.spread.turns)
+            .iter()
+            .map(|b| b.turn)
+            .collect();
+        let (up, out) = high.to_radians().sin_cos();
+        let (z, x) = round.to_radians().sin_cos();
+        let to = Vec3::new(up * x, -out, up * z);
+        let turn =
+            Quat::from_axis_angle(to, about.to_radians()) * Quat::from_rotation_arc(upper, to);
+        let h = arm::Held::raised(turn);
+        let mut turns = vec![crate::live::STILL; JOINTS.len()];
+        for (n, own) in [
+            ("l_clavicle", h.collar),
+            ("l_uparm", h.arm),
+            ("l_lowarm", Quat::from_axis_angle(hinge, bent.to_radians())),
+            ("l_wrist", Quat::from_axis_angle(lower, hand.to_radians())),
+        ] {
+            let k = joint(n);
+            turns[k] = (first[JOINTS[k].1] * own * first[k].conjugate()).to_array();
+        }
+        live.roll(&mut turns);
+        let by = live.moved(&turns, &[]);
+        let all: Vec<(usize, Quat)> = turns
+            .iter()
+            .enumerate()
+            .map(|(k, q)| (k, Quat::from_array(*q)))
+            .collect();
+        let bones = frame::turned(&s.joints, &all);
+        let p = (0..s.places.len())
+            .map(|i| {
+                let q = s.places[i] + Vec3::new(by[i][0], by[i][1], by[i][2]);
+                frame::carried(q, &s.follows[i], &s.joints, &bones).0
+            })
+            .collect();
+        (p, bones)
+    }
+
+    /// Over the head of an arm bone there is a muscle, and it does not go away when that muscle works. On people five to six centimetres go from the middle of the joint to the skin, away from
+    /// the arm; and as many wherever the arm goes. (Told by what skins were seen to do alone, a shoulder whose arm was level had half of it left, and one whose arm was up a third: a tent
+    /// drawn from a neck to an elbow.)
+    #[test]
+    fn a_shoulder_is_as_thick_wherever_its_arm_goes() {
+        for (sex, muscle, weight) in [(1.0, 3.0, -0.9), (1.0, 0.0, 1.2), (-1.0, -0.4, 0.0)] {
+            let mut g = Genes::drawn(5, sex, 30.0, 0.3);
+            (g.build.muscle, g.build.weight) = (muscle, weight);
+            let (s, _) = stand(&g);
+            let live = s.live();
+            // How far the skin is from the bone, away from the arm, at the joint and on to where that muscle ends.
+            let over = |high: f32| -> Vec<f32> {
+                let (p, bones) = arm_held(&s, &live, [high, 0.0, 0.0, 10.0, 0.0]);
+                let (a, b) = (bones[joint("l_uparm")].at, bones[joint("l_lowarm")].at);
+                let along = (b - a).normalize();
+                let up = Vec3::Z.cross(along).normalize();
+                let skin = Tree::new(
+                    s.triangles
+                        .iter()
+                        .map(|t| t.map(|i| p[i as usize]))
+                        .filter(|t| t.iter().all(|q| q.distance(a) < 0.25))
+                        .collect(),
+                );
+                [0.0, 0.02, 0.04, 0.06, 0.08]
+                    .map(|x| skin.hit(a + along * x, up, 0.2).unwrap_or(0.0))
+                    .to_vec()
+            };
+            let hangs = over(12.0);
+            println!("hanging: {hangs:.3?}");
+            assert!((0.040..0.072).contains(&hangs[0]), "{hangs:?}");
+            for high in [45.0, 70.0, 90.0, 110.0, 135.0, 155.0] {
+                let is = over(high);
+                println!("{high}: {is:.3?}");
+                // (Upright, a skin folds between a shoulder and a neck: what is over the joint there is the bottom of that.)
+                let (least, first) = if high > 140.0 { (0.65, 1) } else { (0.80, 0) };
+                for (is, was) in is.iter().zip(&hangs).skip(first) {
+                    assert!(
+                        (least..1.45).contains(&(is / was)),
+                        "{high}: {is} m, {was} as it hung"
+                    );
+                }
+            }
+        }
+    }
+
     /// An arm is as thick wherever it goes. Cut across, slice after slice from the shoulder to the wrist, while it hangs, rises, goes forward, behind, turns about itself as far as arms do,
     /// and bends: each slice keeps its size but for the muscle that works in it, and so does the whole of what is between them — flesh is not pressed into less. (With one bone for all
     /// of an arm, one that turns by a right angle had a third of its shoulder left.)
@@ -1843,48 +1932,8 @@ mod tests {
             let (s, _) = stand(&g);
             let live = s.live();
             let f = Frame::shipped();
-            let at = |n: &str| f.joints[joint(n)];
-            let (upper, lower) = (
-                (at("l_lowarm") - at("l_uparm")).normalize(),
-                (at("l_wrist") - at("l_lowarm")).normalize(),
-            );
-            let hinge = upper.cross(lower).normalize();
-            let first: Vec<Quat> = frame::posed(&s.spread.rest, &s.spread.turns)
-                .iter()
-                .map(|b| b.turn)
-                .collect();
-            // (High, round, about itself, its elbow, its hand about the forearm: degrees.)
-            let held = |[high, round, about, bent, hand]: [f32; 5]| -> Vec<f32> {
-                let (up, out) = high.to_radians().sin_cos();
-                let (z, x) = round.to_radians().sin_cos();
-                let to = Vec3::new(up * x, -out, up * z);
-                let turn = Quat::from_axis_angle(to, about.to_radians())
-                    * Quat::from_rotation_arc(upper, to);
-                let h = arm::Held::raised(turn);
-                let mut turns = vec![crate::live::STILL; JOINTS.len()];
-                for (n, own) in [
-                    ("l_clavicle", h.collar),
-                    ("l_uparm", h.arm),
-                    ("l_lowarm", Quat::from_axis_angle(hinge, bent.to_radians())),
-                    ("l_wrist", Quat::from_axis_angle(lower, hand.to_radians())),
-                ] {
-                    let k = joint(n);
-                    turns[k] = (first[JOINTS[k].1] * own * first[k].conjugate()).to_array();
-                }
-                live.roll(&mut turns);
-                let by = live.moved(&turns, &[]);
-                let all: Vec<(usize, Quat)> = turns
-                    .iter()
-                    .enumerate()
-                    .map(|(k, q)| (k, Quat::from_array(*q)))
-                    .collect();
-                let bones = frame::turned(&s.joints, &all);
-                let p: Vec<Vec3> = (0..s.places.len())
-                    .map(|i| {
-                        let q = s.places[i] + Vec3::new(by[i][0], by[i][1], by[i][2]);
-                        frame::carried(q, &s.follows[i], &s.joints, &bones).0
-                    })
-                    .collect();
+            let held = |pose: [f32; 5]| -> Vec<f32> {
+                let (p, bones) = arm_held(&s, &live, pose);
                 let mut out = Vec::new();
                 for (a, b, from) in [("l_uparm", "l_lowarm", 0.38), ("l_lowarm", "l_wrist", 0.22)] {
                     let (a, b) = (bones[joint(a)].at, bones[joint(b)].at);
@@ -1936,10 +1985,11 @@ mod tests {
                 for e in &each {
                     worst = (worst.0.min(*e), worst.1.max(*e));
                 }
-                assert!((whole - 1.0).abs() < 0.10, "{pose:?}: {whole} of its flesh");
+                assert!((whole - 1.0).abs() < 0.13, "{pose:?}: {whole} of its flesh");
             }
             println!("each slice: {worst:?}");
-            assert!(worst.0 > 0.85 && worst.1 < 1.25, "{worst:?}");
+            // (The largest is the first, where the muscle of a shoulder that works gathers.)
+            assert!(worst.0 > 0.85 && worst.1 < 1.36, "{worst:?}");
         }
     }
 

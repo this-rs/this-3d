@@ -515,10 +515,12 @@ mod tests {
             let (wrist, middle) = (at("wrist"), at("middle1"));
             let back = wrist.lerp(middle, 0.6) + Vec3::Y * 0.014;
             assert!(far(&v, back, 0.035) > 0.12, "{s}: {}", far(&v, back, 0.035));
-            // (None is on the other side of a hand.)
+            // (None is on the other side of a hand: under it as it lies, and it does not lie level.)
+            let over = (middle - wrist).cross(at("index1") - at("pinky1"));
+            let over = over.normalize() * over.y.signum();
             let under = v.all.iter().filter(|l| {
-                l.from.distance(wrist.lerp(middle, 0.6)) < 0.045
-                    && l.from.y < wrist.lerp(middle, 0.6).y - 0.008
+                let d = l.from - wrist.lerp(middle, 0.6);
+                d.length() < 0.045 && d.dot(over) < -0.008
             });
             assert_eq!(under.count(), 0);
             assert!(far(&v, at("foot") + Vec3::new(0.0, -0.02, 0.08), 0.05) > 0.10);

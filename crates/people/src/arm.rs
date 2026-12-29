@@ -580,9 +580,10 @@ impl Arm {
                     long(&mut still.iter().map(|s| s.0)),
                     long(&mut at.iter().copied()),
                 );
-                let wide = (was / is).clamp(0.6, 1.8).sqrt();
+                // (Its tendons give for a part.)
+                let wide = (was / is).clamp(0.6, 1.8).powf(0.4);
                 // (One that pulls gathers in its middle: as much there as it leaves at its ends.)
-                let pulls = 0.16 * (does.pull / FULL).min(1.2);
+                let pulls = 0.12 * (does.pull / FULL).min(1.2);
                 at.iter()
                     .zip(&still)
                     .enumerate()

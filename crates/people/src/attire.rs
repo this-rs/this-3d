@@ -1264,7 +1264,7 @@ pub fn dress(
             .collect(),
     );
     let falls = Tree::new(cloths.iter().flatten().copied().collect());
-    let (mut hides, mut press) = (vec![false; mesh.indices.len() / 3], vec![0.0; mean.len()]);
+    let mut hides = vec![false; mesh.indices.len() / 3];
     let mut flesh = mesh.clone();
     for (q, d) in flesh.places.iter_mut().zip(&under) {
         *q += *d;
@@ -1287,9 +1287,6 @@ pub fn dress(
         );
         for (h, x) in hides.iter_mut().zip(put.hides) {
             *h |= x;
-        }
-        for (h, x) in press.iter_mut().zip(put.press) {
-            *h += x;
         }
         for (h, x) in close.0.iter_mut().zip(put.far) {
             *h = h.max(x);
@@ -1458,14 +1455,9 @@ pub fn dress(
             ((sunk[i] + sum) / (1.0 + around[i].len() as f32)).max(sinks[i])
         });
     }
-    for (((q, n), x), y) in mesh
-        .places
-        .iter_mut()
-        .zip(&mesh.normals)
-        .zip(&press)
-        .zip(&sunk)
-    {
-        *q += *n * (*x - *y);
+    // (That is under what is worn, where no one sees it: what is seen of a body is the same whatever it wears.)
+    for ((q, n), down) in mesh.places.iter_mut().zip(&mesh.normals).zip(&sunk) {
+        *q -= *n * *down;
     }
     mesh.indices = mesh
         .indices

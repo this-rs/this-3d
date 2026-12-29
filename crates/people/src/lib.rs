@@ -54,6 +54,9 @@ pub mod hair;
 #[cfg(feature = "make")]
 pub mod inspect;
 #[cfg(feature = "make")]
+/// What a skin does over muscles and bones when a joint has turned.
+pub mod layers;
+#[cfg(feature = "make")]
 pub mod less;
 #[cfg(feature = "make")]
 pub mod limbs;

@@ -781,3 +781,51 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         out[out.len() * 95 / 100]
     );
 }
+
+/// Clothes are put on a body: they do not make it. Of the same person in briefs and in a shirt and jeans, all that is seen of both is the same skin, to a quarter of a millimetre. (An
+/// elastic that drew in what was under it swelled a hip, and what was seen then was neither the hip nor the garment.)
+#[test]
+fn what_is_worn_changes_nothing_of_a_body() {
+    let of = |wears: &str| {
+        made(&format!(
+            r#"{{ "seed": 23, "sex": "man", "age": 33, "build": {{ "weight": 0.6 }}, "wears": {{ {wears}, "apart": true }} }}"#
+        ))
+        .1
+    };
+    let bare = of(r#""top": "none", "bottom": "briefs", "shoes": "none""#);
+    let dressed = of(r#""top": "t-shirt", "bottom": "shorts", "shoes": "none""#);
+    let (a, b) = (bare.body.as_ref().unwrap(), dressed.body.as_ref().unwrap());
+    let all: Vec<[u32; 3]> = a
+        .skin
+        .0
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| [t[0], t[1], t[2]])
+        .collect();
+    let near = |q: glam::Vec3| {
+        b.worn
+            .iter()
+            .flat_map(|w| w.mesh.places.iter().step_by(7))
+            .map(|p| p.distance_squared(q))
+            .fold(f32::MAX, f32::min)
+            .sqrt()
+    };
+    let (mut many, mut worst) = (0, 0.0f32);
+    for q in b.skin.0.places.iter().step_by(37) {
+        // (What is under a cloth goes in a little, where nobody sees it; and the head has its own.)
+        if near(*q) < 0.05 || q.y > -0.25 {
+            continue;
+        }
+        let (on, _) = this_3d_people::body::upon(&a.skin.0, &all, *q).unwrap();
+        many += 1;
+        worst = worst.max(on.distance(*q));
+    }
+    println!(
+        "{many} points of skin that both show: {:.2} mm apart at the most",
+        worst * 1000.0
+    );
+    assert!(many > 100, "{many}");
+    assert!(worst < 0.000_25, "{worst} m");
+}
