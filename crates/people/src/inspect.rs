@@ -783,6 +783,8 @@ impl Someone {
                 let colour = match self.parts[usize::from(k)].layer {
                     _ if v.wrong[i].is_some() => [255.0, 20.0, 20.0],
                     Layer::Within => [240.0, 240.0, 210.0],
+                    // (That of a body a little apart from that of a head: one sees where they meet.)
+                    Layer::Skin if self.parts[usize::from(k)].body => [206.0, 176.0, 160.0],
                     Layer::Skin => [226.0, 170.0, 140.0],
                     Layer::Close => [200.0, 160.0, 60.0],
                     Layer::Shoe => [120.0, 90.0, 60.0],

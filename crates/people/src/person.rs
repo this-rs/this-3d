@@ -327,6 +327,14 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         for ((q, e), m) in p.iter_mut().zip(even).zip(&much) {
             *q = q.lerp(e, m.x);
         }
+    };
+    let filled = |was: &[Vec3], p: &mut [Vec3]| {
+        let moved: Vec<Vec3> = was
+            .iter()
+            .zip(p.iter())
+            .map(|(a, b)| Vec3::splat(lisse(0.0, 0.002, a.distance(*b))))
+            .collect();
+        let much = ring.smooth(&moved, 4);
         // (And a throat goes from a chin to a neck in one line: where that neck stands further out than this throat, what is between them is filled, as fat fills it.)
         let (broad, n) = (ring.smooth(p, 45), normals(p, &s.quads));
         let fills: Vec<Vec3> = (0..p.len())
@@ -343,6 +351,30 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             p[i] += n[i] * fills[i].x * 1.2 * lisse(0.05, 0.4, much[i].x);
         }
     };
+    // (The points where the skin of a head ends, down on the chest and the shoulders.)
+    let last: Vec<u32> = {
+        let mut sides: HashMap<(u32, u32), u32> = HashMap::new();
+        for q in s
+            .quads
+            .iter()
+            .filter(|q| matches!(q.part, Part::Face | Part::Scalp))
+        {
+            for k in 0..4 {
+                let (a, b) = (q.at[k], q.at[(k + 1) % 4]);
+                if a != b {
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+        }
+        let mut v: Vec<u32> = sides
+            .into_iter()
+            .filter(|(e, n)| *n == 1 && neutral[e.0 as usize].y < -0.09)
+            .flat_map(|(e, _)| [e.0, e.1])
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
     let bearer = finish.body.then(|| {
         let mut b = vec![false; p.len()];
         for q in &s.quads {
@@ -356,12 +388,16 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             .filter(|i| b[*i])
             .map(|i| p[i].y)
             .fold(f32::MIN, f32::max);
-        let posed = body::Posed::with_room(g, top, wears.room());
-        posed.bears(&neutral, &mut p);
-        settled(&unborne, &mut p);
+        let mut posed = body::Posed::with_room(g, top, wears.room());
+        posed.bears(&neutral, &mut p, settled);
+        filled(&unborne, &mut p);
+        posed.line.over(last.iter().map(|i| p[*i as usize]));
         (posed, top)
     });
     let borne = p.clone();
+    let line = bearer
+        .as_ref()
+        .map_or_else(body::Line::default, |b| b.0.line);
     let raised = relief::carve(g, s, &ring, &neutral, &mut p);
     // The skin rests on the balls: never inside, wherever a lid goes.
     let near = |i: usize| {
@@ -686,7 +722,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             // (What a body covers is not drawn, but keeps its rank: hair knows the triangle it grows on by it.)
             let t = if finish.body
                 && matches!(parts, [Part::Face | Part::Scalp])
-                && !body::over(&p, t.map(|v| v[0] as u32))
+                && !body::over(&p, t.map(|v| v[0] as u32), &line)
             {
                 [t[0]; 3]
             } else {
@@ -748,7 +784,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             points.borrow_mut().push(who.clone());
             // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
             if finish.body {
-                let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
+                let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q, &line)).collect();
                 let mut to: HashMap<u32, u32> = HashMap::new();
                 for t in mesh
                     .indices
@@ -776,7 +812,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                     let (mut low, mut high) = (0.0f32, 1.0f32);
                     for _ in 0..12 {
                         let t = 0.5 * (low + high);
-                        if body::seam(was.0[a].lerp(was.0[b], t)) < body::EDGE {
+                        if body::seam(was.0[a].lerp(was.0[b], t), &line) < body::EDGE {
                             low = t;
                         } else {
                             high = t;
@@ -1092,15 +1128,16 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         for (name, build) in body::ways(&g.build) {
             let more = build.weight.clamp(-1.4, 3.0) - g.build.weight.clamp(-1.4, 3.0);
             let g = Genes { build, ..g.clone() };
-            let posed = body::Posed::with_room(&g, top, wears.room());
+            let mut posed = body::Posed::with_room(&g, top, wears.room());
             let mut q: Vec<Vec3> = unborne
                 .iter()
                 .zip(&full)
                 .map(|(q, d)| *q + *d * more)
                 .collect();
             let bare = q.clone();
-            posed.bears(&neutral, &mut q);
-            settled(&bare, &mut q);
+            posed.bears(&neutral, &mut q, settled);
+            filled(&bare, &mut q);
+            posed.line.over(last.iter().map(|i| q[*i as usize]));
             // (A skin that is brought onto one neck, then onto another, does not go smoothly from the one to the other under a chin: flesh does.)
             let by: Vec<Vec3> = q.iter().zip(&borne).map(|(a, b)| *a - *b).collect();
             let by = ring.smooth(&by, 60);
@@ -1144,7 +1181,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 }
                 let (on_it, n) = body::upon(&d.skin.0, &near, q)?;
                 // (Told by where it will be: that is where the other skin was told.)
-                let w = body::seam(on_it);
+                let w = body::seam(on_it, &line);
                 let (on, under) = (lisse(0.87, 0.79, w), 0.004 * lisse(0.76, 0.60, w));
                 (on > 0.0 && q.distance(on_it) < 0.03).then(|| {
                     (

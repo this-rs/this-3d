@@ -243,6 +243,8 @@ impl Attire {
 /// A body dressed: the skin that is seen of it, what it wears, its joints, and how high its head's frame is over the ground.
 #[derive(Clone)]
 pub struct Dressed {
+    /// Where it becomes its head (see `body::seam`).
+    pub line: body::Line,
     pub skin: (Mesh, Vec<Follows>, Maps),
     pub worn: Vec<Worn>,
     pub joints: Vec<Vec3>,
@@ -634,7 +636,7 @@ pub fn dress(
         .1
         .iter()
         .copied()
-        .filter(|t| body::over(skin.0, *t))
+        .filter(|t| body::over(skin.0, *t, &s.line))
         .collect();
     let head = (skin.0, &head[..]);
     let (_, last) = SHOES[wears.shoes.0];
@@ -831,6 +833,12 @@ pub fn dress(
                 if p.y > hip + 0.16 {
                     return None;
                 }
+                // (A sleeve hangs beside them, and goes with its arm.)
+                let of = Apart::of(&follows[i]);
+                let trunk = 1.0 - lisse(0.02, 0.15, of[1] + of[2]);
+                if trunk <= 0.0 {
+                    return None;
+                }
                 let mut best = [(f32::MAX, 0usize); 4];
                 for (k, q) in below.mesh.places.iter().enumerate() {
                     let d = q.distance_squared(p);
@@ -841,7 +849,7 @@ pub fn dress(
                 }
                 let much =
                     lisse(0.080, 0.040, best[0].0.sqrt()) * lisse(hip + 0.16, hip + 0.10, p.y);
-                Some((much, best))
+                Some((much * trunk, best))
             });
             for (f, o) in follows.iter_mut().zip(on) {
                 if let Some((much, best)) = o {
@@ -1058,10 +1066,10 @@ pub fn dress(
     }
     // (It looks as the skin it goes on with does; only then does its end go under it.)
     let near = body::around_neck(skin.0, skin.1);
-    body::joined(&mut mesh.places, skin.0, &near, 0.0);
+    body::joined(&mut mesh.places, skin.0, &near, 0.0, &s.line);
     let round = welded(&mesh.places, &mean, &mesh.indices);
     let seen = mesh.places.clone();
-    body::joined(&mut mesh.places, skin.0, &near, body::DEEP);
+    body::joined(&mut mesh.places, skin.0, &near, body::DEEP, &s.line);
     // (What is worn lies on the one that is seen there.)
     let under: Vec<Vec3> = seen
         .iter()
@@ -1244,6 +1252,7 @@ pub fn dress(
         shoes.solid.0.iter().map(|p| p.y).fold(s.ground, f32::min)
     };
     Dressed {
+        line: s.line,
         skin: (mesh, follows, maps),
         worn,
         joints: s.joints.clone(),

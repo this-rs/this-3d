@@ -51,6 +51,8 @@ pub fn name(k: usize) -> String {
 
 /// A body that stands, in metres, in the frame of its head (the ground is at `ground`).
 pub struct Stand {
+    /// Where it becomes its head (see `seam`).
+    pub line: Line,
     pub places: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub triangles: Vec<[u32; 3]>,
@@ -103,11 +105,72 @@ pub fn normals(p: &[Vec3], t: &[[u32; 3]]) -> Vec<Vec3> {
     n.into_iter().map(|v| v.normalize_or(Vec3::Y)).collect()
 }
 
+/// What moves the line where a body becomes its head, from one neck to another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line {
+    /// How much wider than most this neck is, where it ends: a shoulder begins that much further out.
+    pub wide: f32,
+    /// How high the skin of its head ends, all around, from the front (metres).
+    ends: [f32; Self::AROUND],
+}
+impl Default for Line {
+    fn default() -> Self {
+        Self {
+            wide: 1.0,
+            ends: [-1.0; Self::AROUND],
+        }
+    }
+}
+impl Line {
+    const AROUND: usize = 48;
+    fn place(p: Vec3) -> f32 {
+        let d = p - axis(p.y);
+        (d.x.atan2(d.z) / std::f32::consts::TAU).rem_euclid(1.0) * Self::AROUND as f32
+    }
+    /// For a skin whose last points are these.
+    pub fn over(&mut self, last: impl Iterator<Item = Vec3>) {
+        let mut ends = [f32::MIN; Self::AROUND];
+        for p in last {
+            let k = Self::place(p) as usize % Self::AROUND;
+            // (Its points are further apart than that: each speaks for those beside it.)
+            for i in [k + Self::AROUND - 1, k, k + 1] {
+                let e = &mut ends[i % Self::AROUND];
+                *e = e.max(p.y);
+            }
+        }
+        for e in &mut ends {
+            if *e == f32::MIN {
+                *e = -1.0;
+            }
+        }
+        // (Evened out, and never lower.)
+        let first = ends;
+        for _ in 0..4 {
+            let was = ends;
+            for k in 0..Self::AROUND {
+                let (a, b) = (
+                    was[(k + Self::AROUND - 1) % Self::AROUND],
+                    was[(k + 1) % Self::AROUND],
+                );
+                ends[k] = ((a + 2.0 * was[k] + b) / 4.0).max(first[k]);
+            }
+        }
+        self.ends = ends;
+    }
+    fn end(&self, p: Vec3) -> f32 {
+        let a = Self::place(p);
+        let (k, t) = (a as usize % Self::AROUND, a.fract());
+        self.ends[k] * (1.0 - t) + self.ends[(k + 1) % Self::AROUND] * t
+    }
+}
+
 /// Where a body becomes its head: 0 under this line, 1 over it. It goes around the neck at its foot, higher on the shoulders than in front.
-pub fn seam(p: Vec3) -> f32 {
-    let side = p.x.abs();
+pub fn seam(p: Vec3, line: &Line) -> f32 {
+    let side = p.x.abs() / line.wide;
     // (And higher at the nape, where the skin of the head that was measured ends.)
     let up = 0.048 * lisse(0.055, 0.10, side).max(0.7 * lisse(-0.035, -0.075, p.z));
+    // (And everywhere over the end of that skin, by a finger's breadth: a body goes onto it before.)
+    let up = up.max(line.end(p) + 0.176);
     lisse(-0.182 + up, -0.138 + up, p.y + 0.22 * (p.z - 0.02).max(0.0))
         // (What is as far out as that is a shoulder; but higher up it is an ear, on a wide head.)
         * lisse(0.135, 0.09, side).max(lisse(-0.080, -0.055, p.y))
@@ -161,25 +224,28 @@ pub fn around_neck(skin: &[Vec3], triangles: &[[u32; 3]]) -> Vec<[u32; 3]> {
         })
         .collect()
 }
-/// A point of a body goes onto the skin of its head, and not along it: on it up to where that skin begins to be seen; from there, under it, more and more.
+/// A point of a body goes onto the skin of its head: on it a little before that begins to be seen, and not much sooner — lower still that skin ends, and its end is nowhere to go to —;
+/// from there, under it, more and more. (To the place that is nearest, whatever its triangle faces: where a shoulder was drawn in to a neck, they are thin, and face any way.)
 fn under_head(skin: &[Vec3], at: &([u32; 3], Vec3), q: Vec3, w: f32, deep: f32) -> Vec3 {
-    let [a, b, c] = at.0.map(|i| skin[i as usize]);
-    let looks = (b - a).cross(c - a).normalize_or_zero();
-    let off = (mixed(skin, at) - q).dot(looks);
-    // (Wholly on it well before the last of the triangles that are seen of a head: these hang a little lower than where it is cut, and a body that is not there yet makes a step.)
-    q + looks * (off * lisse(0.0, 0.30, w) - deep * lisse(0.82, 0.97, w))
+    let to = mixed(skin, at);
+    let out = ((to - axis(to.y)) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::Z);
+    // (Not from afar: over a shoulder, what is nearest of that skin is where it ends.)
+    let goes = lisse(0.25, 0.60, w) * lisse(0.030, 0.014, to.distance(q));
+    q + (to - q) * goes - out * (deep * lisse(0.82, 0.97, w))
 }
 /// How far under the skin of its head a body ends.
 pub const DEEP: f32 = 0.006;
 /// The same for all of a body told by more points: between those it was told by, it went a little inside.
-pub fn joined(places: &mut [Vec3], skin: &[Vec3], near: &[[u32; 3]], deep: f32) {
+pub fn joined(places: &mut [Vec3], skin: &[Vec3], near: &[[u32; 3]], deep: f32, line: &Line) {
     let to = crate::rays::each(places.len(), |i| {
         let q = places[i];
-        let w = seam(q);
-        if w <= 0.0 {
+        // (Told by the place of that skin it goes to, since that is what is cut: a little further in, or out, the line is higher or lower.)
+        if seam(q + Vec3::Y * 0.03, line).max(seam(q, line)) <= 0.0 {
             return q;
         }
-        nearest(skin, near, q).map_or(q, |at| under_head(skin, &at, q, w, deep))
+        nearest(skin, near, q).map_or(q, |at| {
+            under_head(skin, &at, q, seam(mixed(skin, &at), line), deep)
+        })
     });
     places.copy_from_slice(&to);
 }
@@ -213,14 +279,14 @@ pub fn on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     Vec3::new(va, vb, vc) / (va + vb + vc)
 }
 /// What is seen of the head's own skin: what is over its seam, and a little under.
-pub fn over(skin: &[Vec3], t: [u32; 3]) -> bool {
-    t.iter().any(|i| seam(skin[*i as usize]) > EDGE)
+pub fn over(skin: &[Vec3], t: [u32; 3], line: &Line) -> bool {
+    t.iter().any(|i| seam(skin[*i as usize], line) > EDGE)
 }
 pub const EDGE: f32 = 0.66;
 /// What is seen of the body: what its head does not cover.
 pub fn under(s: &Stand, t: [u32; 3]) -> bool {
     t.iter()
-        .any(|i| seam(s.places[*i as usize]) < 0.97 || s.neck[*i as usize] < 0.5)
+        .any(|i| seam(s.places[*i as usize], &s.line) < 0.97 || s.neck[*i as usize] < 0.5)
 }
 
 /// How far from its side someone holds an arm, and a forearm: as little as lets it hang free of the ribs, of the hips and of the thigh (`clear`, in the units of the body).
@@ -454,6 +520,8 @@ pub struct Posed {
     breasts: Option<(Held, Vec<Vec3>)>,
     joints: Vec<Vec3>,
     spread: Spread,
+    /// Where it becomes its head (see `seam`).
+    pub line: Line,
 }
 
 /// The shape of a body that measures this, whose muscles raise its skin by `lift` (metres); and what it measures. `near`: the points around each; `neck`, `over`: see `tailor::fitted`.
@@ -630,7 +698,31 @@ impl Posed {
         });
         let drawn = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         collared(&mut places, &f.triangles, measures.read(Of::Neck));
+        // (From its middle to its side, a little over where it begins to spread into the shoulders; six centimetres on most.)
+        let wide = {
+            let near = Tree::new(
+                f.triangles
+                    .iter()
+                    .map(|t| t.map(|i| places[i as usize]))
+                    .filter(|t| {
+                        t.iter()
+                            .all(|q| q.y > -0.25 && q.y < -0.02 && q.x.abs() < 0.24)
+                    })
+                    .collect(),
+            );
+            let mut half: Vec<f32> = [-0.110, -0.118, -0.126, -0.134]
+                .into_iter()
+                .flat_map(|y| [Vec3::X, Vec3::NEG_X].map(|way| near.hit(axis(y), way, 0.2)))
+                .flatten()
+                .collect();
+            half.sort_by(f32::total_cmp);
+            (half.get(half.len() / 2).copied().unwrap_or(0.06) / 0.060).clamp(0.9, 1.6)
+        };
         Self {
+            line: Line {
+                wide,
+                ..Line::default()
+            },
             covered,
             places,
             breasts,
@@ -648,7 +740,13 @@ impl Posed {
     }
 
     /// The skin of a head goes onto this neck and these shoulders, up to its jaw and its skull: a head was measured on its own, and its neck is the one of no one.
-    pub fn bears(&self, neutral: &[Vec3], skin: &mut [Vec3]) {
+    /// (`settles`: these points among their neighbours, once moved from where they were.)
+    pub fn bears(
+        &self,
+        neutral: &[Vec3],
+        skin: &mut [Vec3],
+        settles: impl Fn(&[Vec3], &mut [Vec3]),
+    ) {
         let f = Frame::shipped();
         let near = Tree::new(
             f.triangles
@@ -664,9 +762,10 @@ impl Posed {
         let mut rim: Vec<f32> = (0..AROUND)
             .map(|k| {
                 let hits = |y: f32| near.hit(axis(y), turn(k) * Vec3::Z, 0.26).is_some();
-                let mut y = -0.24;
-                while y < 0.06 && hits(y + 0.003) {
-                    y += 0.003;
+                // (From over it, down to where there is a neck: lower, on its sides, there are only shoulders, and they are far.)
+                let mut y = 0.02;
+                while y > -0.20 && !(hits(y) && hits(y - 0.010)) {
+                    y -= 0.003;
                 }
                 y
             })
@@ -683,6 +782,7 @@ impl Posed {
             let (k, t) = (a as usize % AROUND, a.fract());
             rim[k] * (1.0 - t) + rim[(k + 1) % AROUND] * t
         };
+        let was = skin.to_vec();
         for (q, n) in skin.iter_mut().zip(neutral) {
             // (Its throat, under the chin, is its own a little further down.)
             let throat = lisse(0.0, 0.060, n.z) * lisse(-0.150, -0.080, n.y);
@@ -711,6 +811,7 @@ impl Posed {
                 *q = q.lerp(from + d.normalize_or(Vec3::Z) * (far / sum), much);
             }
         }
+        settles(&was, skin);
     }
 }
 
@@ -843,6 +944,7 @@ impl Stand {
             breasts,
             joints: mut at,
             mut spread,
+            line,
         } = posed;
         at[NECK] = joints[1];
         at[HEAD] = joints[2];
@@ -853,13 +955,16 @@ impl Stand {
         let mut neck = vec![0.0; places.len()];
         let near = around_neck(skin, triangles);
         for (i, q) in places.iter_mut().enumerate() {
-            let w = seam(*q);
-            if w <= 0.0 {
+            if seam(*q + Vec3::Y * 0.03, &line).max(seam(*q, &line)) <= 0.0 {
                 continue;
             }
             let Some(at) = nearest(skin, &near, *q) else {
                 continue;
             };
+            let w = seam(mixed(skin, &at), &line);
+            if w <= 0.0 {
+                continue;
+            }
             let n = mixed(neutral, &at);
             // (On it, not under it yet: what is worn around a neck lies on the skin that is seen.)
             *q = under_head(skin, &at, *q, w, 0.0);
@@ -898,6 +1003,7 @@ impl Stand {
         }
         let normals = normals(&places, &f.triangles);
         Self {
+            line,
             places,
             normals,
             triangles: f.triangles.clone(),
@@ -1152,7 +1258,7 @@ mod tests {
         let top = m.neutral.iter().map(|p| p.y).fold(f32::MIN, f32::max);
         let posed = Posed::new(g, top);
         let mut skin = m.neutral.clone();
-        posed.bears(&m.neutral, &mut skin);
+        posed.bears(&m.neutral, &mut skin, |_, _| ());
         (Stand::new(posed, &skin, &m.neutral, &t, neck::JOINTS), skin)
     }
 

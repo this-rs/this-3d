@@ -36,7 +36,7 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
     let (mut many, mut worst, mut turned) = (0, 0.0f32, 0.0f32);
     for (m, _, _) in &p.skins {
         for (q, n) in m.places.iter().zip(&m.normals) {
-            let w = this_3d_people::body::seam(*q);
+            let w = this_3d_people::body::seam(*q, &p.body.as_ref().unwrap().line);
             if (0.77..0.81).contains(&w) && (-0.24..-0.05).contains(&q.y) {
                 let (on, looks) = this_3d_people::body::upon(skin, &sides, *q).unwrap();
                 many += 1;
@@ -387,8 +387,10 @@ fn a_body_that_changes_stays_one_skin_on_its_feet() {
             );
             let adds = f.adds(&v["targets"][target]["POSITION"], places.len());
             let up = p.body.as_ref().unwrap().lift;
-            let seam =
-                |q: [f32; 3]| this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]));
+            let line = p.body.as_ref().unwrap().line;
+            let seam = |q: [f32; 3]| {
+                this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]), &line)
+            };
             // (What the points of the body say of the head is nearly all there is to say: else they do not go with its skin.)
             let more = (0..places.len())
                 .filter(|i| l[*i][0] != NONE && seam(places[*i]) > 0.75)
