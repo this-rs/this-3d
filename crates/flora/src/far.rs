@@ -169,6 +169,19 @@ impl Tree {
         // Include the complete stem even if there are no sprays near its tip.
         let long = points.iter().map(|p| p.y).fold(reach(Vec3::Y).1, f32::max);
         let stem = stem_rows(points, long);
+        // Division can round adjacent heights to the same texture row.
+        // Separate ties by one float, keeping both ends inside the picture.
+        let mut v: Vec<_> = stem.iter().map(|p| p.y / long).collect();
+        if stem.windows(2).all(|w| w[0].y < w[1].y) {
+            for i in 1..v.len() {
+                v[i] = v[i].max(v[i - 1].next_up());
+            }
+            let mut ceiling = 1.0;
+            for t in v.iter_mut().rev() {
+                *t = t.min(ceiling);
+                ceiling = t.next_down();
+            }
+        }
         let mut mesh = Mesh::default();
         let seen = [Vec3::X, -Vec3::Z].map(|side| {
             // The orthogonal strips must physically intersect even if a bare
@@ -187,8 +200,7 @@ impl Tree {
             };
             // As deep everywhere as the stem is at that height: from the side too, its crown is around it.
             let first = mesh.at.len() as u32;
-            for (row, middle) in stem.iter().enumerate() {
-                let t = middle.y / long;
+            for (row, (middle, &t)) in stem.iter().zip(&v).enumerate() {
                 let deep = view.up * middle.dot(view.up);
                 for x in [0.0, 1.0] {
                     // Use the original endpoints instead of low + (high - low),
@@ -361,7 +373,7 @@ mod tests {
                 worst = worst.max(dx.hypot(dz));
             }
         }
-        assert!(worst <= BESIDE + 1e-8, "{worst} m");
+        assert!(worst <= 0.10 + 1e-8, "{worst} m");
         worst
     }
 
@@ -413,6 +425,29 @@ mod tests {
         certify(&points[1..], &rows);
         let fold = [Vec3::ZERO, Vec3::Y, Vec3::new(0.5, 0.5, 0.0), Vec3::Y * 2.0];
         assert_eq!(stem_rows(&fold, 2.0), fold);
+    }
+
+    #[test]
+    fn adjacent_heights_keep_distinct_texture_rows() {
+        let mut tree = crate::grow(&crate::species::beech(3), crate::Site::Among(5.0), 1);
+        tree.axes.truncate(1);
+        let stem = &mut tree.axes[0];
+        stem.shoots.clear();
+        stem.points = vec![
+            Vec3::ZERO,
+            Vec3::new(0.3, 9.0, 0.0),
+            Vec3::new(-0.3, 9.0_f32.next_up(), 0.0),
+            Vec3::Y * 17.0,
+        ];
+        // These distinct heights round to the same V coordinate.
+        assert_eq!(stem.points[1].y / 17.0, stem.points[2].y / 17.0);
+        let cards = tree.portrait(1, &[]).1;
+        assert_eq!(cards.at.len(), 16);
+        for side in cards.uv.as_chunks::<8>().0 {
+            assert_eq!(side[0].y, 0.0);
+            assert!(side[2].y < side[4].y);
+            assert_eq!(side[6].y, 1.0);
+        }
     }
 
     /// The cards of a portrait go where its stem goes, also between two of their points.

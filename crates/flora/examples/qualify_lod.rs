@@ -29,7 +29,7 @@ fn mask(
                 Vec2::new(0.5 + (cos * v.x + sin * v.z) / span, (v.y + 0.5) / span) * N as f32
             });
             let low = p[0].min(p[1]).min(p[2]).max(Vec2::ZERO);
-            let high = p[0].max(p[1]).max(p[2]).min(Vec2::splat(N as f32 - 1.0));
+            let high = p[0].max(p[1]).max(p[2]).min(Vec2::splat(N as f32 - 0.5));
             let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
             if area.abs() < 1e-6 || low.x > high.x || low.y > high.y {
                 continue;
@@ -56,6 +56,25 @@ fn mask(
         }
     }
     result
+}
+
+#[test]
+fn mask_includes_the_last_pixel_centre() {
+    let wood = Mesh {
+        // At angle zero and unit scale these cover (511.5, 511.5)
+        // without reaching the lower edge of the last row or column.
+        at: vec![
+            Vec3::new(255.25, 510.75, 0.0),
+            Vec3::new(255.875, 510.75, 0.0),
+            Vec3::new(255.25, 511.375, 0.0),
+        ],
+        uv: vec![Vec2::ZERO; 3],
+        index: vec![0, 1, 2],
+        ..Mesh::default()
+    };
+    let pixels = mask(&wood, &Mesh::default(), &[], [1, 1], 0.0, N as f32);
+    assert!(pixels[N * N - 1]);
+    assert_eq!(pixels.iter().filter(|&&p| p).count(), 1);
 }
 
 fn radial_error(points: &[Vec3], cards: &Mesh) -> f64 {

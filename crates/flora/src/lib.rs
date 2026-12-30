@@ -64,3 +64,11 @@ impl Dice {
         a + (b - a) * self.draw()
     }
 }
+
+#[test]
+fn bounded_draw_rejects_the_short_tail() {
+    // For a bound of three, the low product zero must be redrawn.
+    let mut dice = Dice(0_u64.wrapping_sub(0x9E37_79B9_7F4A_7C15));
+    assert_eq!(dice.clone().bits(), 0);
+    assert_eq!(dice.below(3), 2);
+}
