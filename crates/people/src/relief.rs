@@ -73,6 +73,18 @@ pub fn on_picture(s: &Surface) -> Vec<Option<Vec2>> {
 const CANAL: Vec3 = Vec3::new(-0.0649, 0.0048, 0.0109);
 const ROOT: Vec3 = Vec3::new(-0.0712, 0.008, 0.0165);
 
+/// How much fuller a face is there (metres) for each deviation its body is heavier than the ordinary: `n`, on the neutral head. Fat goes to the hollow of a cheek, along a jaw and
+/// under a chin; brows, nose, lips and skull keep none.
+pub fn fullness(n: Vec3) -> f32 {
+    let at = |c: [f32; 3], wide: [f32; 3]| {
+        let d = (Vec3::new(n.x.abs(), n.y, n.z) - Vec3::from(c)) / Vec3::from(wide);
+        (-d.length_squared()).exp()
+    };
+    0.0026 * at([0.046, -0.012, 0.082], [0.020, 0.023, 0.032])
+        + 0.0026 * at([0.053, -0.046, 0.058], [0.021, 0.021, 0.028])
+        + 0.0048 * at([0.0, -0.088, 0.054], [0.046, 0.022, 0.036])
+}
+
 /// Gives a skin its fine relief back. `p`: its points; `neutral`: the same on the neutral head. Says how much the folds of the ears raised each point (metres): what is finer
 /// than the points themselves is for the picture of the slopes.
 pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec3]) -> Vec<f32> {
@@ -120,6 +132,13 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
     for (i, x) in p.iter_mut().enumerate() {
         if let Some(q) = at[i] {
             *x += n[i] * aged.rises(folded(q), usize::from(neutral[i].x > 0.0));
+        }
+    }
+    // Over each eye, the fold a lid opens by: some have it deep, some hardly.
+    let open = Dice(g.seed ^ 0xF01D).within(0.55, 1.15);
+    for (i, x) in p.iter_mut().enumerate() {
+        if let Some(q) = at[i] {
+            *x += n[i] * open * crease(folded(q));
         }
     }
     let raised: Vec<f32> = at
@@ -200,6 +219,33 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
         }
     }
     raised
+}
+
+/// How much the skin rises around the fold of an upper lid, in metres, on the picture folded on the right: a groove eight millimetres over the middle of the eye, and over it
+/// the skin that hangs on it.
+fn crease(q: Vec2) -> f32 {
+    const LINE: [(f32, f32); 7] = [
+        (298.0, 273.0),
+        (318.0, 265.0),
+        (340.0, 261.0),
+        (366.0, 260.0),
+        (395.0, 262.0),
+        (415.0, 267.0),
+        (430.0, 274.0),
+    ];
+    if q.x < LINE[0].0 || q.x > LINE[6].0 || q.y < 225.0 || q.y > 290.0 {
+        return 0.0;
+    }
+    let k = LINE
+        .windows(2)
+        .position(|w| q.x <= w[1].0)
+        .unwrap_or(LINE.len() - 2);
+    let (a, b) = (LINE[k], LINE[k + 1]);
+    let over = a.1 + (b.1 - a.1) * (q.x - a.0) / (b.0 - a.0) - q.y;
+    let ends = lisse(298.0, 322.0, q.x) * lisse(430.0, 408.0, q.x);
+    let sinks = (-(over / 3.4).powi(2)).exp();
+    let hangs = (-((over - 9.0) / 6.5).powi(2)).exp();
+    ends * (0.000_75 * hangs - 0.001 * sinks)
 }
 
 /// How much the skin stands out at each point (positive: a ridge; negative: a hollow), in millimetres over its neighbourhood.

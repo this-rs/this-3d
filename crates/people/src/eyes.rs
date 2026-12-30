@@ -32,8 +32,11 @@ pub struct Ball {
 
 /// The eye that turns about `centre`.
 pub fn ball(centre: Vec3) -> Ball {
-    const TURNS: u32 = 72;
-    const RINGS: u32 = 44;
+    ball_of(centre, 72, 44)
+}
+
+/// The same, cut in `turns` around and `rings` from its front.
+pub fn ball_of(centre: Vec3, turns: u32, rings: u32) -> Ball {
     let front = |r: f32| centre.z + DEEP + (relief(r) - APEX) * 0.001;
     let mut b = Ball {
         places: vec![Vec3::new(centre.x, centre.y, front(0.0))],
@@ -42,10 +45,10 @@ pub fn ball(centre: Vec3) -> Ball {
         seen: Vec::new(),
         indices: Vec::new(),
     };
-    for k in 1..=RINGS {
-        let r = 11.4 * k as f32 / RINGS as f32;
-        for i in 0..TURNS {
-            let (s, c) = (i as f32 / TURNS as f32 * std::f32::consts::TAU).sin_cos();
+    for k in 1..=rings {
+        let r = 11.4 * k as f32 / rings as f32;
+        for i in 0..turns {
+            let (s, c) = (i as f32 / turns as f32 * std::f32::consts::TAU).sin_cos();
             let q = Vec2::new(c, s) * r;
             let slope = (relief(r + 0.02) - relief(r - 0.02)) / 0.04;
             b.places
@@ -54,15 +57,30 @@ pub fn ball(centre: Vec3) -> Ball {
                 .push(Vec3::new(-c * slope, -s * slope, 1.0).normalize());
             b.plane.push(q / BALL);
             let (here, next) = (
-                1 + (k - 1) * TURNS + i,
-                1 + (k - 1) * TURNS + (i + 1) % TURNS,
+                1 + (k - 1) * turns + i,
+                1 + (k - 1) * turns + (i + 1) % turns,
             );
             if k == 1 {
                 b.indices.extend([0, here, next]);
             } else {
                 b.indices
-                    .extend([here - TURNS, here, next, here - TURNS, next, next - TURNS]);
+                    .extend([here - turns, here, next, here - turns, next, next - turns]);
             }
+        }
+    }
+    // Behind its edge it goes on round, out of sight but for the corners of the lids, which open on it from the side.
+    let last = b.places.len() as u32 - turns;
+    for k in 1..=3u32 {
+        let (s, c) = (0.32 - 0.36 * k as f32).sin_cos();
+        for i in 0..turns {
+            let (y, x) = (i as f32 / turns as f32 * std::f32::consts::TAU).sin_cos();
+            let out = Vec3::new(x * c, y * c, s);
+            b.places.push(centre + out * BALL * 0.001);
+            b.normals.push(out);
+            b.plane.push(Vec2::new(x, y) * 0.99);
+            let (here, next) = (last + k * turns + i, last + k * turns + (i + 1) % turns);
+            b.indices
+                .extend([here - turns, here, next, here - turns, next, next - turns]);
         }
     }
     b
@@ -95,8 +113,8 @@ impl Ball {
                     * (1.35 - 0.5 * lisse(2.6, 5.5, r))
                     * (1.0 - 0.8 * lisse(4.5, 5.8, r));
                 let of_iris = Vec3::splat(0.0015).lerp(of_iris, lisse(1.55, 1.95, r));
-                let white = Vec3::new(0.51, 0.43, 0.385)
-                    .lerp(Vec3::new(0.5, 0.29, 0.24), 0.65 * lisse(7.5, 11.0, r));
+                let white = Vec3::new(0.40, 0.335, 0.30)
+                    .lerp(Vec3::new(0.42, 0.24, 0.20), 0.65 * lisse(7.5, 11.0, r));
                 of_iris.lerp(white, lisse(5.3, 6.3, r))
                     * (0.3 + 0.7 * lisse(0.05, 0.75, seen[3] / open))
             })
@@ -109,13 +127,15 @@ impl Ball {
             [to.x, to.y, to.z, v]
         });
         // (A point hidden under a lid sees nothing, and its black would run over what shows of its triangles: it takes the word of the others.)
-        for _ in 0..3 {
+        // (And what a lid hides at rest, a gaze to the side uncovers: the corner of an eye that turns is no darker than the rest. What the lids do shade there, the engine sees.)
+        let least = 0.3 * self.seen.iter().map(|s| s[3]).fold(0.0, f32::max);
+        for _ in 0..18 {
             let mut s = vec![[0.0f32; 5]; self.seen.len()];
             for t in self.indices.as_chunks::<3>().0 {
                 for k in 0..3 {
                     let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
                     for (a, b) in [(a, b), (b, a)] {
-                        if self.seen[b][3] > 0.09 {
+                        if self.seen[b][3] > least {
                             for (x, y) in s[a].iter_mut().zip(self.seen[b].iter().chain([&1.0])) {
                                 *x += y;
                             }
@@ -124,8 +144,8 @@ impl Ball {
                 }
             }
             for (v, s) in self.seen.iter_mut().zip(s) {
-                if v[3] <= 0.09 && s[4] > 0.0 {
-                    *v = std::array::from_fn(|q| s[q] / s[4] * if q == 3 { 0.8 } else { 1.0 });
+                if v[3] <= least && s[4] > 0.0 {
+                    *v = std::array::from_fn(|q| s[q] / s[4] * if q == 3 { 0.985 } else { 1.0 });
                 }
             }
         }
@@ -135,8 +155,9 @@ impl Ball {
 /// How far a point is inside the ball that turns about `centre` (positive: inside), in metres.
 pub fn inside(centre: Vec3, p: Vec3) -> f32 {
     let d = p - centre;
-    let r = (d.x.hypot(d.y) * 1000.0).min(11.9);
-    if d.z <= 0.0 {
+    let r = d.x.hypot(d.y) * 1000.0;
+    // (Past the cornea it is a plain ball.)
+    if d.z <= 0.0 || r > 6.6 {
         return BALL * 0.001 - d.length();
     }
     ((relief(r) - APEX) * 0.001 + DEEP - d.z) * (1.0 - (r / BALL).powi(2)).sqrt()
@@ -158,7 +179,7 @@ pub fn lashes(
     }
     // (The points of the mesh zigzag along the edge of a lid; its lashes do not.)
     let mut rim = rim.to_vec();
-    for _ in 0..6 {
+    for _ in 0..30 {
         let a = rim.clone();
         for i in 1..rim.len() - 1 {
             rim[i].0 = a[i].0 * 0.5 + (a[i - 1].0 + a[i + 1].0) * 0.25;
@@ -172,7 +193,7 @@ pub fn lashes(
         })
         .collect();
     let length = whole[whole.len() - 1];
-    for _ in 0..if above { 230 } else { 75 } {
+    for _ in 0..if above { 190 } else { 70 } {
         let t = 0.09 + 0.87 * dice.one();
         let k = whole
             .iter()
@@ -184,24 +205,25 @@ pub fn lashes(
         let root = rim[k].0.lerp(rim[k + 1].0, f)
             + Vec3::new(
                 0.0,
-                if above { 1.0 } else { -1.0 } * 0.000_35 * dice.one(),
-                -0.000_1,
+                if above { 1.0 } else { -1.0 } * 0.000_3 * dice.one(),
+                0.000_15,
             );
-        let apart = side * (t - 0.35) * 0.9 + 0.22 * dice.both();
+        let apart = side * (t - 0.35) * 0.9 + 0.3 * dice.both();
         let leaves = Vec3::new(apart * 0.7, if above { 0.42 } else { -0.45 }, 1.0).normalize();
         let ends = Vec3::new(apart, if above { 1.6 } else { -0.7 }, 0.7).normalize();
         let normal = (leaves - ends * leaves.dot(ends)).normalize_or(Vec3::Y);
-        let far = if above { 0.0088 } else { 0.0044 } * long;
+        let far = if above { 0.0078 } else { 0.0040 } * long;
         v.push(Strand {
             root,
             normal,
             towards: leaves,
             length: far
                 * (0.55 + 0.5 * (t * std::f32::consts::PI * 0.62).sin())
-                * (0.75 + 0.4 * dice.one()),
-            wide: 0.000_1,
+                * (0.55 + 0.6 * dice.one()),
+            wide: if above { 0.000_11 } else { 0.000_05 },
             colour: colour * (0.7 + 0.5 * dice.one()),
             on: rim[k].1,
+            kind: crate::hair::Kind::Lash,
         });
     }
     v
@@ -215,9 +237,15 @@ mod tests {
     fn a_ball_is_smooth_and_its_cornea_stands_out() {
         let b = ball(Vec3::ZERO);
         assert!((relief(0.0) - APEX).abs() < 1e-3 && relief(5.9).abs() < 0.35);
+        // Its triangles look outwards, those in front and those that go on round behind.
         assert!(
-            b.triangles().all(|[p, q, r]| (q - p).cross(r - p).z > 0.0)
-                && b.normals.iter().all(|n| n.z > 0.2)
+            b.triangles()
+                .all(|[p, q, r]| (q - p).cross(r - p).dot(p + q + r) > 0.0)
+        );
+        assert!(
+            (0..b.places.len())
+                .filter(|i| b.places[*i].z > 0.004)
+                .all(|i| b.normals[i].z > 0.2)
         );
         assert!((b.places[0].z - DEEP).abs() < 1e-6);
         assert!(
