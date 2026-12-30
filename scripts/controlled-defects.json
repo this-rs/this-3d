@@ -25420,8 +25420,8 @@
    "issue": 392,
    "why": "That another place is looked at is not heard.",
    "file": "crates/clusters-gpu/src/lib.rs",
-   "find": "(u32::from(!view.cut && !self.fresh) << 6)",
-   "replace": "(u32::from(!self.fresh) << 6)",
+   "find": "let known = !view.cut && !self.fresh && lighting == self.previous_lighting;",
+   "replace": "let known = !self.fresh && lighting == self.previous_lighting;",
    "command": [
     "cargo",
     "test",
@@ -29202,8 +29202,8 @@
    "issue": 407,
    "why": "A frame that is cut short takes what is all another than before for seen, and the pages of before stay.",
    "file": "crates/clusters-gpu/src/lib.rs",
-   "find": "if full {\n            self.fresh = false;",
-   "replace": "if true {\n            self.fresh = false;",
+   "find": "if full {\n            self.previous_lighting = lighting;\n            self.fresh = false;\n            self.stood.anew = false;\n        }",
+   "replace": "if full {\n            self.previous_lighting = lighting;\n        }\n        self.fresh = false;\n        self.stood.anew = false;",
    "command": [
     "cargo",
     "test",
