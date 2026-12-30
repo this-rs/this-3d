@@ -37,8 +37,8 @@ export function lightPeople(group,map,day){
   bindings.set(group,binding);
   const fields={};
   for(const key in source)fields[key]={get value(){return binding.source[key].value;}};
-  const seen=new Set();
-  group.traverse(object=>{
+  const seen=new WeakSet();
+  function dress(object){
     const m=object.material;
     if(!m||seen.has(m))return;
     seen.add(m);
@@ -56,5 +56,9 @@ export function lightPeople(group,map,day){
         .replace('#include <colorspace_fragment>','');
     };
     m.needsUpdate=true;
-  });
+  }
+  group.traverse(dress);
+  // A prop may be equipped after the walker has landed. Its materials
+  // follow the same live irradiance fields across subsequent site changes.
+  group.getObjectByName('People grip')?.addEventListener('childadded',e=>e.child.traverse(dress));
 }

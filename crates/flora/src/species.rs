@@ -1,6 +1,7 @@
 //! The numbers of three species, read on photographs and in yield tables.
 
 use crate::grow::{Order, Species};
+use crate::root;
 
 const NONE: Order = Order {
     whorl: 0.0,
@@ -13,7 +14,8 @@ const NONE: Order = Order {
     stays: 0,
 };
 
-/// Norway spruce, *Picea abies*: a leader that never yields, a whorl a year, branches that hang under their load and turn up at their end.
+/// Norway spruce, *Picea abies*: a leader that never yields, a whorl a year, branches that hang under their load and turn up at their end. What they bear hangs from them as the
+/// teeth of a comb do, and that is what closes its crown to who looks from the side.
 pub fn spruce(years: u16) -> Species {
     Species {
         years,
@@ -22,26 +24,26 @@ pub fn spruce(years: u16) -> Species {
         orders: vec![
             Order {
                 whorl: 5.6,
-                along: 6.0,
+                along: 9.0,
                 angle: 1.18,
                 ratio: 1.0,
-                rise: 0.3,
+                rise: 0.36,
                 leaves: 0.25,
                 ..NONE
             },
             Order {
                 whorl: 1.9,
-                along: 5.0,
+                along: 7.0,
                 angle: 0.95,
-                ratio: 0.40,
-                rise: 0.0,
+                ratio: 0.48,
+                rise: -0.10,
                 flat: 1.0,
                 leaves: 0.45,
                 stays: 22,
             },
             Order {
                 ratio: 0.60,
-                rise: -0.04,
+                rise: -0.08,
                 flat: 1.0,
                 leaves: 0.62,
                 stays: 3,
@@ -49,7 +51,7 @@ pub fn spruce(years: u16) -> Species {
             },
         ],
         leaf: 9,
-        shade: 0.13,
+        shade: 0.08,
         patience: 2,
         full: 0.70,
         seeks: 0.035,
@@ -63,6 +65,8 @@ pub fn spruce(years: u16) -> Species {
         weight: 0.75,
         tuft: (0.020, 0.5, 0.104),
         turns: 0.4,
+        joints: 0.3,
+        roots: root::SPRUCE,
     }
 }
 
@@ -126,6 +130,8 @@ pub fn pine(years: u16) -> Species {
         weight: 0.7,
         tuft: (0.052, 0.0, 0.052),
         turns: 1.5,
+        joints: 0.45,
+        roots: root::PINE,
     }
 }
 
@@ -180,5 +186,7 @@ pub fn beech(years: u16) -> Species {
         weight: 0.25,
         tuft: (0.080, 0.0, 0.080),
         turns: 0.35,
+        joints: 0.6,
+        roots: root::BEECH,
     }
 }

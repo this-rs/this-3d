@@ -22,12 +22,16 @@ export function createFaceSun(root){
   function collect(){
     root.traverse(source=>{
       if(!source.isMesh)return;
-      const hair=source.layers.isEnabled(peopleHairShadowLayer);
+      // Large shadow maps still use the coarse ribbon proxy. The
+      // local map gets a fixed subset of the actual follicle curves.
+      if(source.layers.isEnabled(peopleHairShadowLayer))return;
+      const hair=!!source.faceShadow;
       if(!hair&&!['face','head','eyes','mouth'].includes(source.material.name))return;
       // Share the geometry, skeleton, morph weights and drape uniforms.
       // Never reparent the walker, nor draw every individual hair.
       const Copy=source.isSkinnedMesh?SkinnedMesh:Mesh;
-      const copy=new Copy(source.geometry,source.customDepthMaterial??depth);
+      const copy=hair?source.faceShadow({...uniforms,shadowRange:{value:range}}):
+        new Copy(source.geometry,source.customDepthMaterial??depth);
       if(source.isSkinnedMesh)copy.bind(source.skeleton,source.bindMatrix);
       copy.morphTargetInfluences=source.morphTargetInfluences;
       copy.frustumCulled=copy.matrixAutoUpdate=false;
@@ -69,7 +73,13 @@ export function createFaceSun(root){
       uniforms.faceBlend.value=MathUtils.smoothstep(pixels,44,86);
     }finally{renderer.setRenderTarget(prior);}
   }
-  return {uniforms,shade,dispose(){target?.dispose();depth.dispose();}};
+  return {uniforms,shade,dispose(){
+    target?.dispose();depth.dispose();
+    for(const {hair,copy} of links)if(hair){
+      copy.geometry.dispose();
+      copy.material.dispose();
+    }
+  }};
 }
 
 export const faceSunGLSL=/* glsl */`
@@ -148,3 +158,30 @@ vec4 faceSun(vec3 n,vec3 l){
   return vec4(mix(vec3(1.),beam,weight),gap/total.r*weight);
 }
 `;
+
+// The street map and the local sampler otherwise shadow the same surface
+// twice. On the 38 m / 2048 street map, even the nose or the edge of a
+// hair card can occlude a whole 19 mm cell. Advance ONLY that receiver
+// along the sun ray by up to four world texels. Local depth still tests
+// the true surface with submillimetre bias, including eyes and strands.
+// Retain the regular depth for other lights, outside the local frustum,
+// and for small characters without a local pass.
+export function separateFaceSun(vertex){
+  return `uniform vec3 faceDirectionWorld;
+uniform mat4 faceProjection;
+uniform float faceBlend;
+`+vertex.replace('#include <shadowmap_vertex>',`$&
+#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+  if(faceBlend>0.){
+    vec3 localClip=(faceProjection*worldPosition).xyz;
+    float limit=max(max(abs(localClip.x),abs(localClip.y)),abs(localClip.z));
+    float localWeight=faceBlend*(1.-smoothstep(.85,.98,limit));
+    mat4 lightMap=directionalShadowMatrix[0];
+    vec4 along=lightMap*vec4(faceDirectionWorld,0.);
+    float scale=length(vec3(lightMap[0].x,lightMap[1].x,lightMap[2].x));
+    float cell=1./max(1.,scale*directionalLightShadows[0].shadowMapSize.x);
+    if(length(along.xy)<.001*scale)
+      vDirectionalShadowCoord[0]+=along*localWeight*min(.078,4.*cell);
+  }
+#endif`);
+}

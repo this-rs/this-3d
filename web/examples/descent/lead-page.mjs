@@ -17,5 +17,7 @@ export function embedLead(html,lead,three){
   const notes=['NOTICE.md','LICENSE-Apache-2.0.txt'].map(name=>
     readFileSync(new URL('../../../crates/people/data/'+name,import.meta.url),'utf8')).join('\n');
   const data='<script type="application/octet-stream" id="people-lead">'+Buffer.from(bakeLeadThickness(lead,three)).toString('base64')+'</script>';
-  return html.replace('<main>',()=>'<main>'+data+'<!-- '+notes.replaceAll('--','- -')+' -->');
+  const voice='<audio id="people-voice" preload="none" src="data:audio/mpeg;base64,'+
+    readFileSync(new URL('./materials/bonjour.mp3',import.meta.url),'base64')+'"></audio>';
+  return html.replace('<main>',()=>'<main>'+data+voice+'<!-- '+notes.replaceAll('--','- -')+' -->');
 }

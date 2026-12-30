@@ -54,7 +54,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 nav button,.speed,.modes button,.perception{background:#061322ad;border:1px solid #ffffff47}
 nav button{padding-inline:15px}
 nav button:hover,.modes button:hover{background:#1b3345ed}
-body:not(.landed) :is(#breeze,#person),.landed #swimmer{display:none}
+body:not(.landed) :is(#breeze,#person,#people-controls),.landed #swimmer{display:none}
 header button[aria-pressed=true]{color:#082521;background:var(--accent);text-shadow:none}
 .modes{position:relative;gap:8px;margin-left:auto;margin-right:8px}
 #person{width:112px}
@@ -548,6 +548,8 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
  #gpu-tour button{min-height:34px}
  #gpu-tour footer{padding-top:4px}
 }
+#people-controls{position:absolute;z-index:11;right:var(--pad);top:27%;--room:55dvh}
+@media(max-width:720px){#people-controls{right:12px;top:26%;--room:58dvh}}
 </style>
 <script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
 </head>
