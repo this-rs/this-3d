@@ -21,7 +21,7 @@ import {stormView} from './storm-view.js';
 import {plantWeather} from './plant-light.js';
 import {precipitationAt,precipitationChart,rainImpacts,precipitationExtinction,inspectionSnowRate,beamObscuration} from './precipitation.js';
 import {terrainJournal} from './compaction.js';
-import {surfaceWater,snowDepth,retainedSnow} from './surface-water.js';
+import {surfaceWater,setSurfaceStocks,snowDepth,retainedSnow} from './surface-water.js';
 import {createWaterContact} from './water-contact.js';
 import {createSnowfall} from './snowfall.js';
 import {createRunoffMap} from './runoff-map.js';
@@ -66,8 +66,8 @@ import {createHiker,trailPose} from './hiker.js';
 import {createSwimmer} from './swimmer.js';
 import {createShore} from './shore.js';
 import {createLake} from './wake-surface.js';
-import {openOcean,oceanSpectrum} from '../../src/ocean.js';
-import {createSeaFlow,currentMap} from './sea-flow.js';
+import {openOcean} from '../../src/ocean.js';
+import {createSeaFlow,currentMap,siteSpectrum,coastalTexture} from './sea-flow.js';
 import {createOcean} from './ocean-surface.js';
 import {createRunoff} from './runoff.js';
 import {createWaterline,waterlineScissors} from './waterline.js';
@@ -644,7 +644,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
   const ocean=openOcean(origin);
   const sea=ocean?(seaState==='auto'?'swell':seaState):'lake';
   const currents=createSeaFlow(origin.basis);
-  const oceanField=ocean?oceanSpectrum(sea,currents):null;
+  const oceanField=ocean?siteSpectrum(origin,sea,currents):null;
   const lake=createLake(wake,oceanField);
   const shore=createShore({tide,groundAt,lake,exchange:wake.exchange,deferPresentation:true});
   const line=createWaterline();
@@ -765,6 +765,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
   forest.timber.blow(storms.wind);
   const lightPlants=plantWeather(scene);
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
+  if(oceanField?.coast){
+    const c=oceanField.coast;
+    uniforms.surfChart={value:new THREE.Vector4(1/c.width,1/c.length,.12,oceanField.height)};
+    uniforms.surfBed={value:coastalTexture(c.bathymetry,c.size)};
+    uniforms.surfResponse={value:coastalTexture(c.data,c.size)};
+  }
   const oceanSurface=ocean?createOcean(uniforms,groundFragment,undersideFragment):null;
   if(oceanSurface)scene.add(oceanSurface.mesh);
 
@@ -1256,17 +1262,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     const rate=fall?fall.rain+fall.snow+fall.hail:0;
     const surfaceState=!aim&&clearance<cloudCeiling?receiver.update(weatherTime,sun.y):null;
     flow.update(weatherTime,sun.y,aim?Infinity:clearance,fallTime);
-    const film=uniforms.rainFilm.value,glaze=uniforms.frostFilm.value,pack=uniforms.freshSnow.value;
-    if(surfaceState){
-      const {soil,rock,slope}=surfaceState;
-      film.set(soil.liquid,rock.liquid,slope.liquid);
-      glaze.set(soil.ice,rock.ice,slope.ice);
-      pack.set(soil.snow,landing);
-    }else{
-      film.setScalar(0);
-      glaze.setScalar(0);
-      pack.setScalar(0);
-    }
+    const film=uniforms.rainFilm.value,pack=uniforms.freshSnow.value;
+    setSurfaceStocks(uniforms,surfaceState,landing);
     const precipitation=manual?snowfall:rate;
     const secondsOfSnow=Math.max(0,snowTime-(snowClock??snowTime));
     // Keep the deposit clock with the site across relighting and flight.
@@ -1795,6 +1792,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     projectedSky.dispose();
     planet.dispose();
     oceanSurface?.dispose();
+    uniforms.surfBed?.value.dispose();
+    uniforms.surfResponse?.value.dispose();
     canopies.dispose();
     transmission.dispose();
     mirror.dispose();

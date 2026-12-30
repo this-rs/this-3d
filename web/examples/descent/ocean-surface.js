@@ -18,7 +18,7 @@ centroid varying vec3 vSlope;
 centroid varying float h;
 void main(){
   vec2 p=cameraPosition.xz+position.xz;
-  vec3 swell=oceanWave(p,position.y).xyz;
+  vec3 swell=windWave(p,position.y);
   float height=swell.z+lakeContact(p).z;
   // Return to the spherical receiver beneath the distant unresolved sea.
   site=vec3(p.x,height*oceanEnvelope(p)-dot(p,p)/12742000.,p.y);
@@ -28,10 +28,11 @@ void main(){
 }`;
 
 export function createOcean(uniforms,above,below){
+  const defines=uniforms.surfChart?{OCEAN_SURFACE:1,COASTAL_SEA:1}:{OCEAN_SURFACE:1};
   const air=new T.ShaderMaterial({uniforms,vertexShader:oceanVertex,fragmentShader:above,
-    defines:{LAKE:1,OCEAN_SURFACE:1}});
+    defines:{...defines,LAKE:1}});
   const water=new T.ShaderMaterial({uniforms,vertexShader:oceanVertex,fragmentShader:below,
-    defines:{OCEAN_SURFACE:1},side:T.BackSide});
+    defines,side:T.BackSide});
   const mesh=new T.Mesh(oceanGeometry(),air);
   mesh.frustumCulled=mesh.visible=false;
   mesh.renderOrder=-3;

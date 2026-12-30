@@ -18,10 +18,9 @@ export function reliefChart({basis}){
   };
 }
 
-export const reliefMaterialGLSL=/* glsl */`
+export const localFoldGLSL=/* glsl */`
 uniform vec2 faultOrigin;
 uniform vec4 foldOrigin;
-uniform vec3 chipOrigin;
 
 // Exact difference of the two stereographic projections, including a
 // crossing of the front/back charts. dy and da are both in metres.
@@ -43,10 +42,46 @@ vec2 localFold(vec3 delta,float altitude,float span){
   vec2 b=textureLod(field,foldOrigin.zw+crossGrain*fold+.37-.81*shift.yx,mip).ba;
   return clamp(.5+.76*(a-.5)+.65*(b-.5),0.,1.);
 }
+`;
 
+export const reliefMaterialGLSL=/* glsl */`
+${localFoldGLSL}
+uniform vec3 chipOrigin;
 vec4 sampleCliff(vec2 uv,vec2 dx,vec2 dy){return textureGrad(rockFace,uv,dx,dy);}
 ${mineralScanGLSL()}
 `;
+
+// Each corner carries a translated patch of the *same* rock scan. Adjacent
+// triangles share both edge patches. Compute the footprint before selecting
+// a triangle, otherwise its discontinuous UV offsets print dark mip seams.
+export function screeProjection(sample='textureGrad(rockFace,'){
+  return /* glsl */`
+vec2 slabOffset(ivec2 cell){
+  uvec2 h=uvec2(cell)*uvec2(1664525u,22695477u)+1013904223u;
+  h=(h^(h.yx>>16u))*2246822519u;
+  return vec2((h^(h.yx>>13u))>>9u)*(1./8388608.);
+}
+vec4 screeAt(vec2 uv,vec2 dx,vec2 dy){
+  vec2 lattice=mat2(2.35,0.,-1.35677,2.71355)*uv;
+  ivec2 cell=ivec2(floor(lattice));
+  vec2 f=fract(lattice);
+  bool upper=f.x+f.y>1.;
+  if(upper)f=1.-f;
+  int s=upper?-1:1;
+  if(upper)cell+=ivec2(1);
+  vec3 w=vec3(1.-f.x-f.y,f);
+  // Preserve the RMS relief through a blend, including at the junction
+  // of three patches. RG are slopes, BA are tone and weathering.
+  w=normalize(w*w);
+  const vec4 mean=vec4(128./255.,128./255.,.44,.46);
+  vec4 a=${sample}uv+slabOffset(cell),dx,dy);
+  vec4 b=${sample}uv+slabOffset(cell+ivec2(s,0)),dx,dy);
+  vec4 c=${sample}uv+slabOffset(cell+ivec2(0,s)),dx,dy);
+  return clamp(mean+w.x*(a-mean)+w.y*(b-mean)+w.z*(c-mean),0.,1.);
+}
+vec4 scree(vec2 uv){return screeAt(uv,dFdx(uv),dFdy(uv));}
+`;
+}
 
 // Both renderers provide a sampleCliff function and use these same
 // projections, physical scales and subpixel filters.

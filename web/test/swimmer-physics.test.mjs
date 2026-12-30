@@ -101,6 +101,32 @@ test('bad inputs cannot poison the next solve',()=>{
   deepEqual(s,createSwimmerPhysics().update({...water,elapsed:0}));
 });
 
+test('a collision controller can carry the swimmer without integrating heave twice',()=>{
+  const swimmer=createSwimmerPhysics();
+  const body={base:-1.39,velocity:.2,grounded:false};
+  const sample={...water,slopeX:.13,slopeZ:.18,body,elapsed:0};
+  const start=swimmer.update(sample);
+  const state=swimmer.update({...sample,elapsed:1});
+  equal(start.base,body.base);
+  equal(state.base,body.base);
+  equal(state.velocity,body.velocity);
+  ok(Math.abs(state.roll)>.02&&Math.abs(state.pitch)>.02);
+  ok(state.buoyancy>0&&!state.grounded);
+  body.base=-2.5;
+  const submerged=swimmer.update({...sample,elapsed:1.5});
+  equal(submerged.dive,1);
+  equal(submerged.base,body.base);
+  body.base=-.6;
+  body.velocity=0;
+  body.grounded=true;
+  const shelf=swimmer.update({...sample,elapsed:2,floor:-.61});
+  ok(shelf.grounded&&shelf.support>.4);
+  equal(shelf.base,body.base);
+  equal(shelf.swim,0);
+  throws(()=>swimmer.update({...sample,body:{...body,velocity:NaN}}),RangeError);
+  deepEqual(swimmer.update({...water,elapsed:3}),createSwimmerPhysics().update({...water,elapsed:3}));
+});
+
 test('jumping straight from the warmed-up trail to a deep water shot initializes at rest',()=>{
   const p=createSwimmerPhysics();
   p.update({elapsed:0,floor:3});

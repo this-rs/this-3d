@@ -103,12 +103,14 @@ function grade(normal,k=0){
 // Planting needs the same centimetre heights as the walker, but none
 // of the moving mesh, skirt, culling or shadow buffers.
 // `mounds`: what the trees have made of it, in metres up at a place.
-export function treadSurface(rootHeight,seed=0,origin,mounds){
+export function treadSurface(rootHeight,seed=0,origin,mounds,datum=0){
   if(origin){
     const material=groundForm(origin);
     const slope=new Float32Array([0,1,0]);
     function relief(x,z,y,up){
-      if(!Number.isFinite(y)||y<=-.22)return 0;
+      if(!Number.isFinite(y))return 0;
+      y+=datum;
+      if(y<=-.22)return 0;
       if(up===undefined){
         rootHeight(x,z,slope);
         up=grade(slope);
@@ -143,8 +145,8 @@ export function treadSurface(rootHeight,seed=0,origin,mounds){
   return {height,relief};
 }
 
-export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mounds}={}){
-  const {height,relief}=treadSurface(rootHeight,seed,origin,mounds);
+export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mounds,datum=0,pigments=false}={}){
+  const {height,relief}=treadSurface(rootHeight,seed,origin,mounds,datum);
   const {count,lookup,adjacent,fade,xs,zs,border,indices,tiles}=layout??=topology();
   const geometry=new T.BufferGeometry();
   const data=new Float32Array(8*(count+border.length));
@@ -164,6 +166,12 @@ export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mo
   let current=new Float64Array(2*count),prior=new Float64Array(2*count);
   const normal=terrainNormals?new Float32Array([0,1,0]):undefined;
   let normals=terrainNormals?new Float32Array(3*count):null,oldNormals=normals?.slice();
+  // Games can carry the colour on the exact same triangle as the root
+  // height. Read only new strips, including when a point changes level.
+  const colour=pigments?new T.BufferAttribute(new Uint8Array(3*(count+border.length)),3,true)
+    .setUsage(T.DynamicDrawUsage):null;
+  const oldColour=colour?.array.slice(0,3*count);
+  if(colour)geometry.setAttribute('color',colour);
   // Displacement and the two horizontal normal differences let the GPU
   // retract the residual into the static rings as the eye takes off.
   const offsets=new T.BufferAttribute(new Float32Array(4*(count+border.length)),4)
@@ -262,13 +270,16 @@ export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mo
     const dx=center?(cx-center.x)/unit:width,dz=center?(cz-center.z)/unit:width;
     const swap=prior;prior=current;current=swap;
     const old=oldNormals;oldNormals=normals;normals=old;
+    if(colour)oldColour.set(colour.array.subarray(0,3*count));
     let low=Infinity,high=-Infinity;
     for(let i=0;i<count;i++){
       const u=xs[i],v=zs[i],px=cx+u*unit,pz=cz+v*unit;
       // Reuse both elevations at every overlapping world sample, even
       // between different rings. Only new strips need terrain probes.
       const j=Math.max(Math.abs(u+dx),Math.abs(v+dz))<=rim?lookup[key(u+dx,v+dz)]:-1;
-      const base=current[2*i]=j>=0?prior[2*j]:rootHeight(px,pz,normal);
+      const base=current[2*i]=j>=0?prior[2*j]:colour?
+        rootHeight(px,pz,normal,colour.array,3*i):rootHeight(px,pz,normal);
+      if(colour&&j>=0)for(let k=0;k<3;k++)colour.array[3*i+k]=oldColour[3*j+k];
       if(terrainNormals){
         const from=j>=0?oldNormals:normal,k=j>=0?3*j:0;
         normals[3*i]=from[k];normals[3*i+1]=from[k+1];normals[3*i+2]=from[k+2];
@@ -310,6 +321,7 @@ export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mo
     }
     for(let i=0;i<border.length;i++){
       const k=(i+count)*8;
+      if(colour)colour.copyAt(i+count,colour,border[i]);
       shadow.array[i+count]=shadow.array[border[i]];
       data.copyWithin(k,border[i]*8,border[i]*8+8);
       data[k+1]=data[k+3]=data[k+1]-skirt;
@@ -329,6 +341,7 @@ export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mo
       boxes[i].max.set(Math.fround(cx+right),ymax+.02,Math.fround(cz+far));
     }
     if(shade)shadow.needsUpdate=true;
+    if(colour)colour.needsUpdate=true;
     offsets.needsUpdate=true;
     buffer.needsUpdate=true;
     center={x:cx,z:cz,half};

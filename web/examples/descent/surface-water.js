@@ -79,3 +79,18 @@ export function retainedSnow(column,from,to,sunY){
   }
   return depth;
 }
+
+// A single material contract from the orbital surface to a playable tile.
+export function setSurfaceStocks({rainFilm,frostFilm,freshSnow},surfaceState,landing){
+  const film=rainFilm.value,glaze=frostFilm.value,pack=freshSnow.value;
+  if(surfaceState){
+    const {soil,rock,slope}=surfaceState;
+    film.set(soil.liquid,rock.liquid,slope.liquid);
+    glaze.set(soil.ice,rock.ice,slope.ice);
+    pack.set(soil.snow,landing);
+  }else{
+    film.setScalar(0);
+    glaze.setScalar(0);
+    pack.setScalar(0);
+  }
+}

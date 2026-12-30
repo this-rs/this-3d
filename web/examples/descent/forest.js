@@ -12,7 +12,7 @@ import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import {barkTexture,leafTexture,reliefTexture} from './wood.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
-import {noise,radius,elevation} from './site.js';
+import {noise,radius,elevation,habitatSeed} from './site.js';
 import {channel,crossing,halfWidth,occupied,paved} from './basin.js';
 import {climate,createPlacement,grade,woodStems} from './placement.js';
 import {instanceWrites} from './meadow.js';
@@ -30,11 +30,7 @@ export function siteHabitat(seed,origin) {
   if(origin?.home||(!origin&&!seed))return null;
   const smooth=THREE.MathUtils.smoothstep;
   const [ex,ey,ez,x,y,z,sx,sy,sz]=origin?.basis??[1,0,0,0,1,0,0,0,1];
-  if(origin){
-    const dm=k=>Math.round(k*radius*10);
-    seed=Math.imul(dm(x),73856093)^Math.imul(dm(y),19349663)^Math.imul(dm(z),83492791);
-    seed=Math.imul(seed^(seed>>>16),2246822507)||1;
-  }
+  if(origin)seed=habitatSeed(origin);
   // Match the polar cap in biomeGLSL, then let sheltered montane
   // stands survive a little higher than the exposed tree line.
   const polar=(.32*x+.33*y-z)/Math.hypot(.32,.33,1);

@@ -2,9 +2,48 @@ import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {PlaneGeometry,PerspectiveCamera,Scene,Vector3} from 'three';
 import {createSceneEffects} from '../src/scene-effects.js';
-import {coastalWater,joinCoast} from '../examples/descent/game-coast.js';
+import {coastalWater,joinCoast,joinGround} from '../examples/descent/game-coast.js';
 import {distantRelief,gameLandscape} from '../examples/descent/game-landscape.js';
 import {worldFrame} from '../examples/descent/world.js';
+
+test('a complete rectangular world joins the first ring without altering the cached survey',()=>{
+  for(const [x,z] of [[64,64],[32,64],[160,8],[8,160]]){
+    const half=24,cell=.5,cote=8,datum=210;
+    const geometry=distantRelief({...worldFrame(),height:()=>datum},Math.max(x,z)+cell,false,false,half);
+    const count=geometry.index.count,first=geometry.attributes.position.count;
+    const original=geometry.attributes.position.array,saved=original.slice();
+    const ground=(a,b)=>3+.125*a-.5*b;
+    // The last chart has an odd number of authored tiles, drawn whole.
+    const terrain={cell,cote,etendue:{max:[x,z===160?z-4:z]},surface(a,b,n,c){
+      if(a>=x||b>=z||a< -x||b< -z)return null;
+      n?.set([0,1,0]);c?.set([24,75,180]);
+      return ground(a,b);
+    }};
+    const missing={...terrain,surface:(a,b)=>a===4&&b===4?null:ground(a,b)};
+    equal(joinGround(geometry,half,missing,datum),0);
+    equal(geometry.attributes.position.array,original);
+    const added=joinGround(geometry,half,terrain,datum);
+    equal(added,4*(x+z)/cell+4*half);
+    equal(geometry.index.count,count+3*added);
+    deepEqual(original,saved);
+    const {position:p,normal,tint,altitude}=geometry.attributes;
+    for(let i=first;i<p.count;i++){
+      ok(Math.abs(p.getY(i)-ground(p.getX(i),p.getZ(i)))<1e-8);
+      equal(altitude.getX(i),datum+p.getY(i));
+      equal(normal.getY(i),1);
+      equal(tint.getY(i),Math.fround(75/255));
+    }
+    let area=0;
+    for(let i=0;i<geometry.index.count;i+=3){
+      const a=geometry.index.getX(i),b=geometry.index.getX(i+1),c=geometry.index.getX(i+2);
+      const cross=(p.getZ(b)-p.getZ(a))*(p.getX(c)-p.getX(a))-(p.getX(b)-p.getX(a))*(p.getZ(c)-p.getZ(a));
+      ok(cross>0);
+      if(i>=count)area+=.5*cross;
+    }
+    ok(Math.abs(area-4*((x+cell)*(z+cell)-x*z))<.0001);
+    geometry.dispose();
+  }
+});
 
 test('the sea meets all four authored edges, even on a rectangular chart with different knot counts',()=>{
   for(const [w,d,n,half] of [[320,320,152,48],[20,12,65,24],[4,80,2,24],[180,20,255,36]]){

@@ -122,7 +122,7 @@ test('the real planetary mask keeps the home inlet and both deep-water sites con
   for(const [lat,lon] of [[0,0],[-50,-45],[-50,-75]]){
     const frame=observerFrame(lat,lon);
     if(lat!==0)ok(globalHeight(...normal(frame),'orbit')<-1000);
-    for(const epoch of [0,gameWeatherEpoch]){
+    for(const epoch of [gameWeatherEpoch,41200]){
       const {currentX,currentZ}=createSeaFlow(frame,epoch).sample(0);
       const speed=Math.hypot(currentX,currentZ);
       ok(speed>.002&&speed<1,`${lat}, ${lon} at ${epoch} s: ${speed} m/s`);

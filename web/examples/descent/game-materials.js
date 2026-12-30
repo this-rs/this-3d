@@ -4,6 +4,9 @@ import {Vector4} from 'three';
 import {deck, gravel, lime, masonry, tile, timber, waterfrontMaterial, waterfrontSpans} from './waterfront-material.js';
 import {surfaceDetailGLSL} from '../../presentation/surface-detail.js';
 import {applyScans, scansGLSL, gameScans, scanSources} from './game-scans.js';
+import {installTread} from './game-tread.js';
+import {groundField, gameFoldGLSL, gameSoilGLSL, gamePowderGLSL} from './game-ground.js';
+export {gameTread} from './game-tread.js';
 
 // A material name suggests a finish, never a replacement colour. If the
 // name is unfamiliar, scale the grain with the original roughness.
@@ -38,7 +41,7 @@ const vertex = /* glsl */`
   #endif
   vec3 echelleMatiere = max(vec3(length(axesMatiere[0]), length(axesMatiere[1]), length(axesMatiere[2])), vec3(.0001));
   vMatiereP = position * echelleMatiere + coupe;
-  vMatiereN = normal / echelleMatiere;
+  vMatiereN = objectNormal / echelleMatiere;
 `;
 
 const samples = /* glsl */`
@@ -65,22 +68,27 @@ const samples = /* glsl */`
   }
 `;
 
-const surface = scans => /* glsl */`
+const surface = (scans, terrain) => /* glsl */`
   // The pixel footprint in metres selects the scales. Measure before
   // branching so the derivatives stay valid at grazing incidence.
   vec3 p = vMatiereP;
   SurfacePixel pixel = surfacePixel(p);
   vec3 u = -dFdx(vViewPosition), v = -dFdy(vViewPosition);
+  float exposed = 1.;
+  ${terrain ? `vec4 bands;
+    vec3 receiver;
+    groundSkin(pixel,p,u,v,diffuseColor.rgb,normal,exposed,bands,receiver);` : ''}
   float couche = nadirFinition.x, force = nadirFinition.w;
   float plaques = detailWeight(pixel.span, width_plate);
-  if (plaques > 0.) {
+  float bedrock = ${scans ? '!nadirSol && couche == ' + gravel + '. ? detailWeight(pixel.span, 9.) : 0.' : '0.'};
+  if (plaques > 0. || bedrock > 0.) {
     vec2 deformation = textureGrad(nadirMatieres, vec3(veineNadir(p), ${lime}.),
       veineNadir(pixel.dx), veineNadir(pixel.dy)).br * (255./128.) - 1.;
     float voile = deformation.x;
     float ton = .85 * plaques * voile, rugosite = 0.;
     bool bois = couche == ${timber}. || couche == ${deck}.;
     bool gravier = couche == ${gravel}.;
-    float corps = detailWeight(pixel.span, bois ? width_seam : gravier ? width_gravel : width_chip);
+    float corps = exposed * detailWeight(pixel.span, bois ? width_seam : gravier ? width_gravel : width_chip);
     vec3 pente = vec3(0.);
     if (corps > 0.) {
       float pores = detailWeight(pixel.span, bois ? width_fibres : gravier ? width_grit : width_pore);
@@ -107,45 +115,79 @@ const surface = scans => /* glsl */`
     diffuseColor.rgb *= max(.08, 1. + force * ton);
     roughnessFactor = clamp(roughnessFactor + force * (.16 * rugosite - .24 * ton), 0., 1.);
   }
+  ${terrain ? `vec3 groundNormal = transpose(mat3(viewMatrix))*normal;
+    groundCover(p,p.y+datum,fwidth(p.y),pixel,normalize(vMatiereN),bands,receiver,
+                diffuseColor.rgb,groundNormal,roughnessFactor);
+    normal=mat3(viewMatrix)*groundNormal;` : ''}
 `;
 
-function shade(shader, texture, settings, scans, ground) {
+function shade(shader, texture, settings, scans, ground, terrain) {
   shader.uniforms.nadirMatieres = {value: texture};
   shader.uniforms.nadirFinition = {value: settings};
   if (scans) Object.assign(shader.uniforms, scans.uniforms, {nadirSol: {value: ground}});
+  if (terrain) Object.assign(shader.uniforms, terrain.uniforms);
   shader.vertexShader = shader.vertexShader
     .replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\n' + varyings)
     .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vertex);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <uv_pars_fragment>', '#include <uv_pars_fragment>\n' + varyings + samples + (scans ? scansGLSL : ''))
-    .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{' + surface(scans) + '}');
+    .replace('#include <uv_pars_fragment>', '#include <uv_pars_fragment>\n' + varyings + samples +
+      (scans ? scansGLSL : '') + (terrain ? (scans ? gamePowderGLSL : '') + gameFoldGLSL + gameSoilGLSL : ''))
+    .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{' + surface(scans, terrain) + '}');
 }
 
 // Entries are [material, name] pairs. Preserve identity so game rules can
 // exchange materials. Only the tiled ground accepts vertex colours, as its
 // pigments are measured from terrain and meant to show through the grain.
-export function gameMaterials(entries, {ground, latitude, longitude, images = scanSources()} = {}) {
+export function gameMaterials(entries, {ground, tread, latitude, longitude, surface, transition, images = scanSources()} = {}) {
   const installed = new Map();
-  let texture, bank;
+  let texture, bank, field;
   function install(m, name) {
+    const terrain = m === ground || m === tread?.mesh.material;
     if (!m?.isMeshStandardMaterial || installed.has(m) || m.transparent || m.opacity < 1 ||
-        m.transmission > 0 || (m.vertexColors && m !== ground) || m.alphaTest > 0 || m.emissive.getHex() ||
+        m.transmission > 0 || (m.vertexColors && !terrain) || m.alphaTest > 0 || m.emissive.getHex() ||
         Object.values(m).some(v => v?.isTexture)) return;
     const {settings, scan} = finish(name, m);
     texture ??= waterfrontMaterial();
     const scans = images && scan ? (bank ??= gameScans(images, {latitude, longitude})) : null;
+    if (terrain) field ??= groundField({latitude, longitude, surface}, true, !!scans);
     // Extend the current shader (including SceneV2 shadows), then restore it.
     const {onBeforeCompile, customProgramCacheKey} = m, key = m.customProgramCacheKey();
     installed.set(m, {onBeforeCompile, customProgramCacheKey});
     m.onBeforeCompile = (shader, renderer) => {
       onBeforeCompile.call(m, shader, renderer);
-      shade(shader, texture, settings, scans, scan === 'sol');
+      shade(shader, texture, settings, scans, scan === 'sol', terrain && field);
+      if (terrain && tread) installTread(shader, tread.chart, m !== ground, tread.tracks);
+      if (terrain && transition) {
+        Object.assign(shader.uniforms, transition);
+        shader.fragmentShader = `
+          uniform vec2 nadirEdge;
+          uniform vec3 nadirSource,nadirBeam;
+          uniform float nadirDiffuse;
+        ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
+          // Preserve local PBR and shadows underfoot. At the perimeter
+          // progressively join the atmosphere and lighting of the rings.
+          vec2 boundary=nadirEdge-abs(vMatiereP.xz);
+          float seam=1.-smoothstep(0.,min(32.,.40*min(nadirEdge.x,nadirEdge.y)),min(boundary.x,boundary.y));
+          SurfacePixel borderPixel=surfacePixel(vMatiereP);
+          float borderHeight=fwidth(vMatiereP.y);
+          // When individual grains are subpixel, the same lighting
+          // applies across the entire aerial view, including its centre.
+          seam=max(seam,smoothstep(.04,.16,borderPixel.span));
+          if(seam>0.){
+            vec3 exterior=landLight(vMatiereP,vMatiereP.y+datum,borderHeight,
+              borderPixel,normalize(vMatiereN),vColor.rgb,nadirBeam,nadirSource,nadirDiffuse);
+            outgoingLight=mix(outgoingLight,exterior,seam);
+          }
+          #include <opaque_fragment>`);
+      }
     };
-    m.customProgramCacheKey = () => key + (scans ? '/matieres-nadir/scans' : '/matieres-nadir');
+    const patch = terrain ? (tread ? (m === ground ? '/tiles' : '/tread') : '/ground') : '';
+    m.customProgramCacheKey = () => key + (scans ? '/matieres-nadir/scans' : '/matieres-nadir') + patch + (terrain && transition ? '/join' : '');
     m.needsUpdate = true;
   }
   for (const [material, name] of entries) install(material, name);
   if (ground) install(ground, 'sol');
+  if (tread) install(tread.mesh.material, 'sol');
   return () => {
     for (const [m, original] of installed) {
       Object.assign(m, original);
@@ -154,6 +196,8 @@ export function gameMaterials(entries, {ground, latitude, longitude, images = sc
     installed.clear();
     bank?.dispose();
     bank = null;
+    field?.dispose();
+    field = null;
     texture?.dispose();
     texture = null;
   };

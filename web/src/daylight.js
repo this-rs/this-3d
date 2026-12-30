@@ -1,3 +1,4 @@
+import {waveFilterGLSL} from './wind-waves.js';
 import {Color,DataTexture,LinearFilter,LinearMipmapLinearFilter,ShaderMaterial,Vector2,Vector3} from 'three';
 import {bakeTerrainLight} from './terrain-light.js';
 import {lunarGLSL} from './lunar-shader.js';
@@ -157,22 +158,7 @@ vec4 dayWaterSample(sampler2D source,vec2 offset,mat2 footprint,vec2 period) {
   vec2 inv=1./period;
   return textureGrad(source,offset*inv,footprint[0]*inv,footprint[1]*inv);
 }
-// A long grazing footprint smears the surface across the short axis if
-// reduced to one isotropic mip. Integrate both halves of the longer axis,
-// including the projected change in texture scale of each component.
-vec4 dayWaterWaves(sampler2D source,vec2 offset,mat2 footprint,vec2 period) {
-  vec2 inv=1./period,uv=offset*inv;
-  vec2 dx=footprint[0]*inv,dy=footprint[1]*inv;
-  float x2=dot(dx,dx),y2=dot(dy,dy);
-  float lo=min(x2,y2),hi=max(x2,y2);
-  if(hi<=1.21*lo)return textureGrad(source,uv,dx,dy);
-  // Join the isotropic case continuously when the longer axis switches.
-  float split=lo>0.?.5*smoothstep(1.21*lo,4.*lo,hi):.5;
-  vec2 major=y2>x2?dy:dx,minor=y2>x2?dx:dy;
-  vec2 halfStep=.5*split*major;
-  major*=1.-split;
-  return .5*(textureGrad(source,uv-halfStep,major,minor)+textureGrad(source,uv+halfStep,major,minor));
-}
+${waveFilterGLSL}
 // A submerged diffuse bed seen through a flat dielectric interface.
 // Snell's law limits the in-water path even for a grazing view from air.
 vec3 daySubmerged(vec3 bed,vec3 scatter,vec3 absorption,float depth,float cosine) {

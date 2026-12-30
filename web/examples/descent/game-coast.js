@@ -53,3 +53,76 @@ export function coastalWater(effects,id){
   });
   return water;
 }
+
+// Games display whole tiles even at the ends of odd-sized charts.
+// Stitch only complete beds and keep worker buffers intact for replay.
+export function joinGround(geometry,half,terrain,datum){
+  const {cell,cote,etendue,surface}=terrain;
+  if(!(cell>0&&cote>0&&etendue&&surface))return 0;
+  const [x,z]=etendue.max.map(m=>Math.ceil(m/cote)*cote);
+  const nx=2*x/cell,nz=2*z/cell,inner=2*(nx+nz),added=inner+4*half;
+  if(inner>4096||![nx,nz].every(n=>Number.isInteger(n)&&n>0))return 0;
+  for(let j=-z;j<z;j+=cote)for(let i=-x;i<x;i+=cote)
+    if(!Number.isFinite(surface(i+.5*cote,j+.5*cote)))return 0;
+
+  const stride=2*half+1,corner=half/2*(stride+1);
+  const first=geometry.attributes.position.count;
+  const guard=Math.abs(geometry.attributes.position.getX(corner));
+  if(guard<=Math.max(x,z))return 0;
+  const normal=new Float32Array(3),colour=new Uint8Array(3);
+  // A positive boundary belongs to the first absent tile. Probe just
+  // inside it while retaining the exact mesh coordinates.
+  const right=x*(1-Number.EPSILON),bottom=z*(1-Number.EPSILON);
+  const attributes={};
+  for(const [name,{itemSize,array}] of Object.entries(geometry.attributes)){
+    const extended=new Float32Array(array.length+inner*itemSize);
+    extended.set(array);
+    attributes[name]=new BufferAttribute(extended,itemSize);
+  }
+  const {position,altitude,normal:slope,tint}=attributes;
+  function adapt(id,u,v,blend,gap){
+    const y=surface(Math.min(right,x*u),Math.min(bottom,z*v),normal,colour,0);
+    if(!Number.isFinite(y))return false;
+    const mix=(a,b)=>a+blend*(b-a);
+    position.setXYZ(id,mix(u*(x+gap),position.getX(id)),mix(y,position.getY(id)),mix(v*(z+gap),position.getZ(id)));
+    altitude.setX(id,mix(Math.max(0,datum+y),altitude.getX(id)));
+    for(let k=0;k<3;k++){
+      slope.array[3*id+k]=mix(normal[k],slope.array[3*id+k]);
+      tint.array[3*id+k]=mix(colour[k]/255,tint.array[3*id+k]);
+    }
+    return true;
+  }
+  // Bring the first ring to within one cell of the rectangle without
+  // moving its folded outer edge or any subsequent coarser rings.
+  for(let j=1-half;j<half;j++)for(let i=1-half;i<half;i++){
+    const r=Math.max(Math.abs(i),Math.abs(j));
+    if(r<half/2)continue;
+    const t=2*r/half-1,w=t*t*(3-2*t);
+    if(!adapt((j+half)*stride+i+half,i/r,j/r,w,cell+t*guard))return 0;
+  }
+  const old=geometry.index.array,indices=new Uint32Array(old.length+3*added);
+  indices.set(old);
+  let head=old.length,start=0;
+  for(let side=0;side<4;side++){
+    const n=side%2?nx:nz;
+    for(let i=0;i<n;i++){
+      const t=2*i/n-1;
+      const u=side===0?-1:side===1?t:side===2?1:-t;
+      const v=side===0?t:side===1?1:side===2?-t:-1;
+      if(!adapt(first+start+i,u,v,0,0))return 0;
+    }
+    // Merge the two ordered lists of edge midpoints on this side.
+    let a=first+start,b=edge(half,side*half,stride,corner);
+    for(let i=0,j=0;i<n||j<half;){
+      const outside=(2*j+1)*n<=(2*i+1)*half;
+      const c=outside?edge(half,side*half+(++j),stride,corner):first+(start+(++i))%inner;
+      indices[head++]=a;indices[head++]=b;indices[head++]=c;
+      if(outside)b=c;else a=c;
+    }
+    start+=n;
+  }
+  for(const [name,attribute] of Object.entries(attributes))geometry.setAttribute(name,attribute);
+  geometry.setIndex(new BufferAttribute(indices,1));
+  geometry.boundingBox=geometry.boundingSphere=null;
+  return added;
+}

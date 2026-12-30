@@ -63,10 +63,24 @@ export function sampleWater(waves, rates, width, length, n, x, z, flow) {
   const a = u - i, b = v - j;
   let height = 0, verticalVelocity = 0, nx = 0, ny = 0, nz = 0;
   const east = flow?.currentX ?? 0, south = flow?.currentZ ?? 0;
-  let currentX = east, currentZ = south;
+  let currentX = east, currentZ = south, driftX = east, driftZ = south;
   function corner(ix, iz, weight) {
     if (weight === 0) return;
     const px = ix * stepX - width / 2, pz = iz * stepZ - length / 2;
+    if (flow?.surf) {
+      // The exact same three displaced vertices support the body and
+      // the depth pass. The sampling footprint never depends on the eye.
+      const s = flow.surf.vertex(ix, iz, px, pz, flow.time);
+      height += weight * s.wave;
+      verticalVelocity += weight * s.vertical;
+      currentX += weight * (s.currentX - east);
+      currentZ += weight * (s.currentZ - south);
+      driftX += weight * (s.driftX - east);
+      driftZ += weight * (s.driftZ - south);
+      const n = weight / Math.hypot(s.slopeX, 1, s.slopeZ);
+      nx -= n * s.slopeX; ny += n; nz -= n * s.slopeZ;
+      return;
+    }
     let dx = 0, dz = 0;
     for (let k = 0; k < waves.length; k++) {
       const w = waves[k];
@@ -104,5 +118,5 @@ export function sampleWater(waves, rates, width, length, n, x, z, flow) {
   // A finite time can still overflow when multiplied by a wave's frequency.
   if (!Number.isFinite(height)) return null;
   const s = Math.hypot(nx, ny, nz);
-  return {height, verticalVelocity, currentX, currentZ, driftX: east, driftZ: south, normal: [nx / s, ny / s, nz / s]};
+  return {height, verticalVelocity, currentX, currentZ, driftX, driftZ, normal: [nx / s, ny / s, nz / s]};
 }

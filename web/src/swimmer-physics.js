@@ -71,7 +71,7 @@ export function createSwimmerPhysics({mass=73,density=1000,gravity=9.81}={}) {
     }
   }
 
-  function tick(floor,wave,sx,sz,effort,speed,distance,loads,carried) {
+  function tick(floor,wave,sx,sz,effort,speed,distance,loads,carried,carrier) {
     const depth=wave-floor,swim=smooth(.94,1.49,depth);
     if(depth<=.02){
       planted=true;
@@ -98,14 +98,16 @@ export function createSwimmerPhysics({mass=73,density=1000,gravity=9.81}={}) {
     // Only the water lifted clear of the lake is carried by the body.
     const weight=(mass+carried)*gravity;
     const addedMass=carried+(loads?.24*density*displacedVolume:0);
-    velocity+=dt*(buoyancy+drag+propulsion-weight)/(mass+addedMass);
-    base+=velocity*dt;
-    // A planted foot continues down the bank while it still bears weight.
-    // Release it once the water can support the body or the legs fold up.
-    planted=base<=floor||(planted&&swim<1&&velocity<=0&&buoyancy<weight);
-    if(planted){
-      base=floor;
-      velocity=Math.max(0,velocity);
+    if(!carrier){
+      velocity+=dt*(buoyancy+drag+propulsion-weight)/(mass+addedMass);
+      base+=velocity*dt;
+      // A planted foot continues down the bank while it still bears weight.
+      // Release it once the water can support the body or the legs fold up.
+      planted=base<=floor||(planted&&swim<1&&velocity<=0&&buoyancy<weight);
+      if(planted){
+        base=floor;
+        velocity=Math.max(0,velocity);
+      }
     }
     const reaction=planted?clamp(1-(buoyancy+drag+propulsion)/weight,0,1):0;
     support+=(reaction-support)*(1-Math.exp(-dt*12));
@@ -119,20 +121,25 @@ export function createSwimmerPhysics({mass=73,density=1000,gravity=9.81}={}) {
     roll+=rollRate*dt;
   }
 
-  function update({elapsed,floor,speed=0,distance=0,dive=0,wave=0,slopeX=0,slopeZ=0,yaw=0,loads,carried=0}) {
-    if(![elapsed,floor,speed,distance,dive,wave,slopeX,slopeZ,yaw,carried].every(Number.isFinite))
+  // An external collision controller may own heave as well as horizontal
+  // translation. It supplies the resolved foot origin and vertical speed
+  // in the same frame as the surface. Keep solving pitch and roll here.
+  function update({elapsed,floor,speed=0,distance=0,dive=0,wave=0,slopeX=0,slopeZ=0,yaw=0,loads,carried=0,body:carrier}) {
+    if(![elapsed,floor,speed,distance,dive,wave,slopeX,slopeZ,yaw,carried].every(Number.isFinite)||
+      (carrier!==undefined&&(!Number.isFinite(carrier?.base)||!Number.isFinite(carrier?.velocity)||typeof carrier?.grounded!=='boolean')))
       throw new RangeError('Invalid swimmer sample');
     const depth=Math.max(0,wave-floor),swim=smooth(.94,1.49,depth);
     const s=Math.sin(yaw),c=Math.cos(yaw);
     const sx=clamp(c*slopeX-s*slopeZ,-.6,.6),sz=clamp(-s*slopeX-c*slopeZ,-.6,.6);
-    const current={elapsed,floor,wave,sx,sz,speed,distance};
-    if(!previous||elapsed<previous.elapsed||elapsed-previous.elapsed>10||
+    const current={elapsed,floor,wave,sx,sz,speed,distance,carrier:carrier&&{...carrier}};
+    if(!previous||!!previous.carrier!==!!carrier||elapsed<previous.elapsed||elapsed-previous.elapsed>10||
        (elapsed===previous.elapsed&&floor!==previous.floor)){
       // A seek begins at hydrostatic rest or on a load-bearing bottom.
       reset();
-      base=floor;
+      base=carrier?carrier.base:floor;
+      if(carrier)velocity=carrier.velocity;
       if(depth>.02) {
-        if(depth>1) {
+        if(!carrier&&depth>1) {
           let low=Math.max(floor,wave-2),high=wave;
           for(let i=0;i<20;i++) {
             base=(low+high)*.5;
@@ -144,26 +151,36 @@ export function createSwimmerPhysics({mass=73,density=1000,gravity=9.81}={}) {
         }
         forces(wave,sx,sz,swim);
       }
-      support=base===floor?clamp(1-buoyancy/(mass*gravity),0,1):0;
+      support=(carrier?carrier.grounded:base===floor)?clamp(1-buoyancy/(mass*gravity),0,1):0;
     } else {
       const duration=elapsed-previous.elapsed;
       const steps=Math.floor((carry+duration)/dt+1e-8);
       for(let i=1;i<=steps;i++){
         const f=clamp((i*dt-carry)/duration,0,1);
         const at=k=>previous[k]+(current[k]-previous[k])*f;
-        tick(at('floor'),at('wave'),at('sx'),at('sz'),clamp(dive,-1,1),at('speed'),at('distance'),loads,Math.max(0,carried));
+        if(carrier){
+          const a=previous.carrier;
+          base=a.base+(carrier.base-a.base)*f;
+          velocity=a.velocity+(carrier.velocity-a.velocity)*f;
+          planted=carrier.grounded;
+        }
+        tick(at('floor'),at('wave'),at('sx'),at('sz'),clamp(dive,-1,1),at('speed'),at('distance'),loads,Math.max(0,carried),carrier);
       }
       carry=Math.max(0,carry+duration-steps*dt);
     }
     previous=current;
     // At wading depth the feet follow the supporting triangles. Letting
     // gravity catch up with a descending bank would leave them in the air.
-    if(planted||base<=floor+1e-9||swim===0){base=floor;velocity=0;}
-    planted=base===floor;
+    if(carrier){
+      base=carrier.base;velocity=carrier.velocity;planted=carrier.grounded;
+    }else{
+      if(planted||base<=floor+1e-9||swim===0){base=floor;velocity=0;}
+      planted=base===floor;
+    }
     const submersion=Math.max(0,wave-base-1.42);
     return {base,depth,wet:depth>.02,swimming:depth>=1.3,swim,
       dive:smooth(.025,.52,submersion),submersion,pitch,roll,velocity,
-      displacedVolume,buoyancy,drag,grounded:base===floor,support,
+      displacedVolume,buoyancy,drag,grounded:planted,support,
       emerge:swim*smooth(.07,.46,velocity)*(1-smooth(.16,.88,submersion))};
   }
   return {update,reset};

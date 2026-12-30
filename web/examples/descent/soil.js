@@ -16,11 +16,14 @@ export function tile(bytes,n) {
 // Four channels of independent, tileable information. The rocky substrate
 // is lit once from the same azimuth as the scene. B stores short grass
 // and dead stems between live tufts. A stores the relief for the normal.
-export function substrate(region=0) {
-  const n=1024,mask=n-1;
+export function substrate(region=0,n=1024) {
+  // Smaller game atlases keep stone/fibre density and retire frequencies
+  // that cannot be sampled. The full explorer retains all five bands.
+  if(![256,512,1024].includes(n))throw new RangeError('Unsupported substrate size');
+  const mask=n-1,area=(n/1024)**2;
   let seed=480169^region;
   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const relief=noise(n,2,[28,56,112,224,448],4665^region);
+  const relief=noise(n,2,[28,56,112,224,448].filter(b=>b<n/2),4665^region);
   const tint=new Float32Array(n*n);
   const mineral=new Float32Array(n*n);
   const stems=new Float32Array(n*n);
@@ -32,7 +35,7 @@ export function substrate(region=0) {
   }
   // Patchy gravel. Each clast has an elliptical footprint cut by two
   // fracture planes, a separate pigment and a partially buried rim.
-  for(let group=0;group<2100;group++) {
+  for(let group=0;group<2100*area;group++) {
     const x0=rand()*n,z0=rand()*n,spread=rand()*42+9;
     for(let stone=0;stone<17;stone++) {
       const x=x0+(rand()-.5)*spread,z=z0+(rand()-.5)*spread;
@@ -53,13 +56,13 @@ export function substrate(region=0) {
       }
     }
   }
-  for(let i=0;i<155000;i++) {
+  for(let i=0;i<155000*area;i++) {
     const x=n*rand(),z=n*rand(),a=rand()*6.2832+.32*Math.sin(.012*x);
     const u=Math.cos(a),v=Math.sin(a),l=3+rand()*12,light=.8*rand()-.30;
     for(let j=0;j<l;j++){
       const k=at(Math.floor(x+j*u),Math.floor(z+j*v+.008*j*j));
       stems[k]=.26*stems[k]+light;
-      if(i<5800) {
+      if(i<5800*area) {
         relief[k]+=.24;
         tint[k]=light;
         mineral[k]=-.86;

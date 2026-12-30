@@ -5,10 +5,15 @@ import {BackSide,BoxGeometry,Color,CubeCamera,HalfFloatType,LinearMipmapLinearFi
   Scene,ShaderMaterial,Vector2,Vector3,Vector4,WebGLCubeRenderTarget,WebGLRenderTarget} from 'three';
 import {daylightGLSL} from '../../src/daylight.js';
 import {lightSpectrum} from '../../src/light-spectrum.js';
-import {atmosphere,cloudDetail,weatherField,weatherGLSL} from './weather.js';
+import {atmosphere,cloudCeiling,cloudDetail,weatherField,weatherGLSL} from './weather.js';
 import {createCloudColumns} from './software-clouds.js';
 import {radius} from './site.js';
+import {worldFrame} from './world.js';
+import {createSnowfall} from './snowfall.js';
+import {precipitationAt,precipitationChart,beamObscuration} from './precipitation.js';
+import {surfaceWater,setSurfaceStocks,snowDepth,retainedSnow} from './surface-water.js';
 import {gameWeatherEpoch} from './sea-flow.js';
+export {firstSea,seaSpecification,seaStateFor} from '../../src/ocean.js';
 export {connectSeaFlow,seaWindDirection} from './sea-flow.js';
 
 export const panoramaGLSL=/* glsl */`
@@ -140,10 +145,45 @@ export function beamTransmission(columns,basis,ray,seconds,x=0,z=0){
   return Math.exp(-.00155*condensate/Math.max(.05,ray.y));
 }
 
-export function createGameSky(renderer,basis){
+export function createGameSky(renderer,basis,site={}){
+  const degrees=180/Math.PI;
+  const origin=worldFrame(site.latitude??Math.atan2(-basis[5],Math.hypot(basis[3],basis[4]))*degrees,
+    site.longitude??Math.atan2(basis[3],basis[4])*degrees);
+  const landing=Math.max(0,origin.height(0,0));
   const axes=new Matrix3().fromArray(basis),air=atmosphere();
   const weather=weatherField(),cloudDensity=cloudDetail();
   const columns=createCloudColumns({weather,cloudDensity});
+  // Ground stocks are integrated at the surface even when the camera
+  // is airborne. Reuse the explorer's cloud samples and receiver clock.
+  const surface={rainFilm:{value:new Vector3()},frostFilm:{value:new Vector3()},
+    freshSnow:{value:new Vector2()},groundSun:{value:new Vector3()}};
+  const column=t=>precipitationAt(columns,basis,0,0,landing,t);
+  const receiver=surfaceWater(column);
+  let deposit;
+  surface.pack=surface.accumulation=0;
+  const front=precipitationChart(columns,basis),shade={value:0};
+  let flakes;
+  function precipitation(scene,camera,seconds,width,height,underwater,ground){
+    const {x,y,z}=camera.position;
+    const time=gameWeatherEpoch+seconds,altitude=landing+y;
+    if(underwater||altitude>=cloudCeiling){
+      if(flakes)flakes.mesh.visible=false;
+      return null;
+    }
+    const floor=ground?.(x,z)??0;
+    const fall=front.update(x,z,landing+(y-floor<7?floor:y),time);
+    const rate=fall.rain+fall.snow+fall.hail;
+    if(rate>0&&!flakes){
+      flakes=createSnowfall({sun:surface.groundSun.value,seed:origin.seed,dayObscuration:shade});
+      scene.add(flakes.mesh);
+    }
+    if(flakes){
+      shade.value=beamObscuration(front.showers,(fall.base??5300)-altitude,surface.groundSun.value);
+      flakes.setScene(null,width,height);
+      flakes.update(time,rate,.5*height*camera.projectionMatrix.elements[5],fall);
+    }
+    return fall;
+  }
   const hdr=renderer.extensions.has('EXT_color_buffer_float');
   const height=hdr?192:128;
   const target=new WebGLRenderTarget(4*height,height,{depthBuffer:false,
@@ -167,6 +207,16 @@ export function createGameSky(renderer,basis){
   let stamp,transmission=1,requested=height;
   function update(sky,seconds){
     const time=gameWeatherEpoch+seconds;
+    surface.groundSun.value.fromArray(sky.sun);
+    const ground=receiver.update(time,sky.sun[1]);
+    setSurfaceStocks(surface,ground,landing);
+    surface.pack=snowDepth(ground.soil.snow,ground.temperature);
+    if(deposit&&time>deposit.time){
+      surface.accumulation+=time-deposit.time>120?
+        retainedSnow(column,deposit.time,time,sky.sun[1]):
+        snowDepth(Math.max(0,ground.soil.snow-deposit.snow),ground.temperature);
+    }
+    deposit={time,snow:ground.soil.snow};
     const sun=u.sun.value;
     // The panorama follows the simulation, including pauses and jumps.
     // A turn of the player's head never requires a second volume pass.
@@ -204,7 +254,8 @@ export function createGameSky(renderer,basis){
     stamp=undefined;
     return true;
   }
-  return {update,setHeight,density:cloudDensity,texture:target.texture,get transmission(){return transmission;},dispose(){
+  return {update,setHeight,surface,precipitation,density:cloudDensity,texture:target.texture,get transmission(){return transmission;},dispose(){
+    flakes?.mesh.removeFromParent();flakes?.dispose();
     sheet.geometry.dispose();sheet.material.dispose();weather.dispose();cloudDensity.dispose();target.dispose();
   }};
 }

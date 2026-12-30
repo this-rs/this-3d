@@ -4,8 +4,7 @@ import {createCloudField} from './software-clouds.js';
 import {createSoftwareBiome} from './software-biome.js';
 import {drawDiscs,initialSun} from './software-light.js';
 import {projectSun} from '../../src/solar-position.js';
-import {oceanSpectrum} from '../../src/ocean.js';
-import {createSeaFlow} from './sea-flow.js';
+import {createSeaFlow,siteSpectrum} from './sea-flow.js';
 import {oceanGrid} from './ocean-grid.js';
 import {smooth} from '../../presentation/planet-rings.js';
 
@@ -62,7 +61,7 @@ export function groundRenderer(clouds=createCloudField()){
     }
     if(state!==view.sea){
       state=view.sea;
-      spectrum=state&&state!=='lake'?oceanSpectrum(state,flow??=createSeaFlow(frame.basis)):null;
+      spectrum=state&&state!=='lake'?siteSpectrum(frame,state,flow??=createSeaFlow(frame.basis)):null;
     }
     if(spectrum)flow.setWeather(view.waveTime??0,time);
     const drift=spectrum?flow.sample(view.waveTime??0):null;

@@ -4,6 +4,14 @@ import {planetKernel} from './planet-kernel.js';
 import {selectRings,smooth} from '../../presentation/planet-rings.js';
 import {radius} from './planet-cell.js';
 
+// The same regional stream seeds the forest and the wind spectrum.
+export function habitatSeed(origin){
+  if(origin.home)return 0;
+  const [x,y,z]=origin.basis.slice(3,6),dm=k=>Math.round(k*radius*10);
+  const seed=Math.imul(dm(x),73856093)^Math.imul(dm(y),19349663)^Math.imul(dm(z),83492791);
+  return Math.imul(seed^(seed>>>16),2246822507)||1;
+}
+
 export const duration=22; // seconds
 export const fov=54; // vertical degrees in landscape
 // The whole planet stays in frame in portrait. On the widest screens the

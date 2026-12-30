@@ -3,6 +3,7 @@ import {
   Frustum, InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
 import {breakerLags,driftRatio,packetCurve} from './ocean.js';
+import {surfGLSL} from './surf.js';
 import {gameGlintGLSL} from './water-optics.js';
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
 import {meshesOf, wholeOf} from './scene-assets.js';
@@ -278,9 +279,9 @@ function reflectedSky(source) {
 // water passes without resampling the waves or changing any triangle
 // seen by contacts, the renderer or reflections. PlaneGeometry stores
 // consecutive cells in rows along local X, with Z increasing by row.
-function waterRows(geometry, waves) {
+function waterRows(geometry, waves, envelope = 0) {
   const {width, height, widthSegments: n} = geometry.parameters;
-  const crest = waves.reduce((sum, q) => sum + Math.abs(q[2]), 0);
+  const crest = Math.max(envelope, waves.reduce((sum, q) => sum + Math.abs(q[2]), 0));
   const index = geometry.index.setUsage(DynamicDrawUsage), source = index.array.slice();
   const cuts = new Int32Array(n * 2).fill(-1), clip = new Matrix4(), frustum = new Frustum();
   return (camera, frame) => {
@@ -356,13 +357,15 @@ function water(spec, {shared}) {
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
   // Physics may take several steps per frame, with many contacts at each
   // step. Keep a single set of scratch phases separate from the uniforms.
-  let scratch, sampledAt, clipRows, flow, displayed, predicted;
+  let scratch, sampledAt, clipRows, flow, displayed, predicted, surf;
   function advance(target, t) {
     const state = flow?.(t);
+    if (surf && target !== uniforms.uWaves.value) return {...state, surf, time: t};
     for (let k = 0; k < waves.length; k++) {
       const q = target[k], shift = state ? q.x * state.offsetX + q.y * state.offsetZ : 0;
       q.w = (waves[k][3] + t * rates[k] - shift) % (2 * Math.PI);
     }
+    if (surf) return {...state, surf, time: t};
     if (!uniforms.uSeaPackets.value) return state;
     const dx = drift * windChart.x, dz = drift * windChart.y;
     const parcel = new Vector4(state.offsetX + t * dx, state.offsetZ + t * dz,
@@ -371,11 +374,15 @@ function water(spec, {shared}) {
   }
   function display(t) {
     displayed = advance(uniforms.uWaves.value, t);
+    if (surf) uniforms.oceanChart.value.set(...surf.axis, displayed.offsetX, displayed.offsetZ);
     if (displayed?.parcel) uniforms.uSeaParcel.value.copy(displayed.parcel);
     uniforms.uWaterFlow.value.set(displayed?.offsetX ?? 0, displayed?.offsetZ ?? 0,
       displayed?.currentX ?? 0, displayed?.currentZ ?? 0);
   }
   const vertex = `${seaCurveGLSL}
+    #ifdef NADIR_SEA
+      ${surfGLSL}
+    #endif
     uniform vec4 uSeaCurve[${waves.length}];
     uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
     #ifdef FX_WATER_LIGHT
@@ -395,6 +402,15 @@ function water(spec, {shared}) {
         vSeaOrbit = vec2(0.);
         vWaterWind = mat3(modelMatrix) * vec3(uWaterWind.x, 0., uWaterWind.y);
       #endif
+      #ifdef NADIR_SEA
+        vec3 history; vec2 orbit; vec4 bed; float loss;
+        vec4 wave = surfWave(position.xz, surfChart.z, history, orbit, bed, loss);
+        vHigh = wave.z;
+        slope = -wave.xy;
+        #ifdef FX_WATER_LIGHT
+          vWaterField.xy = position.xz;
+        #endif
+      #else
       for (int k = 0; k < ${waves.length}; k++) {
         vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w;
         vec2 gradient = q.xy;
@@ -407,6 +423,7 @@ function water(spec, {shared}) {
           vSeaOrbit += (tangent / freq) * vec2(dot(gradient, uWaterWind.xy), dot(gradient, vec2(-uWaterWind.y, uWaterWind.x)));
         #endif
       }
+      #endif
       vUp = normalize(mat3(modelMatrix) * vec3(-slope.x, 1., -slope.y));
       vWorld = (modelMatrix * vec4(position.x, position.y + vHigh, position.z, 1.)).xyz;
       gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
@@ -426,15 +443,36 @@ function water(spec, {shared}) {
     update(t, {camera, cullWater}) {
       time.value = t;
       display(t);
-      if (cullWater && segments >= 32) clipRows ??= waterRows(g, waves);
+      if (cullWater && segments >= 32) clipRows ??= waterRows(g, waves, surf ? 2 * surf.height : 0);
       clipRows?.(cullWater ? camera : null, handle.matrixWorld);
     },
     setWake(texture, x, z, span) {
       uniforms.uWaterWake.value = texture;
       uniforms.uWaterPatch.value.set(x, z, texture ? 1 / span : 0);
     },
-    setFlow(field, packets) {
+    setFlow(field, packets, sea) {
       flow = field;
+      if (surf !== sea) {
+        surf = sea;
+        clipRows?.(null);
+        clipRows = null;
+        for (const mat of [first, over, alone]) {
+          if (surf) mat.defines.NADIR_SEA = 1;
+          else delete mat.defines.NADIR_SEA;
+          mat.needsUpdate = true;
+        }
+        // All passes share the exact same chart, phase and solver field.
+        if (surf) {
+          const coast = surf.coast;
+          Object.assign(uniforms, {
+            seconds: time, oceanParams: {value: new Vector4(...surf.params)},
+            oceanChart: {value: new Vector4()}, surfWind: {value: surf.field},
+            surfChart: {value: new Vector4(coast ? 1/coast.width : 0, coast ? 1/coast.length : 0, surf.span, surf.height)},
+            surfBed: {value: surf.bed ?? null}, surfResponse: {value: surf.response ?? null},
+          });
+          for (const mat of [over, alone]) Object.assign(mat.uniforms, uniforms);
+        }
+      }
       uniforms.uSeaPackets.value = !!field && packets;
       sampledAt = undefined;
       display(time.value);
@@ -658,9 +696,9 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
         throw new TypeError('Expected a DataTexture with a finite wake chart or null');
       waterById.get(id)?.setWake(texture, x, z, span);
     },
-    setWaterFlow(id, field, packets = false) {
+    setWaterFlow(id, field, packets = false, surf) {
       if (field !== null && typeof field !== 'function') throw new TypeError('Expected water flow function or null');
-      waterById.get(id)?.setFlow(field, packets);
+      waterById.get(id)?.setFlow(field, packets, surf);
     },
     sampleWaterAt(id, x, z, seconds) {
       const item = waterById.get(id);

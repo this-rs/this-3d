@@ -24,10 +24,11 @@ vec3 seaChop(vec2 p,float span,float t){
   // The short fetch is broken up by advected gusts. A band has an
   // envelope of its own to keep the fine crests from forming a grating.
   if(span>=6.5)return vec3(0.);
-  vec2 q=(p-vec2(2.8,.18)*t)*.18;
+  vec2 q=p-vec2(2.8,.18)*t;
   mat2 shear=mat2(.6895,.7243,-.7243,.6895);
-  vec2 gust=vec2(seaNoise(q),seaNoise(.61*shear*q+23.))-.5;
-  p+=1.45*gust;
+  vec2 fetch=vec2(seaNoise(.028*q),seaNoise(.036*shear*q+9.))-.5;
+  vec2 gust=vec2(seaNoise(.128*q),seaNoise(.097*shear*q+23.))-.5;
+  p+=5.6*fetch+1.25*gust;
   vec3 slopes=.039*seaBand(p,span,t,vec4(.49,.65,.82,1.02),vec4(.39,-.24,-.91,.73),vec4(.62,2.1,5.84,3.9))
        + .032*seaBand(p,span,t,vec4(1.13,1.45,1.93,2.41),vec4(-.63,.19,.51,-1.07),vec4(1.7,4.32,.08,5.68))
        + .024*seaBand(p,span,t,vec4(2.87,3.41,4.2,5.54),vec4(.63,-.43,.04,1.23),vec4(3.21,.19,4.8,1.64));
@@ -40,7 +41,10 @@ vec3 seaChop(vec2 p,float span,float t){
 vec2 seaFoam(vec2 p,float span,float t,float k,vec4 compression,vec2 tilt){
   vec4 birth=smoothstep(.08,.247,compression);
   float lip=birth.x*smoothstep(-.11,.15,tilt.x+.28*(compression.x-compression.y));
-  float trail=max(.78*birth.y,max(.49*birth.z,.24*birth.w));
+  // Air left behind a breaker spreads rather than sticking to the
+  // next parallel crest. Approximate a decaying mass by a weighted
+  // sum of the three deposition intervals.
+  float trail=1.-(1.-.72*birth.y)*(1.-.52*birth.z)*(1.-.28*birth.w);
   float gas=max(birth.x,trail);
   if(gas<.001)return vec2(0.);
   // Breakers outrun the water. Wind stretches the surviving bubbles
@@ -50,19 +54,22 @@ vec2 seaFoam(vec2 p,float span,float t,float k,vec4 compression,vec2 tilt){
   vec2 curl=vec2(seaNoise(q*.23+vec2(.02,-.09)*t),seaNoise(q.yx*.29+vec2(.14,.03)*t))-.5;
   q+=2.65*curl;
   mat2 rotate=mat2(.8,.6,-.6,.8);
-  vec2 folds=vec2(seaNoise(rotate*q*.86),seaNoise(rotate*q.yx*1.13+13.))-.5;
+  vec2 folds=span<1.7?vec2(seaNoise(rotate*q*.86),seaNoise(rotate*q.yx*1.13+13.))-.5:vec2(0.);
   q+=.78*folds;
   // The two directions are sampled independently. Interpolating
   // coordinates instead would make the pattern slide faster and faster
   // as the camera moves away from the origin of the chart.
   float broad=dot(curl,vec2(.65,-.69));
   float roll=dot(folds,vec2(.61,.46))*(1.-smoothstep(.65,1.7,span));
-  float wind=seaNoise(rotate*(q*vec2(.61,3.54)))-.5;
-  float comb=seaNoise(rotate*(q*vec2(3.48,.81)))-.5;
-  float thread=mix(wind,comb,lip)*(1.-smoothstep(.18,.73,span));
-  float lace=(seaNoise(q*6.41+4.8*folds)-.5)*(1.-smoothstep(.059,.25,span));
-  float pore=(seaNoise(rotate*q*23.9)-.5)*(1.-smoothstep(.017,.086,span));
-  float grain=(seaNoise(q*91.)-.5)*(1.-smoothstep(.004,.023,span));
+  float thread=0.;
+  if(span<.73){
+    float wind=seaNoise(rotate*(q*vec2(.61,3.54)))-.5;
+    float comb=seaNoise(rotate*(q*vec2(3.48,.81)))-.5;
+    thread=mix(wind,comb,lip)*(1.-smoothstep(.18,.73,span));
+  }
+  float lace=span<.25?(seaNoise(q*6.41+4.8*folds)-.5)*(1.-smoothstep(.059,.25,span)):0.;
+  float pore=span<.086?(seaNoise(rotate*q*23.9)-.5)*(1.-smoothstep(.017,.086,span)):0.;
+  float grain=span<.023?(seaNoise(q*91.)-.5)*(1.-smoothstep(.004,.023,span)):0.;
   float tear=roll+.69*thread+.45*lace+.26*pore+.13*grain;
   // Fine seams of air surround open holes in the sheet. Use an area
   // average as each seam becomes smaller than the projected pixel.
@@ -76,7 +83,9 @@ vec2 seaFoam(vec2 p,float span,float t,float k,vec4 compression,vec2 tilt){
   float threads=(.06+.45*seams+.35*smoothstep(.04,.44,coverage))*
                 clamp(.61+.72*fizz+.57*broad,0.,1.);
   float foam=fresh+(1.-fresh)*max(.54*birth.x,trail)*threads;
-  float unresolved=.33*lip+.052*birth.x+.115*trail;
+  float eddy=seaNoise(rotate*q*.052+curl*.37)-.5;
+  float unresolved=(.33*lip+.052*birth.x+.115*trail)
+                  *clamp(1.+.87*eddy+.58*broad,.37,1.55);
   float opacity=mix(foam,unresolved,smoothstep(.52,2.4,span));
   return vec2(opacity,gas*clamp(.46+.76*broad+.32*roll+.28*thread,0.,1.));
 }

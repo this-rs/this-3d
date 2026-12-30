@@ -3,7 +3,8 @@ import {equal,ok,throws} from 'node:assert/strict';
 import {worldFrame} from '../examples/descent/world.js';
 import {lunarSky} from '../src/lunar-sky.js';
 import {createGameSky,createSkyProbe} from '../examples/descent/game-sky.js';
-import {Color,PerspectiveCamera,WebGLCoordinateSystem} from 'three';
+import {Color,MeshStandardMaterial,Scene,PerspectiveCamera,WebGLCoordinateSystem} from 'three';
+import {gameTread} from '../examples/descent/game-tread.js';
 import {distantRelief,gameMeadow} from '../examples/descent/game-landscape.js';
 
 test('a game and the explorer share lunar cloud cover, even after seeking or pausing',()=>{
@@ -20,14 +21,14 @@ test('a game and the explorer share lunar cloud cover, even after seeking or pau
   };
   const air=createGameSky(renderer,basis);
   try{
-    equal(air.update(sky,0),true);
+    equal(air.update(sky,41200),true);
     equal(target,'game');
-    equal(air.update(sky,0),false);
+    equal(air.update(sky,41200),false);
     ok(air.transmission>.9);
     equal(frame,1);
-    equal(air.update(sky,-41200),true);
+    equal(air.update(sky,0),true);
     ok(air.transmission<.1);
-    equal(air.update(lunarSky(1,15,basis),-41200),true);
+    equal(air.update(lunarSky(1,15,basis),0),true);
     equal(frame,3);
     fail=true;
     throws(()=>air.update(sky,600),/device lost/);
@@ -140,4 +141,56 @@ test('the meadow uses actual local tile heights and leaves missing cells empty',
     }
     ok(count>50);
   }finally{meadow.dispose();}
+});
+
+test('the game receives precipitation and snow from the same Nadir column',t=>{
+  const site=worldFrame(31,20),sky=lunarSky(1,11,site.basis);
+  const scene=new Scene(),camera=new PerspectiveCamera();
+  camera.position.set(0,2,0);
+  const air=createGameSky({extensions:{has:()=>false},getRenderTarget(){},setRenderTarget(){},render(){}},
+    site.basis,{latitude:31,longitude:20});
+  t.after(()=>air.dispose());
+  air.update(sky,0);
+  const rain=()=>air.precipitation(scene,camera,0,640,360,false);
+  const fall=rain(),surface=air.surface;
+  ok(fall.snow>0&&fall.rain===0);
+  ok(surface.freshSnow.value.x>0&&surface.pack>0);
+  equal(surface.freshSnow.value.y,site.height(0,0));
+  equal(scene.children.length,1);
+  air.precipitation(scene,camera,0,640,360,true);
+  equal(scene.children[0].visible,false);
+  rain();
+  equal(scene.children[0].visible,true);
+  equal(surface.accumulation,0);
+  camera.position.y=2000;
+  rain();
+  equal(surface.freshSnow.value.y,site.height(0,0));
+  air.update(sky,30);
+  const once=surface.accumulation;
+  ok(once>0);
+  air.update(sky,30);
+  equal(surface.accumulation,once);
+});
+
+test('the same load leaves imprints on game terrain until snowfall covers them',t=>{
+  const material=new MeshStandardMaterial(),scene=new Scene(),camera=new PerspectiveCamera();
+  const weather={pack:.12,accumulation:0};
+  const surface=(x,z,normal)=>{normal?.set([0,1,0]);return 2;};
+  const patch=gameTread({latitude:32,longitude:21,scene,material,surface,weather,available:()=>true});
+  t.after(()=>{patch.dispose();material.dispose();});
+  const soles=[-1,1].map(side=>({side,motion:0,slope:0,bank:0,progress:.4,resting:true,
+    heel:{x:side*.09,y:0,z:-.09},ball:{x:side*.09,y:0,z:.12}}));
+  patch.appuis.update(0,0,4,0,0,1,soles);
+  equal(patch.tracks.count,0);
+  patch.appuis.update(0,0,1.99,1,0,1,soles);
+  equal(patch.tracks.count,2);
+  equal(patch.tracks.last.material,'snow');
+  ok(patch.tracks.depthAt(.09,0)>0);
+  camera.position.y=40;
+  weather.accumulation=.15;
+  patch.update(camera);
+  equal(patch.tracks.count,0);
+  equal(patch.tracks.cover,.15);
+  patch.update(camera);
+  equal(patch.tracks.cover,.15);
 });

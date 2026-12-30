@@ -7,7 +7,9 @@ import {landscapeDetail} from '../examples/descent/game-detail.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {settleStand} from '../examples/descent/game-stand.js';
 import {packGrowth} from '../examples/descent/game-growth.js';
-import {gameLandscape,bakeLandscape,landscapeTransfers,gameGround} from '../examples/descent/game-landscape.js';
+import {gameLandscape,bakeLandscape,landscapeTransfers,gameGround,distantRelief} from '../examples/descent/game-landscape.js';
+import {snowPackGLSL,surfaceFilmGLSL} from '../examples/descent/stone.js';
+import {biomeGLSL,snowChart} from '../examples/descent/biome.js';
 
 const wasm=await WebAssembly.compile(await readFile(new URL('../build/generation.wasm',import.meta.url)));
 test('checked and original terrain share vertices, contacts and both triangulations',async()=>{
@@ -63,7 +65,14 @@ test('game landscape uses real grown trees and a bounded per-site descent',async
     const generated=bakeLandscape(options,solver);
     const transferred=structuredClone(generated,{transfer:landscapeTransfers(generated)});
     equal(generated.index.byteLength,0);
-    const scene=gameLandscape(options,{},'',transferred);
+    const surface={freshSnow:{value:[1,4]},rainFilm:{value:[.23,1,.1]},frostFilm:{value:[0,0,0]},
+      groundSun:{value:[0,1,0]}};
+    const scene=gameLandscape(options,{surface},'',transferred);
+    const {uniforms,fragmentShader}=scene.mesh.material;
+    for(const [name,input] of Object.entries(surface))equal(uniforms[name],input);
+    deepEqual(uniforms.snowOrigin,snowChart(worldFrame()).snowOrigin);
+    for(const chunk of [snowPackGLSL,surfaceFilmGLSL,biomeGLSL])ok(fragmentShader.includes(chunk));
+    equal(uniforms.nadirPowder,undefined);
     const trees=scene.mesh.children[0].children.reduce((n,m)=>n+m.count,0);
     ok(trees>0&&trees<=scene.detail.trees);
     ok(scene.mesh.geometry.index.count/3+6*trees<=scene.detail.budget);
@@ -83,4 +92,20 @@ test('local terrain blends the Nadir ground cover continuously across tile edges
     deepEqual(a.slice(q,q+3),b.slice(p,p+3));
   }
   ok(new Set(a).size>10);
+});
+
+test('a game spends only unused triangles on the explorer’s measured skyline and shoreline splits',async()=>{
+  const solver=await createGeneration(wasm);
+  const options={latitude:0,longitude:0,extent:64,quality:'low'};
+  const plan=landscapeDetail(solver,options);
+  const base=distantRelief(worldFrame(),64,false,false,plan.half);
+  const baked=bakeLandscape(options,solver);
+  const count=base.getAttribute('position').count;
+  const attribute=name=>baked.attributes.find(a=>a.name===name).array;
+  equal(baked.detail.triangles,baked.index.length/3+6*plan.trees);
+  ok(baked.detail.triangles>plan.triangles&&baked.detail.triangles<=plan.budget);
+  deepEqual(attribute('position').subarray(0,count*3),base.getAttribute('position').array);
+  ok(attribute('position').length>count*3);
+  ok(attribute('normal').every(Number.isFinite));
+  base.dispose();
 });

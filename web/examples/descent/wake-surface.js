@@ -1,4 +1,6 @@
+import {windOptics,seaNoiseGLSL,oceanDetailGLSL} from '../../src/wind-waves.js';
 import {whitewaterGLSL} from '../../src/whitewater.js';
+import {surfGLSL,surfDriftGLSL} from '../../src/surf.js';
 import {oceanGLSL} from '../../src/ocean.js';
 
 // Short-crested gravity waves in metres. Nearby wave numbers interfere
@@ -68,6 +70,10 @@ vec3 gravityWaves(vec2 p,vec4 kx,vec4 kz,vec4 a,vec4 phase,vec4 omega){
               dot(kz+turn*(along*kz+across*kx),slope),dot(a,sin(angle)));
 }
 ${oceanGLSL}
+#ifdef COASTAL_SEA
+#define OCEAN_PACKETS
+${surfGLSL}
+#endif
 #ifdef OCEAN_SURFACE
 // Join the distant spherical receiver continuously. Fade the slopes
 // and compression together with the geometric wave envelope.
@@ -78,7 +84,12 @@ float oceanEnvelope(vec2 p){
 }
 #endif
 vec3 windWave(vec2 p,float span){
+  #ifdef COASTAL_SEA
+  vec3 past; vec2 orbit; vec4 bed; float loss;
+  return surfWave(p,span,past,orbit,bed,loss).xyz;
+  #else
   if(oceanParams.x>0.)return oceanWave(p,span).xyz;
+  #endif
   return ${packet(0)}+${packet(4)};
 }
 // Sample at the physical intersection, keeping the filtering footprint
@@ -169,58 +180,8 @@ vec4 intersectWake(inout vec2 p,vec3 ray,out vec2 windSlope){
 // Two incommensurate strains per tile. The norm of the sum of their
 // Jacobian perturbations is bounded by 6 * sum(amplitude * |frequency|)
 // < .54. The map can stretch but cannot fold over.
-export const windWarp={along:.367684,across:.276369,amplitude:.1,
-  second:{along:.162713,across:-.218621,amplitude:.16}};
-
-// Shade one interface from either side. Only the pixel footprint depends
-// on the observer. Filtered slopes must never displace another band:
-// they vary with the camera, which would slide the ripples during zoom.
-export const windOptics=/* glsl */`
-vec2 windChart(vec2 q,vec2 period,vec2 phase,inout mat2 basis){
-  const vec2 a=vec2(${windWarp.along},${windWarp.second.along});
-  const vec2 b=vec2(${windWarp.across},${windWarp.second.across});
-  const vec2 amp=vec2(${windWarp.amplitude},${windWarp.second.amplitude});
-  vec2 uv=q/period;
-  vec4 t=2.*fract(a.xyxy*uv.xxyy+b.xyxy*vec4(uv.yy,-uv.xx)+phase.xyyx)-1.;
-  vec4 v=2.*abs(t)-1.;
-  vec4 offset=amp.xyxy*v*(1.5-.5*v*v);
-  vec4 d=6.*amp.xyxy*sign(t)*(1.-v*v);
-  mat2 j=mat2(1.+dot(d.xy,a),-dot(d.zw,b)*period.y/period.x,
-              dot(d.xy,b)*period.x/period.y,1.+dot(d.zw,a));
-  basis=j*basis;
-  return q+period*(offset.xz+offset.yw);
-}
-// RG stores a gradient in tile space. Convert both components of the
-// same height field to metres before the transpose of the local basis.
-vec2 windBand(vec2 p,mat2 dp,vec2 period,vec2 shift,vec2 phase,mat2 basis){
-  vec2 q=windChart(basis*p+shift,period,phase,basis);
-  vec2 slope=dayWaterWaves(field,q,basis*dp,period).rg-128./255.;
-  return (slope/period)*basis;
-}
-vec2 windFacets(vec2 p,mat2 dp,float breaking){
-  mat2 chart=swellAxes();
-  p=chart*(p-oceanChart.zw);
-  dp=chart*dp;
-  mat2 a=mat2(.943858,-.33035,.33035,.943858);
-  mat2 b=mat2(.78954,.61370,-.61370,.78954);
-  mat2 c=mat2(.97134,.23769,-.23769,.97134);
-  mat2 d=mat2(.66262,-.74896,.74896,.66262);
-  vec2 gust=windBand(p,dp,vec2(167.3,112.6),-vec2(.76,.71)*seconds,vec2(.147,.287),a);
-  vec2 longWave=windBand(p,dp,vec2(76.7,49.8),-vec2(.28,1.08)*seconds,vec2(.541,.952),b);
-  vec2 ripple=windBand(p,dp,vec2(14.71,8.29),-vec2(.37,.45)*seconds,vec2(.806,.416),c);
-  vec2 capillary=windBand(p,dp,vec2(3.77,2.38),vec2(.081,-.215)*seconds,vec2(.338,.695),d);
-  // A wind front travels much faster than the short crests it excites.
-  // The regional scalar channels are already available in the slope
-  // texture. Sample once at a fixed metre scale for all three passes.
-  vec2 weather=a*(p-vec2(1.11,2.43)*seconds);
-  vec2 patches=textureLod(field,weather/vec2(433.7,217.3),2.).ba-.5;
-  float exposure=smoothstep(-.31,.31,patches.x+.54*patches.y);
-  vec2 slope=3.47642*gust+2.41028*longWave;
-  slope+=(1.13375*mix(.56,1.38,exposure)+.95*breaking)*ripple;
-  slope+=(.17694*mix(.33,1.51,exposure)+.48*breaking)*capillary;
-  return oceanParams.x>0.?oceanParams.w*(slope*chart):slope;
-}
-`;
+export {windOptics,windWarp} from '../../src/wind-waves.js';
+;
 
 // Group the rain flux into short gravity-capillary packets outside
 // the moving impact atlas. These only perturb the optical normal; the
@@ -369,13 +330,13 @@ ${wakeIntersection}
 ${windOptics}
 ${rainOptics}
 #ifdef OCEAN_SURFACE
-// Two channels of the existing periodic wind spectrum. The 64-cell mip
-// gives correlated eddies without adding a sampler to the lake shader.
-float seaNoise(vec2 p){
-  vec2 rg=textureLod(field,p/64.,2.).rg-128./255.;
-  return clamp(.5+dot(rg,vec2(1.95,1.58)),0.,1.);
-}
+${seaNoiseGLSL}
 ${whitewaterGLSL}
+${oceanDetailGLSL}
+#ifdef COASTAL_SEA
+uniform vec2 oceanCurrent;
+${surfDriftGLSL}
+#endif
 vec2 oceanAir;
 vec3 oceanFace;
 #endif
@@ -388,23 +349,22 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   vec3 history;
   vec2 orbit;
   float envelope=oceanEnvelope(p);
+  vec2 eddy=vec2(0.);
+  float roller=0.;
+  #ifdef COASTAL_SEA
+  vec4 bed; float loss;
+  vec4 swell=surfWave(p,span,history,orbit,bed,loss)*envelope;
+  surfDrift(p,swell,history,orbit,bed,loss,oceanCurrent,eddy,roller);
+  #else
   vec4 swell=oceanWave(p,span,history,orbit)*envelope;
+  #endif
   float gale=smoothstep(.78,1.68,oceanParams.w)*envelope;
-  mat2 chart=swellAxes();
-  vec2 parcel=(chart*(p-oceanChart.zw-orbit)).yx;
-  vec3 chop=gale>0.?seaChop(parcel,span,seconds)*gale:vec3(0.);
-  vec2 windSlope=swell.xy+chop.yx*chart;
   oceanFace=vec3(swell.xy,swell.w);
   wake=vec4(0.);
   crest=0.;
   if(wakeChart.z>0.)wake=contactWaves((p-wakeChart.xy)*wakeChart.z,crest);
   wake.z+=swell.z;
-  // The passing wave creates bubbles, the material chart carries
-  // them away. Suppress capillary bubbles in unresolved troughs.
-  vec4 compression=vec4(swell.w+.62*chop.z,history*envelope);
-  oceanAir=seaFoam(parcel,span,seconds,oceanParams.y,compression,(chart*windSlope).yx);
-  float cap=oceanAir.y;
-  broken=max(cap,smoothstep(.011,.14,length(wake.xy)+.72*wake.a));
+  vec2 slope=oceanDetail(p,dp,span,swell,history*envelope,orbit,gale,wake,eddy,roller,oceanAir,broken);
   #else
   // A single screen pixel may cover hundreds of metres on the lake
   // near the horizon. Derive wave support from the eye, independently
@@ -418,25 +378,13 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   vec2 windSlope;
   wake=intersectWake(p,ray,windSlope,crest,span);
   broken=smoothstep(.011,.14,length(wake.xy)+.72*wake.a);
-  #endif
   // Reflection doubles the angular excursion of the surface normal.
   // Widen the existing wind mips at grazing footprints only. Keep the
   // original metric for bed, shadows, contact and the optical path.
   mat2 windPixel=dp*(1.+.55*smoothstep(.06,.65,span));
   vec2 small=windFacets(p,windPixel,broken);
-  #ifdef OCEAN_SURFACE
-    // At short range the resolved capillary spectrum breaks up the
-    // reflected image and ruptures the film. Sample in the advected
-    // material frame. Hardware mip filtering integrates unresolved pores.
-    vec2 slip=parcel.yx-vec2(.11,.73)*seconds;
-    mat2 sprayPixel=chart*dp;
-    vec2 spraySlope=textureGrad(field,slip/6.7,sprayPixel[0]/6.7,sprayPixel[1]/6.7).xy-128./255.;
-    small+=(.32+.54*broken)*gale*(spraySlope*chart);
-    float pores=textureGrad(field,slip/2.1,sprayPixel[0]/2.1,sprayPixel[1]/2.1).r-128./255.;
-    float burst=clamp(1.05+3.1*spraySlope.x+2.2*spraySlope.y+3.6*pores,0.,1.24);
-    oceanAir.x*=burst;
-  #endif
   vec2 slope=windSlope+wake.xy+small;
+  #endif
   if(rainSurface.x>0.){
     float rain=sqrt(rainSurface.x/(rainSurface.x+13.));
     float resolved=1.-smoothstep(.021,.062,span);

@@ -3,7 +3,7 @@
 import {RepeatWrapping, TextureLoader} from 'three';
 import {observerFrame} from '../../src/lunar-sky.js';
 import {depositChart, groundScanGLSL} from './sediment.js';
-import {reliefChart, mineralScanGLSL} from './relief-material.js';
+import {reliefChart, mineralScanGLSL, screeProjection} from './relief-material.js';
 
 const files = {
   nadirTerre: 'rocky_trail.jpg', nadirGravier: 'rocky_trail-normal.jpg',
@@ -60,6 +60,28 @@ export const scansGLSL = /* glsl */`
     return vec4(n, .427 + dot(roche, vec3(.27,.59,.14)), .46 + roche.r - roche.b);
   }
   ${mineralScanGLSL('depositFrame', 'vMatiereP')}
+  ${screeProjection('sampleCliff(')}
+
+  // Intermediate scale between the explorer's broad scree and its
+  // 13.79 m mineral scan. Each cut carries its original metre footprint
+  // through the hashed triangle, including at a change of mip level.
+  Mineral outcrop(vec3 face, SurfacePixel pixel, vec2 warp) {
+    vec3 p = depositFrame * vMatiereP + 2.4 * vec3(warp.x, warp.y, -.67 * warp.x + .73 * warp.y);
+    vec3 dx = depositFrame * pixel.dx, dy = depositFrame * pixel.dy;
+    vec3 w = max(vec3(0.), abs(depositFrame * face) - .25);
+    w = normalize(w * w);
+    const mat2 bed = mat2(1.,-.19,.24,1.) / 86.;
+    const mat2 top = mat2(1.,.4,-.4,1.) / 57.;
+    const mat2 rib = mat2(1.,.12,-.33,1.) / 93.;
+    const vec4 mean = vec4(128./255.,128./255.,.427,.46);
+    vec4 x=vec4(0.), y=x, z=x;
+    if(w.x>0.)x=w.x*(sampleCliff(plateOrigin.zy+bed*p.zy,bed*dx.zy,bed*dy.zy)-mean);
+    if(w.y>0.)y=w.y*(screeAt(plateOrigin.xz+top*p.xz,top*dx.xz,top*dy.xz)-mean);
+    if(w.z>0.)z=w.z*(sampleCliff(plateOrigin.xy+rib*p.xy,rib*dx.xy,rib*dy.xy)-mean);
+    vec3 slope=vec3(0.,x.g+.24*x.r,x.r-.19*x.g)+vec3(y.r+.4*y.g,0.,y.g-.4*y.r)
+              +vec3(z.r+.12*z.g,z.g-.33*z.r,0.);
+    return Mineral(slope*depositFrame,x.ba+y.ba+z.ba);
+  }
 `;
 
 export const applyScans = /* glsl */`
@@ -69,10 +91,16 @@ export const applyScans = /* glsl */`
     vec3 variation = vec3(0.), penteScan = vec3(0.);
     if (dalle > 0.) {
       Mineral pierre = exposedMineral(face, pixel, deformation);
+      if (bedrock > 0.) {
+        Mineral talus = outcrop(face, pixel, deformation);
+        float resolved = bedrock * mix(1., .42, plaques);
+        pierre.tone += resolved * talus.tone;
+        pierre.slope += resolved * talus.slope;
+      }
       variation = dalle * (vec3(3.2 * pierre.tone.x) + vec3(.44,.03,-.39) * pierre.tone.y);
       penteScan = 2. * dalle * pierre.slope;
     }
-    float sol = (1. - dalle) * detailWeight(pixel.span, width_gravel);
+    float sol = exposed * (1. - dalle) * detailWeight(pixel.span, width_gravel);
     if (sol > 0.) {
       vec2 cailloux;
       vec3 sentier = groundScan(p.xz, mat2(pixel.dx.xz, pixel.dy.xz), true, true, cailloux);

@@ -1,3 +1,5 @@
+import {surfGLSL,surfDriftGLSL} from './surf.js';
+import {waveFilterGLSL,windOptics,seaNoiseGLSL,oceanDetailGLSL} from './wind-waves.js';
 import {whitewaterGLSL} from './whitewater.js';
 
 // What the effects of a document are, for a shader: the marks of particles, decals and signs, water, mist and rims. One law, for
@@ -59,8 +61,22 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
   uniform vec2 uWaterOverrides;
   varying vec3 vWaterField, vWaterWind, vPastSea;
   varying vec2 vSeaOrbit;
-  float seaNoise(vec2 p) { return fxNoise(p); }
+  #ifdef NADIR_SEA
+    #define field surfWind
+    uniform sampler2D surfWind;
+    ${surfGLSL}
+    ${waveFilterGLSL}
+    ${windOptics}
+    ${seaNoiseGLSL}
+  #else
+    float seaNoise(vec2 p) { return fxNoise(p); }
+  #endif
   ${whitewaterGLSL}
+  #ifdef NADIR_SEA
+    ${oceanDetailGLSL}
+    ${surfDriftGLSL}
+    #undef field
+  #endif
 
   vec3 fxWaterSky(FxSea s, vec3 ray) {
     float rise = clamp(ray.y, 0., 1.);
@@ -102,6 +118,29 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     vec2 p = vWaterField.xy;
     mat2 pixel = mat2(dFdx(p), dFdy(p));
     float span = max(length(pixel[0]), length(pixel[1]));
+    #ifdef NADIR_SEA
+    vec3 past; vec2 orbit; vec4 bed; float loss;
+    vec4 waves = surfWave(p, span, past, orbit, bed, loss);
+    float exposed = smoothstep(.78, 1.68, oceanParams.w);
+    float wind = oceanParams.w;
+    float depth = min(s.depth, max(.05, bed.x));
+    vec4 wake = vec4(0.);
+    if (uWaterPatch.z > 0.) {
+      vec2 uv = (p - uWaterPatch.xy) * uWaterPatch.z;
+      if (max(abs(uv.x),abs(uv.y)) < .5)
+        wake = textureLod(uWaterWake, uv + .5, 0.) * (1. - smoothstep(.055, .23, span));
+    }
+    vec2 eddy; float roller;
+    surfDrift(p,waves,past,orbit,bed,loss,uWaterFlow.zw,eddy,roller);
+    float crest; vec2 air;
+    vec2 tilt = oceanDetail(p,pixel,span,waves,past,orbit,exposed,wake,eddy,roller,air,crest);
+    float gust = seaNoise(p*.21+.13*seconds);
+    vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
+    normal = normalize(vec3(waves.x,1.,waves.y));
+    float pressure = waves.w;
+    float foamGain = max(s.foam, .92*roller);
+    #else
+    float depth = s.depth, pressure = vWaterField.z, foamGain = s.foam;
     float time = s.time * uWaterWind.w;
     float steepness = uWaterWind.z * s.tall;
     // A long low swell still carries capillary waves. Rest water
@@ -141,6 +180,7 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     air.x *= clamp(1. + 4.1 * slope.x + 3.2 * slope.y, .04, 1.24);
     slope += wake.xy - chop.xy;
     vec3 n = normalize(normal + cross(normal, across) * slope.x + across * slope.y);
+    #endif
     float nv = clamp(dot(n, view), 0., 1.);
     // Unpolarised air-to-water Fresnel, also giving the refracted
     // angle for Beer-Lambert attenuation along the submerged path.
@@ -148,22 +188,22 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     float rs = (nv - 1.333 * ct) / (nv + 1.333 * ct);
     float rp = (1.333 * nv - ct) / (1.333 * nv + ct);
     float f = .5 * (rs * rs + rp * rp);
-    vec3 through = exp(-(1. - s.deep) * vec3(.43, .23, .17) * (s.depth / ct));
+    vec3 through = exp(-(1. - s.deep) * vec3(.43, .23, .17) * (depth / ct));
     vec3 body = mix(s.deep, s.color, through) * uWaterLight.w;
     float entry = dot(normal, uWaterDirection);
-    float face = clamp(.65 + 2.7 * vWaterField.z + 1.6 * (entry - uWaterDirection.y), .19, 1.46);
+    float face = clamp(.65 + 2.7 * pressure + 1.6 * (entry - uWaterDirection.y), .19, 1.46);
     body *= mix(1., face, exposed);
-    float rim = smoothstep(.01, .29, vWaterField.z);
+    float rim = smoothstep(.01, .29, pressure);
     float transmitted = .37 + .63 * max(0., dot(-view.xz, uWaterDirection.xz));
     body += uWaterLight.w * (vec3(.008,.102,.107) * rim * transmitted * exposed
-            + vec3(.038,.148,.143) * air.y * s.foam);
+            + vec3(.038,.148,.143) * air.y * foamGain);
     vec3 ray = reflect(-view, n);
     float rough = .009 + wind * (.039 + .064 * smoothstep(.02, .75, span)) + .024 * crest;
     vec3 light = mix(body, fxWaterSky(s, ray), f)
       + uWaterLight.rgb * gameGlint(n, view, uWaterDirection, nv, rough);
     float opacity = mix(s.opacity * (1. - .6 * through.g), 1., f);
-    if (air.x * s.foam + wake.a > 0.) {
-      float foam = min(1., s.foam * air.x + wake.a * (.45 + .42 * gust));
+    if (air.x * foamGain + wake.a > 0.) {
+      float foam = min(1., foamGain * air.x + wake.a * (.45 + .42 * gust));
       vec3 white = vec3(.68, .78, .81) * (uWaterLight.w + .043 * uWaterLight.rgb * max(0., dot(n, uWaterDirection)));
       white *= mix(.48, .93, smoothstep(.19, 1.26, face));
       light = mix(light, white, foam);

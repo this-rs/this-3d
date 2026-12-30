@@ -723,8 +723,10 @@ renderer also accepts these links and offers **Lune** at ground level.
 
 At a **Pleine mer** site, **État de la mer** changes the deep-water
 spectrum. Pass `seaState` to `createDescent` or `view.travel` for the
-same control. `auto` defaults to swell offshore. The selection only
-applies in sufficiently deep water away from nearby banks.
+same control. `auto` defaults to swell offshore and on shelves connected
+to deep water. The home inlet and enclosed lakes retain their local waves.
+Try `?jour=1&heure=15&mer=tempete#sol=-49.9742392603,-46.1946723854`
+for breaking waves along an exposed beach.
 
 | State | URL | Significant wave height | Peak period |
 | --- | --- | ---: | ---: |
@@ -759,8 +761,24 @@ The swimmer feels drag relative to the local flow. Orbital motion decays
 with depth and the near camera follows the swimmer's eyes when diving.
 
 This is an estimate of large-scale circulation in equilibrium with the
-wind. It cannot resolve channels smaller than a cell or predict local
-currents from oceanographic observations.
+wind. In the local view the chart supplies the incident current. A second
+pressure solve resolves the flow around islands and banks from the bed.
+On a shelf the survey covers 512 m at the landing site. In a game it
+covers the water rectangle, including submerged static geometry and the
+terrain available when the game opens. Gaps use the authored depth.
+The generation solver chooses additional probes across steep cells and
+sills when available. Moving bodies contribute through the contact solve.
+
+The surface is evaluated in metres. Advected groups bend the directional
+spectrum at several scales. The foam and capillary spectrum use the same
+wind field and pixel footprint in both paths. The current chart sets no
+display resolution. In shallow water, shoaling and a smooth depth limit
+on wave height drive breaking, shear, longshore transport and undertow.
+The same derivatives determine the surface normal and vertical velocity
+at a contact. Games share displaced vertices across probes for one instant.
+Waves on a bounded sheet also account for depth, available fetch and mesh
+spacing. At matching sites, times and deep-water footprints, `surf.test.mjs`
+compares the two spectra, including gradients, heave and velocities.
 
 At `?jour=1&heure=15&mer=tempete&meteo=0#vol=-50,-45,0.74`, look
 across the crests and follow the trails as you descend. WebGL reconstructs
@@ -770,8 +788,17 @@ estimate. Wind stretches the trails, and short-lived spray follows a
 ballistic arc from the crest at launch. Only the near storm view adds
 a spray pass. Canvas uses a simpler slope-based trail.
 
-The sea setting leaves the weather unchanged. The height field cannot
-overturn, and the model does not resolve coastal breaking or storm surge.
+The sea setting leaves the weather unchanged. The height field represents
+spilling breakers. It cannot overturn into a barrel or predict storm surge.
+The local eddies model shear without reconstructing a 3D turbulent volume.
+
+Games under the astronomical sky start at the explorer's weather epoch.
+Their ground receives the same atmospheric column, phase partition and
+surface water balance. Soil, rock and inclined surfaces store rain, ice and
+snow separately. The walking rings carry material relief at up to 32
+samples per metre. The foot pressure and compaction model keeps a bounded
+history for each play session. Snowfall can cover earlier impressions.
+The original terrain triangles remain authoritative for rigid bodies.
 
 These are [model dates](../../../docs/explorer.md#the-moon-light-and-water).
 The chosen instant stays fixed in the explorer. A game can continuously
