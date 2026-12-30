@@ -16,6 +16,7 @@
 //! ([`Ground::proofs`]): what they read, stated as facts, from which the answer follows by a firm rule.
 
 use crate::Dice;
+use crate::grow::Tree;
 use crate::root::Foot;
 use crate::stand::Individual;
 use glam::Vec2;
@@ -54,7 +55,11 @@ impl Print {
     /// `side` by `side` places, as far as the roots go and a little more, so that the edge of the chart is out of all wood.
     pub fn of(foot: &Foot, side: usize) -> Print {
         let reach = 1.04 * foot.reach();
-        let off = foot.ground(side, reach);
+        Print::from_chart(side, reach, foot.ground(side, reach))
+    }
+    /// One kept elsewhere: `side` by `side` places as far as `reach` from the middle, as [`Print::of`] makes them.
+    pub fn from_chart(side: usize, reach: f32, off: Vec<f32>) -> Print {
+        assert!(side >= 2 && off.len() == side * side && reach > 0.0);
         let at = |i: usize| (2.0 * (i as f32 + 0.5) / side as f32 - 1.0) * reach;
         let wood = (off.iter().enumerate())
             .filter(|(_, d)| **d < -GRAZE)
@@ -98,7 +103,10 @@ pub struct Form {
 impl Form {
     pub fn of(one: &Individual, side: usize) -> Form {
         let tree = one.grown();
-        let foot = tree.foot(one.seed);
+        Form::grown(&tree, &tree.foot(one.seed), one.family, side)
+    }
+    /// Of a tree that has grown, and its foot.
+    pub fn grown(tree: &Tree, foot: &Foot, family: usize, side: usize) -> Form {
         let crown = (tree.axes.iter().flat_map(|a| &a.points))
             .map(|p| Vec2::new(p.x, p.z).length())
             .fold(0.0, f32::max);
@@ -107,11 +115,11 @@ impl Form {
             .map(|k| r * foot.girth(TAU * k as f32 / 32.0, FRONDS))
             .fold(0.0, f32::max);
         Form {
-            print: Print::of(&foot, side),
+            print: Print::of(foot, side),
             tall: foot.tall,
             crown,
             trunk,
-            family: one.family,
+            family,
         }
     }
 }
