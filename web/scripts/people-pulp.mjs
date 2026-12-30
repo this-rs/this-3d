@@ -26,13 +26,13 @@ function pads(seed){
   });
 }
 
-export async function samplePulp(executablePath,{seeds=[817],width=230,height=286,ppi=500}={}){
+export async function samplePulp(executablePath,{seeds=[817],width=230,height=286,ppi=500,shearTest=false}={}){
   const browser=await chromium.launch({executablePath,headless:true,
     args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   try{
     const page=await browser.newPage();
     const prefix=skinShape.slice(0,skinShape.indexOf('float pleat('));
-    await page.evaluate(({source,width,height,ppi})=>{
+    await page.evaluate(({source,width,height,ppi,shearTest})=>{
       const gl=document.createElement('canvas').getContext('webgl2');
       const program=gl.createProgram();
       function attach(type,source){
@@ -51,6 +51,7 @@ export async function samplePulp(executablePath,{seeds=[817],width=230,height=28
         vec4 digitPad, digitFold, palmarChart, printFrame;
         vec3 position=vec3(.2,.8,.0),normal=vec3(0.,0.,1.);
         uniform vec2 padSize;
+        uniform vec4 loads;
         uniform vec4 printMetrics;
         ${source}
         out vec2 heights;
@@ -58,11 +59,12 @@ export async function samplePulp(executablePath,{seeds=[817],width=230,height=28
           vec2 uv=vec2(gl_VertexID%${width},gl_VertexID/${width})-vec2(${width/2},${height/2});
           vec2 p=uv*${25.4/ppi}+vec2(0.,.55*padSize.y);
           printFrame=vec4(p,padSize);
-          palmarChart=vec4(0.,0.,1.,0.);
-          digitPad=vec4(1.,0.,1.,0.);
+          palmarChart=vec4(loads.x,loads.y,1.,0.);
+          digitPad=vec4(1.,loads.y,1.,loads.x);
           digitFold=vec4(3.+p.y/21.,1.,1.,8.);
           heights.x=raisedPad().z*1.e6;
-          digitPad.y=1.;
+          palmarChart.xy=loads.zw;
+          digitPad.yw=loads.wz;
           heights.y=raisedPad().z*1.e6;
           gl_Position=vec4(0.,0.,0.,1.);
         }`);
@@ -79,6 +81,8 @@ export async function samplePulp(executablePath,{seeds=[817],width=230,height=28
       gl.enable(gl.RASTERIZER_DISCARD);
       const loc=k=>gl.getUniformLocation(program,k);
       gl.uniform1f(loc('softMaturity'),.42);
+      if(shearTest)gl.uniform4f(loc('loads'),-1,.37,1,.37);
+      else gl.uniform4f(loc('loads'),0,0,0,1);
       window.sample=({seed,phase,length,radius,pitch,span})=>{
         gl.uniform2f(loc('skinOrigin'),seed*.017,seed*.092);
         gl.uniform2f(loc('padSize'),phase,length);
@@ -93,7 +97,7 @@ export async function samplePulp(executablePath,{seeds=[817],width=230,height=28
         for(let i=0;i<b.length;i+=16384)data+=String.fromCharCode(...b.subarray(i,i+16384));
         return btoa(data);
       };
-    },{source:prefix+papillaryShape,width,height,ppi});
+    },{source:prefix+papillaryShape,width,height,ppi,shearTest});
     const rows=[];
     for(const frame of seeds.flatMap(pads)){
       const buffer=Buffer.from(await page.evaluate(p=>window.sample(p),frame),'base64');

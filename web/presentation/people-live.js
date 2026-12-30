@@ -1,7 +1,8 @@
 import {bindJointPatch} from './people-joint-project.js';
 import {refinePads} from './people-pads.js';
 import {toolMass} from './people-grasp.js';
-import {bindContacts} from './people-contact.js';
+import {bindArmSections} from './people-arm-sections.js';
+import {bindContacts,referenceSurface} from './people-contact.js';
 import {bindFingerProjection} from './people-finger-project.js';
 import {fitFolds} from './people-crease-fit.js';
 import {BufferAttribute,DataTexture,FloatType,Mesh,MeshDepthMaterial,MeshDistanceMaterial,RGBAFormat,RGBADepthPacking} from 'three';
@@ -203,7 +204,11 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
     mesh.geometry.setAttribute('liveLink',new BufferAttribute(solver.links[i],4));
   const skin=meshes.find(m=>m.material.name==='body');
   const joints=skin&&bindJointPatch(skin,linkDelta);
-  const cloth=contacts?bindContacts(meshes,solver):undefined;
+  // Share the original contact surface. A sleeve can hide the entire
+  // upper arm on the render mesh, without changing its anatomy.
+  const reference=skin&&solver.contacts.length?referenceSurface(solver):undefined;
+  const arms=reference&&bindArmSections(skin,reference);
+  const cloth=contacts?bindContacts(meshes,solver,reference):undefined;
   const fingers=bindFingerProjection(skin,linkDelta);
   const decorated=new Set(),added=[];
   for(const [i,mesh] of meshes.entries()){
@@ -264,6 +269,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
     if(!changed&&(!solver.dynamic||seconds===last))return;
     const dt=seconds-last;
     texture.image.data=solver.sample(dt>0&&dt<=.25?dt:0);
+    if(arms)texture.image.data=arms(texture.image.data);
     slide?.(texture.image.data);
     joints?.update(texture.image.data);
     cloth?.update(texture.image.data);
@@ -271,7 +277,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
     last=seconds;
     texture.needsUpdate=true;
   }
-  return {count:solver.count,loads:solver.loads,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,update,dispose(){
+  return {count:solver.count,loads:solver.loads,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,hands:fingers?.reports,update,dispose(){
     fingers?.dispose();
     cloth?.dispose();
     joints?.dispose();

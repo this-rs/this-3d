@@ -473,7 +473,8 @@ export function digitalFrames(mesh,seed=0,hands){
 const digitVertex=/* glsl */`
 attribute vec4 digitChart;
 attribute vec4 digitPad;
-varying vec4 palmarChart;
+varying vec4 palmOrTissue;
+vec4 palmarChart;
 varying vec4 digitFold,hingeFrame;
 varying vec4 printFrame;
 varying vec4 printMetrics;
@@ -497,7 +498,12 @@ void fingerChart(){
     // The palm stores its rest chart so smoothing a triangle does not
     // also slide the crease lines across it.
     vec2 palm=vec2(dot(palmAxes[hand],pointMM),dot(palmAxes[hand+1],pointMM));
-    palmarChart=vec4(digitPad.w>0.?digitPad.xy:palm,digitPad.zw);
+    palmarChart=vec4(digitPad.w!=0.?digitPad.xy:palm,digitPad.zw);
+    // The metacarpal chart ends before the terminal phalanx. Reuse
+    // its XY interpolators here, keeping the same WebGL slot budget.
+    #ifdef PEOPLE_RAISED
+      palmarChart=vec4(digitPad.w,digitPad.y,digitPad.z,0.);
+    #endif
     float index=skinIndex.x-digitStart[side];
     // Extend the finger frame one ring into the hand. Interpolating
     // against a zero origin instead would drop 30–80 mm across one
@@ -524,6 +530,8 @@ void fingerChart(){
       }
     }
   #endif
+  palmOrTissue=palmarChart;
+  palmarChart.w=max(0.,palmarChart.w);
 }
 `;
 

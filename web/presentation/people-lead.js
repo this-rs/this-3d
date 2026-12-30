@@ -313,7 +313,7 @@ export async function createPeopleRig(gltf,options={}){
     group.quaternion.copy(avatar.mesh.quaternion);
     walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
   }
-  return {group,nails,papillae,restEyes,compactFaces,profile:skin.profile,loads:anatomy?.loads,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,
+  return {group,nails,papillae,restEyes,compactFaces,profile:skin.profile,loads:anatomy?.loads,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,hands:anatomy?.hands,
     anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
     expressions:gltf.animations.map(clip=>clip.name),
     // Optional intermediate poses from a fixed-step controller. Only the

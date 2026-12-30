@@ -46,13 +46,61 @@ function opposingSurface(mesh,id){
   };
 }
 
+// At hand distance keep all five pads coupled, without running the
+// macro triangle query five times. On pure terminal faces the private
+// rendering mesh has no palm UV. Use XY for signed longitudinal shear
+// and closure, with W = -1 to distinguish this from original digit UV.
+// Never change digitPad on the anatomical mesh used by the nail fit.
+function bindHandLoad(mesh,{source,a,b},pad){
+  const d=pad.array;
+  const {skinIndex}=mesh.geometry.attributes;
+  const tip=mesh.skeleton.bones.map(b=>/Hand(Thumb|Index|Middle|Ring|Pinky)3$/.test(b.name));
+  const roots=[],children=[];
+  for(let i=0;i<source.length;i++){
+    if(!tip[skinIndex.getX(source[i])]||pad.getW(i)!==0)continue;
+    roots.push(i);
+    pad.setXY(i,0,0).setW(i,-1);
+  }
+  if(!roots.length)return;
+  for(let i=source.length;i<pad.count;i++){
+    if(d[4*a[i]+3]!==-1||d[4*b[i]+3]!==-1)continue;
+    children.push(i);
+    pad.setXY(i,0,0).setW(i,-1);
+  }
+  pad.setUsage(DynamicDrawUsage);
+  let active=false;
+  return ()=>{
+    const field=mesh.geometry.userData.handTissue;
+    if(!field&&!active)return;
+    active=!!field;
+    let dirty=false;
+    for(const i of roots){
+      const j=source[i],offset=4*i;
+      const x=clamp(field?.shear?.[j]||0,-1,1);
+      const y=clamp(field?.compression?.[j]||0,0,1);
+      if(x===d[offset]&&y===d[offset+1])continue;
+      d[offset]=x;d[offset+1]=y;
+      dirty=true;
+    }
+    if(!dirty)return;
+    for(const i of children){
+      const j=4*a[i],k=4*b[i];
+      d[4*i]=.5*(d[j]+d[k]);
+      d[4*i+1]=.5*(d[j+1]+d[k+1]);
+    }
+    pad.needsUpdate=true;
+  };
+}
+
 // A dimensionless local closure, not a pressure in pascals. Measured
 // on the source cage, then prolonged along the same edges as the living
 // skin. A rigid rotation or translation must not flatten a print.
-export function bindPadLoad(mesh,id,{geometry,source,skip,a,b}){
-  if(typeof id!=='number')return;
+export function bindPadLoad(mesh,id,part){
+  const {geometry,source,skip,a,b}=part;
   const {digitPad:pad,position,fingerOffset}=geometry.attributes;
   if(!pad||pad.itemSize<4||!fingerOffset)return;
+  if(id instanceof Set)return bindHandLoad(mesh,part,pad);
+  if(typeof id!=='number')return;
   const {index}=mesh.geometry;
   const opposite=opposingSurface(mesh,id);
   const links=new Map(),weld=new Map();
@@ -60,7 +108,7 @@ export function bindPadLoad(mesh,id,{geometry,source,skip,a,b}){
     const rest=v().fromBufferAttribute(position,k);
     const key=rest.x+','+rest.y+','+rest.z;
     if(!weld.has(key))weld.set(key,{rest,k,p:v(),volar:pad.getZ(k)>.34,
-      area:0,loss:0,distance2:Infinity,value:0});
+      area:0,loss:0,distance2:Infinity,value:0,shear:0});
     const node=weld.get(key);
     links.set(i,node);
     return node;
@@ -75,8 +123,9 @@ export function bindPadLoad(mesh,id,{geometry,source,skip,a,b}){
     i.area+=ref;j.area+=ref;k.area+=ref;
     faces.push({i,j,k,ref});
   }
-  // With the full digit frame enabled, x is the displacement mask
-  // and y can carry closure. z and w remain in material coordinates.
+  // On the single distal digit X is the displacement mask and Z
+  // remains the signed volar support. There is no metacarpal weight
+  // here so W can carry shear. UV twins share one source measurement.
   pad.setUsage(DynamicDrawUsage);
   const delta=v(),d=pad.array;
   return frame=>{
@@ -89,18 +138,29 @@ export function bindPadLoad(mesh,id,{geometry,source,skip,a,b}){
       i.loss+=diff;j.loss+=diff;k.loss+=diff;
     }
     opposite?.(patch);
+    const field=mesh.geometry.userData.handTissue;
     let dirty=false;
     for(const n of patch){
       const strain=smoothstep(n.loss/Math.max(1e-11,n.area),.016,.26);
       const touch=1-smoothstep(Math.sqrt(n.distance2),.00019,.0024);
-      const value=clamp(1-(1-.74*strain)*(1-touch),0,1);
-      if(Math.abs(n.value-value)>.0005||(!value&&n.value)){
-        n.value=value;dirty=true;
+      const i=source[n.k],shear=clamp(field?.shear?.[i]||0,-1,1);
+      // The deep solve and area loss describe overlapping effects.
+      // Use the larger estimate rather than applying the load twice.
+      const value=clamp(Math.max(field?.compression?.[i]||0,1-(1-.74*strain)*(1-touch)),0,1);
+      if(Math.abs(n.value-value)>.0005||(!value&&n.value)||
+         Math.abs(n.shear-shear)>.0005||(!shear&&n.shear)){
+        n.value=value;n.shear=shear;dirty=true;
       }
     }
     if(!dirty)return;
-    for(let i=0;i<vertices.length;i++)d[4*i+1]=vertices[i].value;
-    for(let i=vertices.length;i<pad.count;i++)d[4*i+1]=.5*(d[4*a[i]+1]+d[4*b[i]+1]);
+    for(let i=0;i<vertices.length;i++){
+      d[4*i+1]=vertices[i].value;d[4*i+3]=vertices[i].shear;
+    }
+    for(let i=vertices.length;i<pad.count;i++){
+      const j=4*a[i],k=4*b[i];
+      d[4*i+1]=.5*(d[j+1]+d[k+1]);
+      d[4*i+3]=.5*(d[j+3]+d[k+3]);
+    }
     pad.needsUpdate=true;
   };
 }

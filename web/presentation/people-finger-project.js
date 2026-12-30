@@ -1,4 +1,6 @@
 import {BufferAttribute,DynamicDrawUsage,MathUtils,Matrix4,Vector3} from 'three';
+import {bindHandTissue} from './people-hand-tissue.js';
+import {handEffort} from './people-tendons.js';
 import {palmFrames} from './people-knuckles.js';
 
 const v=()=>new Vector3();
@@ -66,17 +68,18 @@ function bind(mesh){
     const scale=ab.lengthSq()+ac.lengthSq()+b.base.distanceToSquared(c.base);
     const quality=2*Math.sqrt(3)*rest/scale,thin=Math.max(0,1-2*quality);
     const min=rest*(.46+.16*thin),max=rest*(2.12-.60*thin);
-    // Only the webs, roots and adjoining palm need the rest-plane
-    // coordinates. Pure finger triangles retain the phalanx solver.
-    const web=!a.arm&&!(a.digit&&a.digit===b.digit&&a.digit===c.digit);
+    // A long thin triangle can keep its area while its shortest
+    // direction collapses. Include the phalanges as well as the webs.
     const length=ab.length();
-    const material=web?{ix:1/length,iy:length/rest,shear:ab.dot(ac)/(length*length)}:null;
+    const material=!a.arm?{ix:1/length,iy:length/rest,shear:ab.dot(ac)/(length*length)}:null;
     const face={a,b,c,n,rest,min,max,material,normal:v(),scheduled:0};
     faces.push(face);
     for(const u of [a,b,c])u.faces.push(face);
   }
   const active=points.filter(p=>p.faces.length);
-  return {palette,points:active,faces,first,last,arches:palmArches(mesh,palette,active),
+  const arches=palmArches(mesh,palette,active);
+  const tissue=bindHandTissue(mesh,arches,active,faces);
+  return {palette,points:active,faces,first,last,arches,tissue,
     joints:jointSleeves(mesh,palette,active)};
 }
 
@@ -221,14 +224,14 @@ function palmArches(mesh,palette,points){
       });
       nodes.push({u,weights,volar});
     }
-    arches.push({side,nodes,digits,dorsal,length,hand:wrist.matrix});
+    arches.push({side,nodes,digits,dorsal,length,forward,wrist:wrist.b,hand:wrist.matrix});
   }
   return arches;
 }
 
-function cupPalm(arches,sides){
+function cupPalm(arches,sides,tissue){
   let changed=false;
-  for(const {side,nodes,digits,dorsal,length,hand} of arches){
+  for(const {side,nodes,digits,dorsal,length,hand,wrist} of arches){
     if(!(side&sides))continue;
     // Chord lengths of relative rotations measure excursion without
     // responding to a rigid swing of the wrist or the whole arm.
@@ -240,15 +243,24 @@ function cupPalm(arches,sides){
       d.load=MathUtils.smoothstep(.86*basal+.44*ab.distanceTo(ac),0,1.08);
       d.pad.copy(d.tip).applyMatrix4(d.c);
     }
+    const effort=tissue&&handEffort(wrist);
     axis.copy(dorsal).transformDirection(hand);
     for(const {u,weights,volar} of nodes){
       let rise=0,clearance=Infinity;
       for(let i=0;i<digits.length;i++){
-        rise+=weights[i]*digits[i].load;
+        const motor=effort?.[i];
+        const drive=motor?(volar?motor.intrinsic:motor.extensor):0;
+        rise+=weights[i]*(motor ? .52*digits[i].load+.64*drive : digits[i].load);
         if(volar)clearance=Math.min(clearance,u.source.distanceToSquared(digits[i].pad));
       }
       // Yield to fingertip contact before the area and strain solve.
       if(volar)rise*=MathUtils.smoothstep(clearance/(length*length),.045,.13);
+      if(effort){
+        // The deep sheet is measured along the outward surface normal.
+        // On the dorsum that is opposite to the palmar lifting direction.
+        u.belly=(volar?1:-1)*rise*length*12.7;
+        continue;
+      }
       if(Math.abs(rise)<1e-5)continue;
       move(u,axis,-rise*length*.0127);
       changed=true;
@@ -348,7 +360,8 @@ export function bindFingerProjection(mesh,linkDelta){
       matrix.multiplyMatrices(mesh.bindMatrixInverse,b.matrixWorld).multiply(inverse).multiply(mesh.bindMatrix);
     for(const u of points)if(u.side&sides)skin(u,linkDelta(links,u.i,values,0,p).add(u.base));
     dirty=restoreRadius(joints,sides);
-    if(cupPalm(arches,sides))dirty=true;
+    if(cupPalm(arches,sides,model.tissue))dirty=true;
+    if(model.tissue?.apply(sides,move))dirty=true;
     // Sweep once, then revisit only the one-ring of changed triangles.
     let sweep=faces;
     for(let i=0;i<64&&sweep.length;i++){
@@ -371,6 +384,7 @@ export function bindFingerProjection(mesh,linkDelta){
       sweep=next;
     }
     if(!dirty)return;
+    model.tissue?.finish();
     for(const u of points){
       if(!(u.side&sides)||u.p.equals(u.source))continue;
       before.set(0,0,0);after.set(0,0,0);
@@ -390,6 +404,7 @@ export function bindFingerProjection(mesh,linkDelta){
     }
   }
   return {update(values){
+    model?.tissue?.reset();
     const reset=dirty;
     if(reset){
       offset.array.fill(0,3*model.first,3*model.last+3);
@@ -405,5 +420,5 @@ export function bindFingerProjection(mesh,linkDelta){
       if(!attr.updateRanges.length)attr.addUpdateRange(3*model.first,3*(1+model.last-model.first));
       attr.needsUpdate=true;
     }
-  },dispose(){g.deleteAttribute('fingerOffset');g.deleteAttribute('fingerTurn');}};
+  },reports:()=>g.userData.handTissue?.reports,dispose(){model?.tissue?.dispose();g.deleteAttribute('fingerOffset');g.deleteAttribute('fingerTurn');}};
 }

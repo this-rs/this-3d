@@ -159,8 +159,11 @@ function fit(geometry,{palette,from,to,origin,axis,length},garment){
     const s=d.dot(axis)/length;
     const t=Math.abs(s);
     if(t>=.50)continue;
-    const u=4*t-1;
-    const dist=t<.25?.5-t:.25*(1-u)**2*(1+u);
+    // Cubic falloff at the attachment: both derivatives vanish at
+    // mid-shaft. Preserve the slope at the hinge to keep the inner
+    // crease mobile without dragging the entire biceps into flexion.
+    const u=2*t;
+    const dist=.5*(1-u)**3*(1+2*u+2.4*u*u);
     const f=s<0?dist:1-dist;
     const at=f*steps,k=Math.min(steps-1,Math.floor(at));
     j.setComponent(i,a,palette[k]);

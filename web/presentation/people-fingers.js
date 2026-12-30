@@ -1,5 +1,6 @@
 // The GLB already has flexion in its bone offsets. Angles below are
 // additional rotations in that frame. No translations or phalanx scaling.
+import {recruitHand} from './people-tendons.js';
 import {MathUtils,Matrix4,Quaternion,SkinnedMesh,Vector3} from 'three';
 
 const {clamp,smoothstep}=MathUtils;
@@ -119,8 +120,8 @@ const gather={index:[.16,-.065],middle:[0,0],ring:[-.035,.025],pinky:[-.085,.04]
 // on the thenar roll (which moves as the thumb opposes), the middle and
 // ring fingers enter the hollow of the palm, and the little finger rests
 // on the hypothenar rim. These margins precede the live tissue offsets.
-const margin={thumb:.00044,index:.00139,middle:.00057,ring:.00027,pinky:.00065};
-function flexTarget(digit,sign,profile,bias=0){
+const margin={thumb:.00044,index:.00139,middle:.00024,ring:.00027,pinky:.00065};
+function flexTarget(digit,sign,profile,bias=0,reserve=0){
   const turn=q();
   const adjust=(axis,a)=>turn.setFromAxisAngle(axis,a);
   const x=v(1),y=v(0,-sign),z=v(0,0,-sign);
@@ -138,10 +139,11 @@ function flexTarget(digit,sign,profile,bias=0){
     if(digit.key==='index')target[0].premultiply(adjust(y,-.10));
     if(profile===power){
       const [roll,tilt]=gather[digit.key];
+      const excursion=inc-reserve;
       target[0].premultiply(adjust(y,roll));
       target[1].premultiply(adjust(x,tilt));
-      target[0].premultiply(adjust(z,inc)).premultiply(adjust(x,aim));
-      target[1].premultiply(adjust(z,-.52*inc));
+      target[0].premultiply(adjust(z,excursion)).premultiply(adjust(x,aim));
+      target[1].premultiply(adjust(z,-.52*excursion));
     }
     target[1].premultiply(adjust(z,proximal+bias));
     target[2].premultiply(adjust(z,distal+.66*bias));
@@ -154,7 +156,11 @@ function flexTarget(digit,sign,profile,bias=0){
 // with its convex hull. Then close the thumb onto the already fitted index.
 function fitFist(root,hand,digits,sign){
   const skin=handSurface(root,hand);
-  for(const d of digits)d.fist=flexTarget(d,sign,power);
+  // Reserve four degrees for the interdigital tissue only when the
+  // pad fit below can transfer the remaining curl to the IP joints.
+  const fit=(d,bias=0)=>flexTarget(d,sign,power,bias,
+    skin?.of(hand).length&&skin.of(d.bones[2]).length ? .069 : 0);
+  for(const d of digits)d.fist=fit(d);
   if(!skin)return;
   skin.frame(hand);
   const bones=digits.flatMap(d=>d.bones);
@@ -202,7 +208,7 @@ function fitFist(root,hand,digits,sign){
     const gap=margin[d.key]-(d.key==='index' ? .00071*smoothstep(spread,.43,.46) : 0);
     const scope=d.thumb ? .34 : .15;
     function evaluate(delta){
-      d.fist=flexTarget(d,sign,power,delta);
+      d.fist=fit(d,delta);
       apply(d);
       ids.forEach((id,j)=>skin.sample(id,points[j]));
     }
@@ -233,7 +239,7 @@ function fitFist(root,hand,digits,sign){
       if(against.length>=4)lo=close();
       if(lo!==null)break;
     }
-    d.fist=flexTarget(d,sign,power,lo??0);
+    d.fist=fit(d,lo??0);
     apply(d);
   }
   bones.forEach((b,i)=>b.quaternion.copy(saved[i]));
@@ -274,7 +280,7 @@ export function createFingers(root,hand,transverse,sign){
     if(thumb)opposition=[.43,.57,.97].map((angle,i)=>q().setFromAxisAngle(
       i===2?v(.7,sign*.5,sign*.35).normalize():thumbAxes[i],angle));
     if(name==='Index')opposition=[.2,.91,.53].map(angle=>q().setFromAxisAngle(axis,-sign*angle));
-    const digit={key:name.toLowerCase(),bones,target,opposition,delay,thumb};
+    const digit={key:name.toLowerCase(),bones,target,opposition,delay,thumb,phase:[0,0,0]};
     digit.loose=flexTarget(digit,sign,loose);
     digits.push(digit);
   }
@@ -337,6 +343,7 @@ export function createFingers(root,hand,transverse,sign){
           const travel=smoothstep(squeeze,stage+.035*j,end);
           const phase=closingPhase[d.key];
           const amount=travel+phase*travel*(1-travel);
+          d.phase[j]=amount;
           // fitFist calibrates absolute local rotations. Blend from the
           // incoming walk / animation pose, so an already curled hand
           // does not add a second bend after reaching its fitted contact.
@@ -361,6 +368,7 @@ export function createFingers(root,hand,transverse,sign){
         else d.bones[j].quaternion.multiply(rotation);
       }
     }
+    recruitHand(hand,digits,squeeze,hasFingerPose(action));
   };
 }
 

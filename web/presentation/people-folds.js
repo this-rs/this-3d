@@ -153,8 +153,11 @@ const printFunctions=/* glsl */`
 // Distances in material millimetres. A common slowly changing spacing
 // is followed by local variations from one crest to the next. Warp
 // distance before adding a turn so the cut still spans exactly 2 pi.
-vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code){
+vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code,out float axial){
   float distanceMM,delta=0.,axisDistance=1.;
+  // Axial projection of the carrier normal. A tangential pull towards
+  // the nail bends opposite walls on opposite sides of a return.
+  axial=1.;
   if(family<.1){
     // Arch. A high tent has a shorter radius at the apex.
     float w=.56+2.6*code.y;
@@ -183,6 +186,9 @@ vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code){
     float end=abs(u)-halfSpan;
     axisDistance=length(vec2(end,v));
     distanceMM=length(vec2(max(0.,end),v))*.967;
+    vec2 gradient=vec2(sign(u)*max(0.,end),v);
+    vec2 toward=vec2(axis.y-turn*axis.x,axis.x+turn*axis.y);
+    axial=dot(gradient,normalize(toward))/max(.43*pitch,length(gradient));
     // arg((u+iv-h)(u+iv+h)) gives each end a full turn. Apply
     // it after the metric warp so the phase cut is invisible.
     vec2 turns=vec2(u*u-v*v-halfSpan*halfSpan,2.*u*v);
@@ -198,6 +204,7 @@ vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code){
     sweep+=(code.x-.5)*.49*tail*inversesqrt(1.+.21*tail*tail);
     vec2 arc=vec2(max(0.,local.x),local.y+sweep);
     distanceMM=length(arc);
+    axial=dot(arc,axis.yx)/max(.43*pitch,distanceMM);
     axisDistance=arc.y;
   }
   float k=distanceMM/pitch;
@@ -207,10 +214,26 @@ vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code){
   return vec2(6.2831853*(k+warp)+delta,axisDistance);
 }
 
+// Self-affine variation in compliance, from four ridge intervals down
+// to one. Double frequency and rotate the material chart at each level.
+// The amplitude ratio is 2^-0.8. Cap the nominal shear travel to about
+// 1/25 of a pitch before compression, then filter the second harmonic.
+float padTilt(vec2 p,float pixel,float shear,float pressure){
+  if(abs(shear)<.0001||pixel>=.213)return 0.;
+  vec2 q=.25*p;
+  float gain=.54,variation=0.;
+  for(int i=0;i<3;i++){
+    variation+=gain*livingNoise(q);
+    gain*=.57435;
+    q=mat2(1.6,1.2,-1.2,1.6)*q;
+  }
+  return .25*shear*(1.+.54*variation)*(1.-.42*pressure)*(1.-smoothstep(.085,.213,pixel));
+}
+
 // A pair of opposite phase defects starts or forks a ridge and rejoins
 // it further along the pad. Work with unit complex numbers so neither
 // endpoint leaves an atan seam. Fade out before either chart boundary.
-float ridgeWave(vec2 flow,vec2 q,float resolved){
+float ridgeWave(vec2 flow,vec2 q,float resolved,float tilt){
   vec2 wave=vec2(cos(flow.x),sin(flow.x));
   vec3 h=skinHash(floor(q));
   vec2 d=fract(q)-.5-.22*(h.xy-.5);
@@ -220,7 +243,12 @@ float ridgeWave(vec2 flow,vec2 q,float resolved){
   vec2 split=vec2(cos(a),sin(a))*(.09+.13*h.y);
   vec2 pair=vec2(dot(d,d)-dot(split,split),2.*dot(d,vec2(-split.y,split.x)));
   pair*=inversesqrt(dot(pair,pair)+.000025);
-  return mix(wave.x,dot(wave,pair),weight);
+  vec2 fork=vec2(dot(wave,pair),dot(wave,vec2(-pair.y,pair.x)));
+  wave=mix(wave,fork,weight);
+  // Anchor the floor of each valley and lean only the crown. The
+  // bounded phase rotation preserves amplitude and the defect cut.
+  float roll=tilt*(.5+.5*wave.x);
+  return (wave.x+roll*wave.y)*inversesqrt(1.+roll*roll);
 }
 
 // A sweat duct punctures the crown. The across-ridge coordinate comes
@@ -267,7 +295,7 @@ float ridgeSupport(vec2 p,float radius,float extent,float volar){
 // Material coordinates on the hand. x = height in mm, y = pigment,
 // z = change in roughness, w = unresolved micro-slope variance.
 vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
-                 float palmar,float dorsal,float joint,float pressure,float compression){
+                 float palmar,float dorsal,float joint,float pressure,float compression,float shear){
   float radius=metrics.x,pitch=metrics.y;
   float fine=1.-smoothstep(.085,.245,footprint);
   float broad=1.-smoothstep(.22,.62,footprint);
@@ -315,7 +343,8 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       resolved=1.-smoothstep(.15,.43,pixel);
       variance=(1.-resolved)*support;
       float family=fract(phase*17.73);
-      vec2 flow=printFlow(z,metrics.zw,pitch,family,code);
+      float axial;
+      vec2 flow=printFlow(z,metrics.zw,pitch,family,code,axial);
       if(family>=.1&&family<.39)resolved*=smoothstep(.05,.46,flow.y/pitch);
       // At the last flexion crease the ridges run across the finger.
       // Let the two fields meet in a staggered band, with short ridge
@@ -324,11 +353,12 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       float slope=.27*(code.x-.5);
       float basal=p.y/extent+.013*(shift+grain.x);
       float distalFlow=smoothstep(.015,.102,basal);
-      float wave=ridgeWave(flow,p*.259+offset,resolved);
+      float tilt=padTilt(p/pitch+offset,pixel,shear,pressure);
+      float wave=ridgeWave(flow,p*.259+offset,resolved,tilt*axial);
       if(distalFlow<1.){
         float crossMM=p.y+z.x*(slope+.06*shift)+.016*z.x*z.x+.17*shift+.046*tint;
         float crossPhase=6.2831853*(crossMM/pitch+.29*livingNoise(.51*p+offset));
-        float low=ridgeWave(vec2(crossPhase,1.),p*.284+offset.yx,resolved);
+        float low=ridgeWave(vec2(crossPhase,1.),p*.284+offset.yx,resolved,tilt);
         wave=mix(low,wave,distalFlow);
       }
       sweat=sweatDuct(4.3*offset+p+.033*tint,wave,footprint)*resolved;
@@ -383,7 +413,7 @@ vec3 raisedPad(){
   float height=0.;
   if(weight>0. && palmar>0.){
     vec4 cell=fingerprint(printFrame.xy,.059,printFrame.z,
-      max(7.,printFrame.w),printMetrics,palmar,0.,knuckleDistance(digitFold.x),squeeze,.22*local);
+      max(7.,printFrame.w),printMetrics,palmar,0.,knuckleDistance(digitFold.x),squeeze,.22*local,palmarChart.x);
     height=clamp(cell.x,-.044,.039)*weight;
   }
   return normalize(normal)*(.001*height);
@@ -620,7 +650,7 @@ varying vec4 blood;
   varying vec4 digitFold,hingeFrame;
   varying vec4 printFrame;
   varying vec4 printMetrics;
-  varying vec4 palmarChart;
+  varying vec4 palmOrTissue;
   uniform vec2 palmScale;
   #ifdef PEOPLE_DIGIT_FRAME
     uniform vec4 palmAxes[4],wristFrame[2];
@@ -675,7 +705,7 @@ vec4 palmDetail(vec2 p,float pixel,float scale,float side,float grip,float compr
     float split=tanh(clamp(radial*.76,-9.,9.));
     float drift=livingNoise(.16*p+seed.yx+.38*textureWarp);
     float track=length(arc)+.96*bend+.16*textureWarp+.26*drift+.31*split;
-    float wave=ridgeWave(vec2(6.283185*track/pitch,1.),.29*p+seed,resolved);
+    float wave=ridgeWave(vec2(6.283185*track/pitch,1.),.29*p+seed,resolved,0.);
     float contact=grip*(.32+.54*cushion)*smoothstep(-.08,.32,compression);
     float intact=smoothstep(.28,1.74,abs(radial))*(1.-.81*min(1.,abs(crease)));
     duct=sweatDuct(p+seed,wave,pixel)*resolved*intact;
@@ -806,6 +836,8 @@ float visibility=1.-.56*skinTraits.x;
   float flex=mix(skinEffort.w,skinEffort.z,leftHand);
   float distal=smoothstep(.15,.88,digitFold.y);
   float volar=smoothstep(-.4,.62,digitFold.z);
+  vec4 palmarChart=palmOrTissue;
+  palmarChart.w=max(0.,palmarChart.w);
   float supportPalm=volarMask(palmarChart.z);
   float handPalm=supportPalm*palmarChart.w;
   // Glabrous skin is broader than an actual print. Keep its transition
@@ -858,11 +890,21 @@ float visibility=1.-.56*skinTraits.x;
     }
   #endif
   pressure=max(distal*mix(.19,1.,volar),.69*handPalm)*grip*smoothstep(-.04,.34,compressed);
+  float padShear=0.;
   #ifdef PEOPLE_RAISED
     // Same cage closure and charge as the colour and both shadow
     // vertex passes. Outside the patch keep the area-based estimate.
     pressure=mix(pressure,supportPalm*(printShift.w+(1.-printShift.w)*.13*grip),
                  smoothstep(.08,.51,pad));
+    padShear=palmarChart.x;
+  #elif defined(PEOPLE_DIGIT_FRAME)
+    // At hand distance the same tissue load survives in the resolved
+    // slope and perfusion even when the mesh cannot carry a crest.
+    // UVs in millimetres and unit loads are incompatible on a mixed
+    // edge. Only decode the latter on a pure tissue triangle.
+    float terminal=smoothstep(2.84,3.16,digitFold.x)*step(.99999,-palmOrTissue.w);
+    pressure=max(pressure,supportPalm*terminal*clamp(palmarChart.y,0.,1.));
+    padShear=terminal*clamp(palmarChart.x,-1.,1.);
   #endif
   // The atlas encodes contact between fingers in the export pose.
   // In particular a tucked fingertip can have near-zero visibility on
@@ -899,7 +941,7 @@ float visibility=1.-.56*skinTraits.x;
   if(visible>.001){
     vec4 skinCell=fingerprint(printFrame.xy,printPixel,printFrame.z,
       max(7.,printFrame.w),printMetrics,supportPalm,smoothstep(.16,.76,-digitFold.z),
-      knuckleDistance(digitFold.x),pressure,compressed);
+      knuckleDistance(digitFold.x),pressure,compressed,padShear);
     fingerDetail=skinCell*visible;
   }
   float palmVisible=handPalm*(1.-smoothstep(.38,1.04,palmPixel));

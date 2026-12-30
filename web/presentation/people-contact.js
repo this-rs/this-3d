@@ -9,19 +9,20 @@ import {BufferAttribute,DynamicDrawUsage,Matrix4,Vector3} from 'three';
 // the complete, underlying People surface. Live already chose that triangle
 // considering both distance and joint ownership in the generator. A free
 // hem cannot acquire an unrelated surface just because two limbs touch.
-function referenceSurface({live,count,contacts}){
+export function referenceSurface({live,count,contacts}){
   const header=new DataView(live.buffer,live.byteOffset,live.byteLength);
   const start=header.getUint32(0,true)===0x31565450?header.getUint32(4,true):0;
   if(header.getUint32(start+8,true)!==count)throw Error('Wrong People contact model');
   const faces=header.getUint32(start+12,true);
   const startPositions=start+24;
   if(startPositions+12*(count+faces)>live.length)throw Error('Truncated People contact model');
-  const positions=new Float32Array(count*3),normals=new Float32Array(count*3);
+  const positions=new Float32Array(count*3),normals=new Float32Array(count*3),index=new Uint32Array(faces*3);
   for(let i=0;i<positions.length;i++)positions[i]=header.getFloat32(startPositions+4*i,true);
   const a=new Vector3(),b=new Vector3(),c=new Vector3();
   for(let j=0;j<faces;j++){
     const k=startPositions+12*(count+j);
     const u=3*header.getUint32(k,true),v=3*header.getUint32(k+4,true),w=3*header.getUint32(k+8,true);
+    index[3*j]=u/3;index[3*j+1]=v/3;index[3*j+2]=w/3;
     a.fromArray(positions,u);
     b.fromArray(positions,v).sub(a).cross(c.fromArray(positions,w).sub(a));
     for(const i of [u,v,w]){
@@ -29,7 +30,7 @@ function referenceSurface({live,count,contacts}){
     }
   }
   for(let i=0;i<normals.length;i+=3)a.fromArray(normals,i).normalize().toArray(normals,i);
-  return {positions,normals,contacts};
+  return {positions,normals,contacts,index};
 }
 
 // Work in the actor's local space, including after a floating origin change.
@@ -315,11 +316,11 @@ function fabric(mesh,skin,surface,matrices,meshes){
   return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,joints,dispose(){knit?.dispose();gussets?.dispose();joints?.dispose();g.deleteAttribute('clothContact');}};
 }
 
-export function bindContacts(meshes,solver){
+export function bindContacts(meshes,solver,reference){
   if(!solver.contacts.length)return;
   const body=meshes.find(m=>m.material.name==='body');
   if(!body)return;
-  const surface=referenceSurface(solver),rigs=new Map();
+  const surface=reference??referenceSurface(solver),rigs=new Map();
   function bones(mesh){
     if(!rigs.has(mesh.skeleton))rigs.set(mesh.skeleton,palette(mesh));
     return rigs.get(mesh.skeleton).bones;
