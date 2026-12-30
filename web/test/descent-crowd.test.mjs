@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import {ok,equal,deepEqual,throws,rejects} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {join} from 'node:path';
+import {delimiter,join} from 'node:path';
 import {PerspectiveCamera,Scene,Vector3} from 'three';
 import {createDaylight} from '@this-rs/3d/three';
 import {districtPeople} from '../examples/descent/district-people.js';
 import {measureCrowd} from '../examples/descent/crowd-measure.js';
-import {crowdPlan,crowdPose} from '../examples/descent/sidewalk.js';
+import {crowdPlan,crowdPose,sidewalkPaths} from '../examples/descent/sidewalk.js';
 
 const site={x:14,z:124,seed:42,streets:[{from:[0,-94],to:[0,94],width:11,sidewalk:3.5},
   {from:[-76,0],to:[76,0],width:10,sidewalk:3}],trees:[{x:7.7,z:-42}],collisions:[]};
@@ -34,6 +34,40 @@ test('crowd follows both sides of clear sidewalks, including continuous turns at
 });
 
 const dir=process.env.THIS_3D_ANATOMY_DIR;
+const sceneFile=dir?join(dir,'scene.glb'):process.env.THIS_3D_SCENE_GLB?.split(delimiter)[0];
+test('a promenade keeps both residents when the first ordinary street has only one lane',{skip:!sceneFile},async t=>{
+  const old={self:globalThis.self,createImageBitmap:globalThis.createImageBitmap};
+  Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,height:8,close(){}})});
+  t.after(()=>Object.assign(globalThis,old));
+  // The straight walk starts on the first street. Only the second street
+  // can accommodate a return loop, beyond the ordinary actor draw radius.
+  const survey={...site,trees:[],streets:[
+    {from:[0,-94],to:[0,94],width:11,sidewalk:2},
+    {from:[200,-94],to:[200,94],width:11,sidewalk:3.5},
+  ],collisions:[{x:-6.61,z:0,halfX:.4,halfZ:94}]};
+  const paths=sidewalkPaths(survey),slots=crowdPlan(survey,2);
+  equal(paths.length,1);
+  equal(slots.length,2);
+  const data=readFileSync(sceneFile);
+  const model={textContent:data.toString('base64'),dataset:{pedestrian:createHash('sha256').update(data).digest('hex')}};
+  const people=await districtPeople(survey,[model,model],undefined,false,2);
+  const scene=new Scene(),material={defines:{},uniforms:{}},sun=new Vector3(1,2,1).normalize();
+  const wardrobe=[],light=createDaylight({sun});
+  const b=people.bind({scene,material,sun,sunMap:{uniforms:{}},light,height:()=>14.65,wardrobe});
+  t.after(()=>{b.dispose();people.dispose();light.dispose();wardrobe.forEach(g=>g.dispose());});
+  const camera=new PerspectiveCamera(55,16/9,.05,110);
+  camera.rotation.y=Math.PI;
+  for(const [crowded,path,n] of [[true,slots[0].route.path,2],[false,paths[0],1],[true,slots[0].route.path,2]]){
+    // Both sides of the promenade are visible ten metres back.
+    camera.position.set(crowded?path.x-7:path.x,16.3,path.z-10);
+    equal(b.draw(null,camera,0,.1,true,crowded),n);
+    equal(b.stats.population,n);
+    equal(b.stats.detailed,n);
+    equal(material.uniforms.passerOrigin1.value[3],crowded?1:0);
+    equal(scene.children.filter(g=>g.visible).length,n);
+  }
+});
+
 test('benchmark excludes decoding and warmup and rejects incomplete or scaled frames',async t=>{
   const old={requestAnimationFrame:globalThis.requestAnimationFrame,document:globalThis.document};
   t.after(()=>Object.assign(globalThis,old));

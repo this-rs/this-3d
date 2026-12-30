@@ -41,11 +41,14 @@ export function sidewalkGesture(path,i,time,pose,slot){
 }
 
 export async function districtPeople(site,elements,anatomy,vesselMap=false,count=0){
-  const slots=count>2?crowdPlan(site,count):[];
+  // The promenade can be on a different street from the ordinary walk.
+  // Keep the two detailed residents available for either route.
+  const slots=count>=2?crowdPlan(site,count):[];
   if(slots.length)await ready;
   const paths=sidewalkPaths(site),people=[];
+  const capacity=Math.min(2,Math.max(paths.length,slots.length));
   try{
-    for(const [i,el] of [...elements].slice(0,paths.length).entries()){
+    for(const [i,el] of [...elements].slice(0,capacity).entries()){
       const data=el.ownerDocument?.getElementById('people-detail-'+i);
       const actor=await createPasserby(embeddedBytes(el),el.dataset.pedestrian,{
         anatomy:anatomy?.(i+1),vesselMap,detail:data?embeddedBytes(data):undefined,deferDetail:true});
@@ -62,16 +65,23 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false,count
     const shade=people.map(({actor},i)=>contactShadow(actor,sun,material,i));
     const walkers=people.map(()=>createAvatar({height,sun,light,wardrobe}));
     const sphere=new Sphere(undefined,1.35),frustum=new Frustum(),matrix=new Matrix4();
-    const stats={population:people.length,detailed:0,triangles:0,travel:0,ms:0};
+    const ordinary=Math.min(people.length,paths.length);
+    const stats={population:ordinary,detailed:0,triangles:0,travel:0,ms:0};
     let crowd;
+    function hide(i,group){
+      shade[i]();
+      if(group.parent===scene)group.visible=false;
+    }
     function draw(renderer,camera,pixels,time,active,crowded=false){
       const before=performance.now();
       let visible=0;
+      stats.population=crowded&&people.length&&slots.length?slots.length:ordinary;
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
       for(const [i,{actor,path}] of people.entries()){
         const {group}=actor,walker=walkers[i];
         const slot=crowded&&slots[i];
+        if(!slot&&!path){hide(i,group);continue;}
         const pose=slot?crowdPose(slot,time):sidewalkPose(path,i,time);
         const base=height(pose.x,pose.z);
         sphere.center.set(pose.x,base+1,pose.z);
@@ -81,8 +91,7 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false,count
         if(active&&distance2<24**2&&actor.detail?.state==='idle')
           actor.detail.request().catch(error=>console.warn('Pedestrian detail',error));
         if(!active||distance2>68**2||!frustum.intersectsSphere(sphere)){
-          shade[i]();
-          if(group.parent===scene)group.visible=false;
+          hide(i,group);
           continue;
         }
         if(group.parent!==scene){
@@ -102,10 +111,7 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false,count
       stats.detailed=visible;
       if(crowded&&active&&people.length&&slots.length>people.length)
         crowd??=crowdBatches({scene,sun,sunMap,light,height,wardrobe},people,slots);
-      if(crowd){
-        stats.population=crowded?slots.length:people.length;
-        visible+=crowd.draw(time,camera,frustum,active&&crowded,stats,pixels);
-      }
+      if(crowd)visible+=crowd.draw(time,camera,frustum,active&&crowded,stats,pixels);
       stats.ms=performance.now()-before;
       return visible;
     }
