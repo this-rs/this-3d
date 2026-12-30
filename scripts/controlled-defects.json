@@ -29580,7 +29580,7 @@
     "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
     "file": "crates/people/src/glb.rs",
     "find": "stage.then(|| crate::stage::lighter(p, form))",
-    "replace": "stage.then(|| (p.clone().into_owned(), Mesh::default()))",
+    "replace": "stage.then(|| Ok::<_, String>((p.clone().into_owned(), Mesh::default())))",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
   },

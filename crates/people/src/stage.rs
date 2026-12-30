@@ -566,8 +566,131 @@ fn under_hair(mesh: &Mesh, maps: &mut Maps, thick: &Thick, skull: Vec3) {
     }
 }
 
+/// Re-impose the actual corneal contact on the decimated eyelid at full
+/// blink. The native producer keeps its vertices outside the globe, but
+/// a planar triangle between them may cut through the curved surface.
+/// Solve non-negative local vertex displacements along the viewing axis;
+/// each barycentric contact is a linear inequality in their Z offsets.
+/// This affects only the two Scene blink POSITION morphs, not rest,
+/// eye geometry, other expressions, materials or raster visibility.
+fn blink_contact(m: &mut Mesh, names: &[String], centre: Vec3, name: &str) -> Result<(), String> {
+    let Some(k) = names.iter().position(|n| n == name) else {
+        return Err(format!("missing {name}"));
+    };
+    let shape = &mut m.shapes[k];
+    let mut posed = m.places.clone();
+    for (&i, &d) in shape.at.iter().zip(&shape.places) {
+        posed[i as usize] += d;
+    }
+    // UV twins must stay joined in the resulting expression. The exact
+    // deformed coordinates are the group identity, not proximity bins.
+    let mut rank = HashMap::new();
+    let mut group = Vec::with_capacity(posed.len());
+    for v in &posed {
+        let n = rank.len();
+        let key = v.to_array().map(|x| (x + 0.0).to_bits());
+        group.push(*rank.entry(key).or_insert(n));
+    }
+    let mut lift = vec![0.0f32; rank.len()];
+    // The tiny clearance absorbs the chord approximation. We certify the
+    // actual exported ray witness independently; samples here are not a
+    // continuous proof of arbitrary surfaces.
+    const MARGIN: f32 = 0.00015;
+    const MAX_LIFT: f32 = 0.003;
+    for t in m.indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| posed[i as usize]);
+        let low = a.min(b).min(c) - centre;
+        let high = a.max(b).max(c) - centre;
+        if low.x > 0.012 || high.x < -0.012 || low.y > 0.012 || high.y < -0.012 || high.z <= 0.0 {
+            continue;
+        }
+        let side = a.distance(b).max(b.distance(c)).max(c.distance(a));
+        let n = (side / 0.00035).ceil().clamp(1.0, 48.0) as u32;
+        let ids = t.map(|i| group[i as usize]);
+        for i in 0..=n {
+            for j in 0..=n - i {
+                let v = i as f32 / n as f32;
+                let w = j as f32 / n as f32;
+                let u = (1.0 - v - w).max(0.0);
+                let norm = u + v + w;
+                let [u, v, w] = [u, v, w].map(|x| x / norm);
+                let q = a * u + b * v + c * w;
+                let d = q - centre;
+                if d.z <= 0.0 || d.x.hypot(d.y) >= 0.012 {
+                    continue;
+                }
+                let mut weights = [u, v, w];
+                // Merge equal UV-twin variables within a triangle.
+                for k in 0..3 {
+                    for l in k + 1..3 {
+                        if ids[k] == ids[l] {
+                            weights[k] += weights[l];
+                            weights[l] = 0.0;
+                        }
+                    }
+                }
+                let already = ids
+                    .iter()
+                    .zip(weights)
+                    .map(|(&id, weight)| lift[id] * weight)
+                    .sum::<f32>();
+                let current = q + Vec3::Z * already;
+                if eyes::inside(centre, current) <= -MARGIN {
+                    continue;
+                }
+                // Analytic eye contact is monotone along +Z in front of the
+                // globe. Refuse an unrealisable correction rather than
+                // moving an unrelated surface several millimetres.
+                if eyes::inside(centre, q + Vec3::Z * MAX_LIFT) > -MARGIN {
+                    return Err(format!(
+                        "{name}: eyelid contact displacement exceeds {MAX_LIFT} m"
+                    ));
+                }
+                let (mut lo, mut hi) = (already, MAX_LIFT);
+                for _ in 0..18 {
+                    let mid = (lo + hi) * 0.5;
+                    if eyes::inside(centre, q + Vec3::Z * mid) > -MARGIN {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let norm = weights.iter().map(|w| w * w).sum::<f32>();
+                if norm <= 0.0 {
+                    continue;
+                }
+                // Orthogonal projection onto the contact half-space. All
+                // coefficients and increments are nonnegative, so subsequent
+                // constraints cannot re-open a previous one.
+                let extra = (hi - already).max(0.0) / norm;
+                for (&id, weight) in ids.iter().zip(weights) {
+                    lift[id] += extra * weight;
+                    if !lift[id].is_finite() || lift[id] > MAX_LIFT {
+                        return Err(format!("{name}: eyelid correction exceeds {MAX_LIFT} m"));
+                    }
+                }
+            }
+        }
+    }
+    let mut known = vec![false; posed.len()];
+    for (&i, d) in shape.at.iter().zip(&mut shape.places) {
+        known[i as usize] = true;
+        d.z += lift[group[i as usize]];
+    }
+    for (i, &id) in group.iter().enumerate() {
+        if !known[i] && lift[id] > 0.0 {
+            shape.at.push(i as u32);
+            shape.places.push(Vec3::Z * lift[id]);
+            shape.normals.push(Vec3::ZERO);
+        }
+    }
+    // Existing Scene glTF includes POSITION morphs only. Source normals
+    // and the native full-resolution expression are deliberately unchanged.
+    Ok(())
+}
+
 /// The same person, of few triangles.
-pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
+pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mesh), String> {
     let small = form == crate::glb::Form::Scene;
     let aims = if small { SCENE } else { LEAD };
     let mut p = p.clone();
@@ -605,6 +728,10 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
         }
     }
     less(&mut p.skins[0].0, &names, aims.face);
+    if small {
+        blink_contact(&mut p.skins[0].0, &names, p.eyes[0].0, "eyeBlink_L")?;
+        blink_contact(&mut p.skins[0].0, &names, p.eyes[1].0, "eyeBlink_R")?;
+    }
     less(&mut p.skins[1].0, &names, aims.scalp);
     less(&mut p.mouth, &names, aims.mouth);
     for (centre, b) in &mut p.eyes {
@@ -628,7 +755,7 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
             w.follows = old.iter().map(|i| w.follows[*i]).collect();
         }
     }
-    (p, lashes)
+    Ok((p, lashes))
 }
 
 /// Hair as triangles, rigid on the head.
