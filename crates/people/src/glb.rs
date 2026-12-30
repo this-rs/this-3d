@@ -752,7 +752,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         for (i, q) in [
             (&m.colour, 92),
             (&m.normal, 92),
-            (&m.sheet, 90),
+            (&m.sheet, 96),
             (&m.flesh, 88),
         ]
         .into_iter()
@@ -805,6 +805,16 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
         if per == 4 {
             m["emissiveTexture"] = json!({"index": k + 3});
+        }
+        m["extras"]["this"]["vascularField"] = json!("surface-1");
+        if matches!(name, "face" | "body" | "head") {
+            let muscle = (0.84 + 0.28 * g.build.muscle).clamp(0.22, 1.9);
+            let fat_mm = (12. + 4.8 * g.build.weight - 1.6 * g.build.muscle).clamp(3., 34.);
+            m["extras"]["this"]["skinProfile"] = json!({
+                "version":1,"seed":(g.seed ^ (g.seed>>32)) as u32,"skin":g.melanin,
+                "blood":g.blood,"freckles":g.freckles,"fatMm":fat_mm,"muscle":muscle,
+                "vessels":"sheet.b"
+            });
         }
         m
     };

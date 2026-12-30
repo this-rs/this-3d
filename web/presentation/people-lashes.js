@@ -1,6 +1,6 @@
 import {lidContact} from './people-lid.js';
 import {browMotion} from './people-folds.js';
-import {BufferAttribute,Vector3,Vector4} from 'three';
+import {BufferAttribute,Matrix3,Matrix4,Vector3,Vector4} from 'three';
 import {faceSunGLSL} from './people-sun.js';
 
 // People exports paired edges with opposite radial normals. The texture
@@ -304,4 +304,60 @@ export function dressLashes(mesh,material,field){
       .replace('#include <normal_fragment_maps>','normal=normalize(vNormal);')
       .replace('#include <lights_physical_pars_fragment>','$&\n'+direct);
   };
+}
+
+// The eye rotates inside a stationary socket. Fit the opening in head
+// space from the roots attached to each lid, in mm. The quadratic least
+// squares fit is linear in height: pre-fit the morph deltas once, then
+// only blend three coefficients per lid while playing an expression.
+export function createLidEdges(root){
+  const head=root.getObjectByName('Head');
+  const eyes=['eye_left','eye_right'].map(name=>root.getObjectByName(name));
+  const edges=[new Vector3(3.55,0,-3.3),new Vector3(-5.1,0,3.8)];
+  edges.push(...edges.map(e=>e.clone()));
+  const inverse=new Matrix4();
+  const uniforms={lidEdges:{value:edges},socketFromWorld:{value:inverse}};
+  let lashes;
+  root.traverse(o=>{if(o.isSkinnedMesh&&o.material.name==='hair'&&o.geometry.attributes.uv)lashes=o;});
+  const fits=[];
+  if(head&&lashes&&eyes.every(Boolean)){
+    const {position,uv}=lashes.geometry.attributes;
+    const deltas=lashes.geometry.morphAttributes.position??[];
+    root.updateWorldMatrix(true,true);
+    const v=new Vector3(),p=new Vector3(),q=new Vector3();
+    const centres=eyes.map(e=>e.getWorldPosition(new Vector3()));
+    for(let k=0;k<4;k++){
+      const centre=centres[k>>1],A=new Matrix3().multiplyScalar(0);
+      const offsets=deltas.map(()=>new Vector3()),rest=new Vector3();
+      for(let i=0;i+1<position.count;i+=2){
+        if(uv.getY(i)>.051)continue;
+        p.fromBufferAttribute(position,i);q.fromBufferAttribute(position,i+1);
+        // The two rows have different shaft diameters (110 and 50 µm).
+        if(Math.abs(p.distanceTo(q)-(k%2?.00005:.00011))>.000013)continue;
+        p.lerp(q,.5).sub(centre).multiplyScalar(1000);
+        if(Math.abs(p.x)>10.8||Math.abs(p.y)>7||p.z<4||p.z>16)continue;
+        const x=p.x*.1;
+        v.set(1,x,x*x);
+        for(let j=0;j<9;j++)A.elements[j]+=v.getComponent(j%3)*v.getComponent(Math.floor(j/3));
+        rest.addScaledVector(v,p.y+(k%2?.15:-.15));
+        offsets.forEach((offset,j)=>offset.addScaledVector(v,1000*deltas[j].getY(i)));
+      }
+      if(A.determinant()<.01)continue;
+      A.invert();
+      rest.applyMatrix3(A);
+      offsets.forEach(offset=>offset.applyMatrix3(A));
+      fits.push({edge:edges[k],rest,offsets});
+    }
+  }
+  function update(){
+    if(head)inverse.copy(head.matrixWorld).invert();
+    for(const {edge,rest,offsets} of fits){
+      edge.copy(rest);
+      for(let i=0;i<offsets.length;i++){
+        const w=lashes.morphTargetInfluences[i];
+        if(w)edge.addScaledVector(offsets[i],w);
+      }
+    }
+  }
+  return {uniforms,update};
 }

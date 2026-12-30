@@ -175,7 +175,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     table: buffer('table', 4 * frame.table.length, usage.UNIFORM),
   };
   for (const [name, {words: long, each, head = 0, if: only, twice}] of Object.entries(frame.buffers)) {
-    for (const own of twice ? [name, NEXT] : [name]) buffers[own] = buffer(own, each && !held[each] || only && !held[only] ? 0 : 4 * (head + long * (each ? held[each] : 1)));
+    // The world light meets on its way is held from the first view that asks for light to go on, and not before: until then the least a
+    // binding takes, however much room it was given.
+    const unlit = each === 'near' || only === 'near';
+    for (const own of twice ? [name, NEXT] : [name]) buffers[own] = buffer(own, unlit || each && !held[each] || only && !held[only] ? 0 : 4 * (head + long * (each ? held[each] : 1)));
   }
   // Where each page of a picture hangs, and which are looked at.
   const leaves = pictures?.pictures.reduce((sum, {pages}) => sum + pages.length, 0) ?? 0;
@@ -236,8 +239,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const knows = {PICTURES: held.leaves > 0, BENDS: held.borne > 0};
   const sorts = Array.from({length: 2 ** frame.sorts.of.length}, (_, k) => k).filter(k => frame.sorts.of.every((what, bit) => !(k >> bit & 1) || knows[what]));
   held.sorts = sorts.length > 1 ? sorts.length : 0;
-  // What there is no room for is never carried out.
-  const programs = Object.fromEntries(Object.entries(frame.programs).filter(([, {room, if: only = how}]) => (!room || held[room]) && only === how).map(([name, program]) => {
+  // What there is no room for is never carried out, and what light goes on by is not made until a view asks for it: room for the
+  // world around the eye is not yet a frame that looks through it. Those are made in the frame that first asks, so they are not waited
+  // for as the others are.
+  const makeProgram = (name, program, waited) => {
     const draws = Array.isArray(program.entry);
     const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
@@ -248,20 +253,28 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const made = (without = [], sort = null) => {
       const constants = {...Object.fromEntries(Object.entries(knows).map(([what, own]) => [what, own ? 1 : 0])),
         ...sort !== null && {SORTED: 1, ...Object.fromEntries(frame.sorts.of.map((what, bit) => [what, sort >> bit & 1]))}, ...Object.fromEntries(without.map(what => [what, 0]))};
-      return draws ? device.createRenderPipelineAsync({label: name, layout,
+      if (!draws) {
+        const compute = {label: name, layout, compute: {module, entryPoint: program.entry, constants}};
+        return waited ? device.createComputePipelineAsync(compute) : device.createComputePipeline(compute);
+      }
+      const render = {label: name, layout,
         vertex: {module, entryPoint: sort === null ? program.entry[0] : program.sorted, constants,
           ...sort !== null && {buffers: [{arrayStride: 4, stepMode: 'instance', attributes: [{format: 'uint32', offset: 0, shaderLocation: 0}]}]}},
         fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
         primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
-        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
-        : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry, constants}});
+        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}};
+      return waited ? device.createRenderPipelineAsync(render) : device.createRenderPipeline(render);
     };
     const each = sort => (program.without ?? []).map(without => ({without, pipeline: made(without, sort)}));
     // Of those that light sorted pixels only the one that does for all is made for whoever wants to see what no picture shows.
     const own = program.sorted && held.sorts ? sorts.map(sort => ({sort, fewer: each(sort)})) : null;
-    return [name, {group, pipeline: made(), fewer: own ? [] : each(null), sorts: own}];
-  }));
+    return {group, pipeline: made(), fewer: own ? [] : each(null), sorts: own};
+  };
+  const programs = Object.fromEntries(Object.entries(frame.programs)
+    .filter(([, {room, if: only = how}]) => room !== 'near' && (!room || held[room]) && only === how)
+    .map(([name, program]) => [name, makeProgram(name, program, true)]));
 
+  let previousLighting = 0;
   let tile = 1, tiles = [0, 0], blocks = null, size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
   // How many passes of a frame are carried out: all, but for who measures what each of them takes.
   let until = Infinity;
@@ -326,8 +339,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     release();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
     textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, halves, if: only}]) => {
-      // Of what there is nothing of, one pixel.
-      const lacking = only === 'fewer' && !fewer() || only === 'near' && !held.near;
+      // Of what there is nothing of, one pixel; and so of what light goes on by, until a view asks for it: full-sized and never
+      // written, it would be read as it happened to be made, for shade looks into it whether light goes on or not.
+      const lacking = only === 'fewer' && !fewer() || only === 'near' && !lit;
       const made = () => device.createTexture({label, size: lacking ? [1, 1] : whole ? outer : small ? tiles : halves ? size.map(side => Math.ceil(side / 2)) : size, format, usage: small || halves ? usage | GPUTextureUsage.STORAGE_BINDING : usage});
       return [label, twice ? [made(), made()] : [made()]];
     }));
@@ -501,6 +515,34 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       : {buffer: buffers[what.buffer === 'near' && (what.next === true) === (own === world) ? NEXT : what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
   let gallery = null;
+  // Whether light has been asked to go on: until then the world it meets has neither programs nor buffers.
+  let lit = false;
+  function light() {
+    if (lit) return;
+    lit = true;
+    for (const [name, {words: long, each, head = 0, if: only, twice}] of Object.entries(frame.buffers)) {
+      if (each !== 'near' && only !== 'near') continue;
+      for (const own of twice ? [name, NEXT] : [name]) {
+        buffers[own].destroy();
+        buffers[own] = buffer(own, 4 * (head + long * (each ? held[each] : 1)));
+      }
+    }
+    for (const name of ['near', NEXT]) device.queue.writeBuffer(buffers[name], 0, new Uint32Array([held.near]));
+    for (const [name, program] of Object.entries(frame.programs)) {
+      if (program.room === 'near') programs[name] = makeProgram(name, program, false);
+    }
+    // What was one pixel for want of a view that asks is now as large as the screen has it.
+    if (textures) {
+      const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.STORAGE_BINDING;
+      for (const [label, {format, twice, if: only}] of Object.entries(frame.textures)) {
+        if (only !== 'near') continue;
+        for (const own of textures[label]) own.destroy();
+        const made = () => device.createTexture({label, size: size.map(side => Math.ceil(side / 2)), format, usage});
+        textures[label] = twice ? [made(), made()] : [made()];
+      }
+    }
+    groups = null;
+  }
   async function ready() {
     for (const own of Object.values(programs)) for (const one of [own, ...own.fewer, ...(own.sorts ?? []).flatMap(({fewer}) => fewer)]) one.pipeline = await one.pipeline;
     if (pictures) gallery ??= createGallery(device, {hang: frame.hang, how: frame.hang[how], squares: held.leaves, source: pictures,
@@ -564,6 +606,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     if(giV2&&(count>=0xffffffff||staticGiKey(view).some((x,i)=>x!==staticGiV2[i])))
       throw new TypeError('Virtual geometry: static GI view/epoch changed');
     if (view.bounced === true && !held.near) throw new TypeError('Virtual geometry: light goes on through the world around the eye, and `rooms.near` has no room for it');
+    if (view.bounced === true) light();
     // Within a pixel, another place each time: as far as numbers of two and three go around it before they come back.
     const still = view.steady !== true, turn = count % 2, aside = still ? [0, 0] : jitter[count % jitter.length];
     const own = {clip: Float32Array.from(view.clip), aside}, before = view.before ? {clip: view.before, aside: [0, 0]} : last ?? own;
@@ -582,7 +625,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0) | (giV2 ? frame.staticGiV2.flag : 0) | (staticGiDraining ? frame.staticGiV2.drainFlag : 0);
+    // A previous colour is usable only under the same lighting mode.
+    const lighting = view.bounced === true ? (view.reflections === true ? 2 : 1) : 0;
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh && lighting === previousLighting ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0) | (giV2 ? frame.staticGiV2.flag : 0) | (staticGiDraining ? frame.staticGiV2.drainFlag : 0);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);
@@ -617,7 +662,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       device.queue.writeBuffer(buffers.lamps, 64, shining);
       turned = false;
     }
-    if (full) fresh = anew = false;
+    if (full) {
+      previousLighting = lighting;
+      fresh = anew = false;
+    }
     drawn = full;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});

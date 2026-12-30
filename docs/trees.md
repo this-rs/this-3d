@@ -60,7 +60,67 @@ A tree that is far cannot have ten thousand twigs, and a few large ones in their
 own portrait (`far.rs`): its leaves and its twigs as they are from the south and from the east, on two cards that bend with its stem, around that and its limbs,
 which stay what they are. The picture is made as that of a twig is. It says which way each leaf looks and how much of the sky it sees, and has no sun in it.
 
-What must stay the same is how much of what is behind it a crown hides, and a test holds that against the tree with all its twigs.
+For an ascending stem, the two cards share an adaptive sequence of rows: at every height their intersection stays within 0.10 m horizontally of the original
+axis. Each accepted interval checks the radial error at all source vertices in f64. Because the difference between the two lines is affine between successive
+source vertices, its norm cannot have a larger value in the interior. The real tip is retained, and any extra height is a vertical continuation from that tip.
+There is no minimum row spacing that could hide a sharp bend. A folded (non-ascending) axis is kept as-is; a single-valued separation by height is not defined
+for it, and overlapping cards do not have the same silhouette guarantee.
+
+The generic model retains exactly `min(Detail::sprays, number of sprays)` source sprays, without replacement. A zero budget makes no leaves, and a budget
+at least as large as the source retains all sprays without random thinning. Card area is scaled as before; small budgets do not certify crown occlusion.
+
+The test `a_tree_that_goes_away` compares the area hidden at each distance against LOD0 from the south and east for stand members 3, 10 and 16.
+For all eighteen trees, run `cargo run --locked --release -p this-3d-flora --example qualify_lod`. Its CSV compares area and mask intersection over union
+against capped LOD0 at 0°, 45°, 90° and 135°. It uses a 512 × 512 orthographic CPU raster with nearest sampling and alpha > 127.
+The crossed cards can miss parts of the silhouette, particularly on the diagonal. The geometric bound above does not constrain the rendered area
+or the effect of GPU filtering. Timings exclude growth, twig texture preparation and mask rasterisation. Each portrait time is repeated for all rows
+of an individual and each model time for its four angles.
+
+### Seeing a crown obliquely
+
+`Tree::portrait` still gives the original cardinal pair. For a known sight line, use
+`tree.portrait_on(family, twig, PortraitAxes::nearest(azimuth))`. The angle is in tree-local radians with screen right
+`(cos(azimuth), 0, sin(azimuth))`. The diagonal pair is baked at 45° and 135° from the same wood and sprays.
+Both strips contain an explicit central edge through the original adaptive rows. This doubles the card triangles only for
+the diagonal geometry. It keeps the same texture dimensions, the same material count and the certified shared edge.
+
+For several instances cache both bakes once per distinct tree. Bind a matched mesh and picture for each instance.
+Drawing all four cards together overfills the crown. Each additional raw picture takes 1.25 MiB including openness.
+Start with `PortraitAxes::nearest` and update with `axes = axes.follow(azimuth)` to keep the current pair within
+2° of a sector boundary. This limits chatter. Crossing the band can still change the silhouette in one frame.
+A single GLB keeps one pair. Its optional final argument selects the viewing angle in **degrees** at export time.
+Nadir uses its own impostors. Its pack format and browser path are unchanged.
+
+```sh
+cargo run --release --locked -p this-3d-flora --example qualify_lod -- --oblique > oblique.csv
+cargo run --release --locked -p this-3d-flora --features glb --example tree -- . 7 3 45
+```
+
+The first command compares the original and nearest pairs against the same LOD0 mask at twenty angles,
+including sector boundaries and intermediate views, for both distant levels. The extra bake time repeats for each tree.
+The second writes a fixed diagonal GLB. On an Apple Metal machine, measure the alpha-tested depth pass separately:
+
+```sh
+out=$(mktemp -d)
+cargo run --release --locked -p this-3d-flora --example portrait_gpu -- "$out/scenes.bin"
+swiftc -O scripts/flora-gpu.swift -o "$out/flora-gpu"
+"$out/flora-gpu" "$out/scenes.bin" > "$out/metal.json"
+```
+
+The 1536 × 768 target fits the projection's six columns and three rows. Each tree gets a 256 × 256 square so a
+metre has the same scale along both axes. One indexed draw covers all 18 trees with 18 alpha layers. Each timed command buffer
+holds 16 independently cleared passes. The report uses completed Metal GPU timestamps, four warm-up pairs then
+30 alternating pairs. It excludes baking, uploads, CPU submission time, shading and presentation. The 0° pair
+uses identical inputs as a noise control. The 30°, 45° and 135° pairs compare the cardinal bake with the selected
+one. The figures describe this pass only, not the frame cost of a lit forest.
+
+The two masks at 0° must match pixel for pixel. Each mask must cover more than 1% of the target and leave some
+background visible. This check is specific to the fixed stand and catches a missing canopy even if the wood still
+draws. A CPU check of the 16 inputs at this resolution found 0.35–0.59% coverage for wood alone and 2.88–3.21%
+with foliage. The renderer reads the masks during warm-up, outside the timed samples.
+
+For the historical four-angle comparison on `f0517cb5`, use the same `qualify_lod.rs` from `942a7f19` on both
+revisions. The twenty-angle example requires the newer `PortraitAxes` API.
 
 ## Checked against
 
@@ -84,8 +144,8 @@ What must stay the same is how much of what is behind it a crown hides, and a te
 | The ridge of a root | asked for the same all along | 10 % |
 | How far the bark is, at any place around a foot | changes by one centimetre with each | a factor of 2.2 |
 | Bark on a foot | as long and as wide as it was solved, within a factor of two | 96 % of it |
-| A tree that goes away | hides as much of what is behind it as beside it | 18 % |
-| The cards of a portrait | nowhere further from the middle of the stem, in eighteen trees | 16 cm |
+| A tree that goes away | area hidden relative to LOD0, south and east, stand members 3, 10 and 16 | 20 % |
+| The cards of a portrait | horizontal error at the same height, ascending stems (all vertices, with affine-segment bound) | 10 cm |
 | A leaf that has come down | in nothing, and no lower at any other tilt | 0.1 mm |
 
 ## What one gets

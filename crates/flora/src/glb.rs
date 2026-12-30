@@ -125,6 +125,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 }
 
 /// One file. `relief` is the bark of its family, and `picture` is what its leaves are drawn with: a twig or a portrait.
+/// Empty parts are omitted. At least one of the two meshes must have triangles.
 pub fn write(family: usize, model: &Model, relief: &Relief, picture: &Picture) -> Vec<u8> {
     let mut body: Vec<u8> = vec![];
     let mut views: Vec<String> = vec![];
@@ -142,6 +143,11 @@ pub fn write(family: usize, model: &Model, relief: &Relief, picture: &Picture) -
     };
     let mut primitives = vec![];
     for (material, mesh) in [&model.wood, &model.leaves].into_iter().enumerate() {
+        // At the horizon a sapling can be entirely on its portrait. Keep the
+        // material number even if the wood has no primitive to export.
+        if mesh.index.is_empty() {
+            continue;
+        }
         let floats =
             |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
         let n = mesh.at.len();
@@ -209,6 +215,7 @@ pub fn write(family: usize, model: &Model, relief: &Relief, picture: &Picture) -
             r#"{{"attributes":{{"POSITION":{at},"NORMAL":{normal},"TEXCOORD_0":{uv},"COLOR_0":{colour}}},"indices":{index},"material":{material}}}"#
         ));
     }
+    assert!(!primitives.is_empty(), "a tree needs at least one triangle");
     let [colour, look] = bark(family, relief);
     let [leaf, lean] = leaves(family, picture);
     let images = [
@@ -258,6 +265,32 @@ mod tests {
     use super::*;
     use crate::model::DETAILS;
     use crate::stand::stand;
+
+    #[test]
+    fn a_portrait_can_be_the_only_primitive() {
+        let one = &stand()[6];
+        let tree = one.grown();
+        // Force the horizon case even if this sapling gains a thicker stem.
+        let mut detail = DETAILS[3];
+        detail.least = f32::MAX;
+        let mut model = tree.model(one.family, one.seed, &detail);
+        assert!(model.wood.index.is_empty());
+        let leaves = crate::twig::leaves().map(|l| l.picture(64, 96));
+        let twig = crate::twig::twig(one.family).picture(&leaves);
+        let (picture, cards) = tree.portrait(one.family, &twig);
+        model.leaves = cards;
+        let bytes = write(
+            one.family,
+            &model,
+            &crate::bark::smooth(64, 128, 3),
+            &picture,
+        );
+        let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let json = std::str::from_utf8(&bytes[20..20 + len]).unwrap();
+        assert_eq!(json.matches(r#""attributes":"#).count(), 1);
+        assert!(json.contains(r#""material":1}"#));
+        assert!(!json.contains(r#""count":0,"#));
+    }
 
     /// The lengths that it says are those that it has, and its pictures are PNG that can be read back.
     #[test]

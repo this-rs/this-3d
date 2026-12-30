@@ -104,7 +104,8 @@ pub struct Rooms {
     /// is held for them if no surface bends.
     pub borne: u32,
     /// Clusters around the eye that light meets on its way from one surface to another, 2.5 KB each. Where there are more, that world is told
-    /// more coarsely.
+    /// more coarsely. Room alone holds nothing and compiles nothing: its buffers and programs come with the first view that asks for
+    /// `View::bounced`, so a drawing that never does pays neither for them nor for making them.
     pub near: u32,
     /// Pages of the pictures that lie on surfaces, by forty-nines: as many as a view looks at and some more. They take 64 KB each where the
     /// device has `TEXTURE_COMPRESSION_BC`, and 177 KB otherwise.
@@ -174,7 +175,8 @@ pub struct View {
     pub shadow: bool,
     /// Whether the picture is told from many frames, each of which looks at another place within a pixel.
     pub steady: bool,
-    /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it.
+    /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it. The first
+    /// view that asks for it is the one that has its programs made and its buffers held.
     pub bounced: bool,
     /// Whether smooth surfaces show what is around them, in sight or not, where light goes on: the eye's way is followed from one of each two
     /// by two of their pixels.
@@ -570,6 +572,11 @@ fn format_of(told: &Value) -> wgpu::TextureFormat {
 pub struct Drawing {
     frame: Value,
     programs: BTreeMap<String, Program>,
+    /// That of the screen a frame ends on, and whether any surface bends: what a program is made with, for those made late.
+    format: wgpu::TextureFormat,
+    bends: bool,
+    /// Whether light has been asked to go on: until then the world it meets has neither programs nor buffers.
+    lit: bool,
     /// How a program looks a texture up: between its pixels, or at each as it is.
     smooth: wgpu::Sampler,
     nearest: wgpu::Sampler,
@@ -588,6 +595,8 @@ pub struct Drawing {
     begins: Vec<(String, u64, u64)>,
     screen: Option<Screen>,
     fresh: bool,
+    /// Whether the last complete frame used bounced light and reflections.
+    previous_lighting: [bool; 2],
     /// What stands there, and what its surfaces hang on.
     stood: Stood,
     bones: Vec<Bones>,
@@ -797,9 +806,14 @@ impl Drawing {
         for (name, own) in pairs(&frame["buffers"]) {
             let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
             let head = own.get("head").map_or(0, whole);
-            // What only some frames have to do with comes with the first of them.
-            let lacks = (own.get("if"))
-                .is_some_and(|only| text(only) == "restless" || rooms.of(text(only)) == 0);
+            // What only some frames have to do with comes with the first of them: what moves, and the world light meets on its way,
+            // which no frame has until a view asks for light to go on.
+            let unlit = ["each", "if"]
+                .iter()
+                .any(|of| own.get(of).is_some_and(|only| text(only) == "near"));
+            let lacks = unlit
+                || (own.get("if"))
+                    .is_some_and(|only| text(only) == "restless" || rooms.of(text(only)) == 0);
             let size = if each == 0 || lacks {
                 0
             } else {
@@ -883,8 +897,10 @@ impl Drawing {
             "sorts" => sorted,
             own => rooms.of(own) > 0,
         };
-        // What there is no room for is never carried out.
+        // What there is no room for is never carried out, and what light goes on by is not made until a view asks for it: room for
+        // the world around the eye is not yet a frame that looks through it.
         let programs = pairs(&frame["programs"])
+            .filter(|(_, told)| told.get("room").is_none_or(|own| text(own) != "near"))
             .filter(|(_, told)| (told.get("room")).is_none_or(|own| has_room(text(own))))
             .filter(|(_, told)| told.get("if").is_none_or(|own| text(own) == how))
             .map(|(name, told)| {
@@ -957,6 +973,9 @@ impl Drawing {
         }
         Ok(Self {
             programs,
+            format,
+            bends,
+            lit: false,
             smooth,
             nearest,
             levels,
@@ -971,6 +990,7 @@ impl Drawing {
             begins,
             screen: None,
             fresh: true,
+            previous_lighting: [false; 2],
             stood: Stood::new(),
             bones: surfaces.iter().map(|own| Bones::read(own)).collect(),
             shining: Vec::new(),
@@ -1110,9 +1130,11 @@ impl Drawing {
         let blocks = size.map(|side| side.div_ceil(block));
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
-            let lacking = told.get("if").is_some_and(|own| {
-                own == "fewer" && size == outer || own == "near" && self.room_for_near == 0
-            });
+            // What light goes on by is one pixel until a view asks for it: full-sized and never written, it would be read as it
+            // happened to be made, for shade looks into it whether light goes on or not.
+            let lacking = told
+                .get("if")
+                .is_some_and(|own| own == "fewer" && size == outer || own == "near" && !self.lit);
             let [width, height] = if lacking {
                 [1, 1]
             } else if is("outer") {
@@ -1532,6 +1554,95 @@ impl Drawing {
         self.room_for_near.div_ceil(TOLD_AT_ONCE).max(1)
     }
 
+    /// The world light meets on its way from one surface to another, held and made ready: with the first view that asks for light to
+    /// go on, and never before. Until then its buffers are the least a binding takes and its programs do not exist, however much room
+    /// `Rooms::near` was given.
+    fn light(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.lit {
+            return;
+        }
+        self.lit = true;
+        let storage = wgpu::BufferUsages::STORAGE;
+        for (name, own) in pairs(&self.frame["buffers"]) {
+            let unlit = ["each", "if"]
+                .iter()
+                .any(|of| own.get(of).is_some_and(|only| text(only) == "near"));
+            if !unlit {
+                continue;
+            }
+            let each = own.get("each").map_or(1, |of| {
+                if text(of) == "near" {
+                    self.room_for_near
+                } else {
+                    1
+                }
+            });
+            let head = own.get("head").map_or(0, whole);
+            let size = 4 * (head + whole(&own["words"]) * u64::from(each));
+            self.buffers
+                .insert(name.clone(), buffer(device, name, size, storage));
+            if own.get("twice").is_some() {
+                self.buffers
+                    .insert(NEXT.to_string(), buffer(device, NEXT, size, storage));
+            }
+        }
+        for name in ["near", NEXT] {
+            queue.write_buffer(&self.buffers[name], 0, &bytes(&[self.room_for_near]));
+        }
+        let knows = Knows::new(
+            &self.frame,
+            vec![
+                ("PICTURES", self.room_for_leaves > 0),
+                ("BENDS", self.bends),
+            ],
+        );
+        let format = self.format;
+        let formats = |name: &str| match name {
+            "screen" => format,
+            _ => format_of(&self.frame["textures"][name]["format"]),
+        };
+        for (name, told) in pairs(&self.frame["programs"]) {
+            if told.get("room").is_some_and(|own| text(own) == "near") {
+                let made = program(device, name, told, &self.common, formats, &knows);
+                self.programs.insert(name.clone(), made);
+            }
+        }
+        // What was one pixel for want of a view that asks is now as large as the screen has it.
+        if let Some(screen) = &mut self.screen {
+            let size = screen.size;
+            for (name, told) in pairs(&self.frame["textures"]) {
+                if told.get("if").is_none_or(|own| own != "near") {
+                    continue;
+                }
+                let halves = size.map(|side| side.div_ceil(2));
+                let many = if told.get("twice").is_some() { 2 } else { 1 };
+                let made = (0..many)
+                    .map(|_| {
+                        device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some(name),
+                            size: wgpu::Extent3d {
+                                width: halves[0],
+                                height: halves[1],
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: format_of(&told["format"]),
+                            usage: wgpu::TextureUsages::STORAGE_BINDING
+                                | wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_SRC,
+                            view_formats: &[],
+                            texture_binding_view_dimension: None,
+                        })
+                    })
+                    .collect();
+                screen.textures.insert(name.clone(), made);
+            }
+        }
+        self.bind(device);
+    }
+
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
     ///
     /// # Panics
@@ -1557,6 +1668,9 @@ impl Drawing {
             !view.bounced || self.room_for_near > 0,
             "light goes on through the world around the eye, and `Rooms::near` has no room for it"
         );
+        if view.bounced {
+            self.light(device, queue);
+        }
         // A frame that is not carried out whole (see `only`) leaves what the next one has to know as it was: its shadows have seen nothing move.
         let full = self.until >= list(&self.frame["passes"]).len();
         // What moved in the last frame has come to rest, unless it was told to move on.
@@ -1637,8 +1751,10 @@ impl Drawing {
         [words[68], words[69], words[70]] = view.environment.kinds();
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.stood.things();
+        let lighting = [view.bounced, view.bounced && view.reflections];
+        let known = !view.cut && !self.fresh && lighting == self.previous_lighting;
         words[40] = u32::from(view.fast && !self.fresh)
-            | (u32::from(!view.cut && !self.fresh) << 6)
+            | (u32::from(known) << 6)
             | (u32::from(view.fine) << 1)
             | (u32::from(self.stood.anew) << 3)
             | (u32::from(!view.shadow) << 4)
@@ -1658,6 +1774,7 @@ impl Drawing {
         words[92..94].copy_from_slice(&screen.tiles);
         words[94..96].copy_from_slice(&[screen.tile, self.count]);
         if full {
+            self.previous_lighting = lighting;
             self.fresh = false;
             self.stood.anew = false;
         }

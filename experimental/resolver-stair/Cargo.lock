@@ -717,6 +717,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d"
+version = "0.1.0"
+
+[[package]]
 name = "this-3d-generation"
 version = "0.1.0"
 dependencies = [
@@ -758,8 +762,18 @@ dependencies = [
  "glam",
  "jpeg-encoder",
  "serde_json",
+ "this-3d",
  "this-3d-generation",
  "this-3d-mesh-edit",
+ "this-3d-world",
+]
+
+[[package]]
+name = "this-3d-world"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "this-3d",
 ]
 
 [[package]]

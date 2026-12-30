@@ -370,13 +370,22 @@ fn scene_material_budget(p: &mut Person) {
 
 /// What hides light and how rough a skin is, for a reader that lets no light through it: as smooth as the close file says it, it would shine like plastic.
 fn matter(sheet: &RgbImage) -> RgbImage {
+    // Skin's metallic factor is zero. Keep the averaged vascular field
+    // in the blue channel on the face, scalp and body in both LODs.
     let mut m = halved(sheet);
     for p in m.pixels_mut() {
         p.0[1] = (255.0 * (0.36 + 0.5 * f32::from(p.0[1]) / 255.0)) as u8;
-        // (Nor is it a metal: the factor says so, and the picture too.)
-        p.0[2] = 0;
     }
     m
+}
+
+#[test]
+fn staged_skin_keeps_vessels_separate_from_gloss_and_occlusion() {
+    let sheet = RgbImage::from_fn(2, 2, |x, y| Rgb([92, 48, (x * 100 + y * 60) as u8]));
+    let reduced = matter(&sheet);
+    let [occlusion, roughness, vascular] = reduced.get_pixel(0, 0).0;
+    assert_eq!((occlusion, vascular), (92, 80));
+    assert!(roughness > 48);
 }
 
 /// Where a skin sees little of the outside — a nostril, the corner of an eye, behind an ear — it is darker, even under a lamp whose shadow is too coarse to tell.

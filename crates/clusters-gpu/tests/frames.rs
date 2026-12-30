@@ -3117,6 +3117,49 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
+/// Room for the world around the eye is not a frame that looks through it: until a view asks for light to go on, that world has
+/// neither buffers nor programs, however much room it was given. The first view that asks has them made, and no later one remakes them.
+#[test]
+fn the_world_light_meets_comes_with_the_first_view_that_asks_for_it() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let rooms = Rooms {
+        near: 64,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&file], [64, 64], rooms) else {
+        return;
+    };
+    let thing = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
+    };
+    stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+    let held = |stage: &Stage| {
+        ["near", "glow", "cells"].map(|name| stage.drawing.buffer(name).expect(name).size())
+    };
+    // The least a binding takes, and no more, before light is asked to go on.
+    assert_eq!(held(&stage), [16; 3]);
+    let view = stage.view([0., 1., 4.], [0.; 3]);
+    stage.whole(view);
+    assert_eq!(held(&stage), [16; 3]);
+    let lit = View {
+        bounced: true,
+        ..view
+    };
+    stage.whole(lit);
+    let made = held(&stage);
+    assert!(made.iter().all(|&size| size > 16), "{made:?}");
+    // Going back and forth neither drops nor remakes them.
+    stage.whole(view);
+    assert_eq!(held(&stage), made);
+    stage.whole(lit);
+    assert_eq!(held(&stage), made);
+}
+
 #[test]
 fn a_stationary_surface_can_start_emitting_without_moving() {
     let file = cooked(&flat(block([0.; 3], [1.; 3])));

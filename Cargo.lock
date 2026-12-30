@@ -990,9 +990,11 @@ dependencies = [
  "glam 0.33.12",
  "jpeg-encoder",
  "serde_json",
+ "this-3d",
  "this-3d-clusters",
  "this-3d-generation",
  "this-3d-mesh-edit",
+ "this-3d-world",
 ]
 
 [[package]]
