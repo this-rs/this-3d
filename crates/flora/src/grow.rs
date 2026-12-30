@@ -62,7 +62,7 @@ pub struct Species {
     pub tuft: (f32, f32, f32),
     /// How far they turn out of level, in radians.
     pub turns: f32,
-    /// How much of what its joints ask for it gives way to: see [`Tree::settle`].
+    /// How far the tree yields to the forces at its joints during settling.
     pub joints: f32,
     pub roots: crate::root::Habit,
 }

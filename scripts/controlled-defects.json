@@ -29681,6 +29681,203 @@
   ]
  },
   {
+   "id": "fold-along-what-presses",
+   "issue": 0,
+   "why": "A fold runs the way it is pressed, not across it.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "let across = up.cross(way);",
+   "replace": "let across = way;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_plate_folds_across_what_presses_it_as_far_apart_as_its_thickness_says",
+    "around_a_hole_that_closes_folds_are_rays"
+   ]
+  },
+  {
+   "id": "fold-at-any-distance",
+   "issue": 0,
+   "why": "Folds come as near one another as chance puts them.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "const NEAR: f32 = 0.78;",
+   "replace": "const NEAR: f32 = 0.2;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_plate_folds_across_what_presses_it_as_far_apart_as_its_thickness_says"
+   ]
+  },
+  {
+   "id": "fold-of-what-is-pulled",
+   "issue": 0,
+   "why": "A surface that is stretched folds as if it were pressed.",
+   "file": "crates/surface/src/load.rs",
+   "find": "Way::Pressed => -more,",
+   "replace": "Way::Pressed => more.abs(),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "what_it_bears_does_not_fold_it"
+   ]
+  },
+  {
+   "id": "fold-that-turns-a-corner",
+   "issue": 0,
+   "why": "A fold turns as short as what presses it does.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "const BENDS: f32 = 0.98;",
+   "replace": "const BENDS: f32 = -1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_fold_does_not_turn_a_corner"
+   ]
+  },
+  {
+   "id": "fold-under-a-deeper-one",
+   "issue": 0,
+   "why": "A thinner layer folds as if the thicker one had taken nothing.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "for k in 0..rank {",
+   "replace": "for k in rank..rank {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_thinner_layer_folds_where_the_thicker_one_left_something"
+   ]
+  },
+  {
+   "id": "folds-measured-on-the-picture",
+   "issue": 0,
+   "why": "The way of a fold is told on the picture, however the picture stretches the surface.",
+   "file": "crates/surface/src/sheet.rs",
+   "find": "Vec2::new(c * p - b * q, a * q - b * p) / (a * c - b * b)",
+   "replace": "Vec2::new(p, q) / (0.5 * (a + c))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_picture_that_stretches_a_plate_does_not_change_its_folds"
+   ]
+  },
+  {
+   "id": "fold-lit-to-the-bottom",
+   "issue": 0,
+   "why": "The bottom of a fold sees as much of the sky as what is around it.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "(h, 1.0 - seen)",
+   "replace": "(h, 0.0 * seen)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "the_bottom_of_a_fold_is_in_its_own_shade"
+   ]
+  },
+  {
+   "id": "one-life-for-everyone",
+   "issue": 0,
+   "why": "Everyone makes the same expressions, each as much as anyone.",
+   "file": "crates/people/src/wear.rs",
+   "find": "let mut d = Dice(g.seed ^ 0x4AB1);",
+   "replace": "let mut d = Dice(0x4AB1);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "each_makes_faces_of_their_own"
+   ]
+  },
+  {
+   "id": "folds-of-the-other-half",
+   "issue": 0,
+   "why": "What the right of a face does presses its left.",
+   "file": "crates/people/src/wear.rs",
+   "find": "Some(\"R\") if stem.ends_with('_') => right,",
+   "replace": "Some(\"R\") if stem.ends_with('_') => 0.0 * right,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "folds_come_where_faces_have_them_and_nobody_drew_them"
+   ]
+  },
+  {
    "id": "reflection-that-stops-short",
    "issue": 426,
    "why": "The way that a mirror sends the eye ends after three metres: what stands further off, or out of sight above, is missing from the floor.",
@@ -30756,6 +30953,138 @@
    "fails": [
     "canonical_visibility_survives_dense_replay_and_stream_replacement"
    ]
-  }
+  },
+ {
+  "id": "roots-through-roots",
+  "issue": 432,
+  "why": "Two stems whose wood would be in each other may both stand: a root goes through a root, as when the lower only gives way to the taller.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "if offer[a].0 == offer[b].0 || self.clash(offer[a], offer[b]) {",
+  "replace": "if offer[a].0 == offer[b].0 {",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "a-stone-half-in-bark",
+  "issue": 432,
+  "why": "What lies at a foot is kept out of the wood by its middle only: a stone comes up half in a root.",
+  "file": "crates/flora/src/ground.rs",
+  "find": ".all(|p| self.wood_off(near, *p) >= t.base()))",
+  "replace": ".all(|p| self.wood_off(near, *p) >= 0.0))",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "moss-on-a-stone-that-is-not-there",
+  "issue": 432,
+  "why": "A patch of moss that only a stone would hold is taken without the stone.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "q.needs.push((m as u32, under));",
+  "replace": "let _ = under;",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "a-receipt-that-forgets-its-neighbours",
+  "issue": 432,
+  "why": "A foot does not keep in its receipt what lies at the feet beside it: it is given back after they have changed.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "lying.extend(self.read_things(n));",
+  "replace": "lying.extend(self.things[n as usize].clone());",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::each_receipt"
+  ],
+  "fails": [
+   "each_receipt_names_what_its_answer_rests_on"
+  ]
+ },
+ {
+  "id": "a-stand-that-does-not-read-its-turns",
+  "issue": 432,
+  "why": "A piece of land does not keep in its receipt how many ways a stem may be turned: it is given back when that changes.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "        self.read(Key::Ways);\n",
+  "replace": "",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::roots_between"
+  ],
+  "fails": [
+   "roots_between_roots"
+  ]
+ },
+ {
+  "id": "a-fern-with-its-fronds-in-a-stem",
+  "issue": 432,
+  "why": "A fern is kept out of the wood by its clump only: its fronds arch into the stem beside it, a plant that grows in a tree.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "(t.kind != Kind::Fern || self.fronds_free(near, t))",
+  "replace": "(t.kind != Kind::Fern || true)",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ }
  ]
 }

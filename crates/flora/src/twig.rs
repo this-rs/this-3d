@@ -1,7 +1,7 @@
 //! What stands on the wood of a twig: the needles of a spruce and a pine, the leaves of a beech. Leaf by leaf, for the eye that is near, and as pictures of the
 //! same leaves for one that is not.
 //!
-//! [`crate::grow`] makes the wood, to the last bud. What comes out of it on the way starts at a node of the stem, and is as large as it is for how far that node is
+//! [`crate::grow()`] makes the wood, to the last bud. What comes out of it on the way starts at a node of the stem, and is as large as it is for how far that node is
 //! from the end of the twig. A stretch of wood takes the part of a twig that is as far from the end: so one twig of each species does for all.
 //!
 //! One texel of a picture is the unit here: 1200 of them make a metre. x is to the side, y along the twig, z up.

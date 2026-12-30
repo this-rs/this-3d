@@ -885,6 +885,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
  "miniz_oxide 0.8.9",
+ "this-inert-generator",
 ]
 
 [[package]]
@@ -959,6 +960,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "naga",
  "serde_json",
+ "this-3d-surface",
 ]
 
 [[package]]
@@ -992,6 +994,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-surface"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "this-inert-generator",
+]
+
+[[package]]
 name = "this-3d-world"
 version = "0.1.0"
 dependencies = [
@@ -1002,7 +1012,7 @@ dependencies = [
 [[package]]
 name = "this-inert-generator"
 version = "0.1.0"
-source = "git+https://github.com/this-rs/this.git?rev=7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d#7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d"
+source = "git+https://github.com/this-rs/this.git?rev=0b4055e74e9425b2e986f4c369c59912f26b5b73#0b4055e74e9425b2e986f4c369c59912f26b5b73"
 dependencies = [
  "serde",
  "serde_json",
