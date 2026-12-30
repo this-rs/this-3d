@@ -5,14 +5,14 @@
 
 use crate::grow::Tree;
 use crate::mesh::{Spray, Wood};
-use crate::model::{Mesh, card, straight};
+use crate::model::{Mesh, card};
 use crate::twig::{TALL, WIDE};
 use glam::{Vec2, Vec3};
 
 /// How many texels each of the two sides of a portrait has: from the south, and from the east.
 pub const PORTRAIT: [usize; 2] = [256, 512];
-/// How far its cards are from the middle of its stem at most, in metres.
-const BESIDE: f32 = 0.10;
+/// Maximum horizontal distance at the same height from the stem to the cards' intersection, in metres, for an ascending stem.
+const BESIDE: f64 = 0.10;
 /// The radius of the thickest wood that is on it, in metres. What is thicker is left to a model without leaves.
 pub const THIN: f32 = 0.05;
 
@@ -84,6 +84,69 @@ pub(crate) fn fill(
     }
 }
 
+/// Keep the endpoints and split at the worst horizontal error *at the same height*.
+/// On a strictly ascending polyline, on each original segment both the source
+/// and the approximation are affine in y. Their difference is affine too:
+/// its Euclidean norm is convex, hence checking every original vertex bounds
+/// the entire segment, not just a set of sampled heights.
+/// A folded/non-ascending stem has no single centre at a given height; keep
+/// its original path rather than silently dropping the fold. Such a portrait
+/// may overlap itself and has no single-valued silhouette guarantee.
+fn stem_rows(points: &[Vec3], long: f32) -> Vec<Vec3> {
+    let mut line = Vec::with_capacity(points.len() + 1);
+    line.extend_from_slice(points);
+    if line.is_empty() {
+        line.push(Vec3::ZERO);
+    }
+    line.dedup();
+    let tip_index = line.len() - 1;
+    let tip = line[tip_index];
+    // The caller includes the maximum stem height in long. Preserve the actual
+    // tip even when it is arbitrarily close to the last row of the picture.
+    if tip.y < long {
+        line.push(tip.with_y(long));
+    }
+    if line.len() < 3 || !line.windows(2).all(|w| w[0].y < w[1].y) {
+        return line;
+    }
+
+    let mut keep = vec![false; line.len()];
+    let last = line.len() - 1;
+    keep[0] = true;
+    keep[last] = true;
+    keep[tip_index] = true;
+    let mut todo = vec![(0, tip_index)];
+    while let Some((from, to)) = todo.pop() {
+        let (a, b) = (line[from].as_dvec3(), line[to].as_dvec3());
+        let delta = b - a;
+        let mut worst = 0.0;
+        let mut split = from;
+        for (i, p) in line.iter().enumerate().take(to).skip(from + 1) {
+            let p = p.as_dvec3();
+            let t = (p.y - a.y) / delta.y;
+            let off = p - (a + t * delta);
+            // f64 evaluation; leave a conservative roundoff allowance scaled
+            // by the horizontal coordinates before accepting the interval.
+            let roundoff = 64.0
+                * f64::EPSILON
+                * (1.0 + a.x.abs() + a.z.abs() + b.x.abs() + b.z.abs() + p.x.abs() + p.z.abs());
+            let error = off.x.hypot(off.z) + roundoff;
+            if error > worst {
+                worst = error;
+                split = i;
+            }
+        }
+        if worst > BESIDE {
+            keep[split] = true;
+            todo.extend([(from, split), (split, to)]);
+        }
+    }
+    line.into_iter()
+        .zip(keep)
+        .filter_map(|(p, keep)| keep.then_some(p))
+        .collect()
+}
+
 impl Tree {
     /// Its leaves and its thin wood from the south and from the east, one picture beside the other ([`PORTRAIT`]), and the two cards that they go on. `twig` is the picture of
     /// a twig of its family.
@@ -102,25 +165,18 @@ impl Tree {
                 (r.0.min(p.dot(d) - 0.15), r.1.max(p.dot(d) + 0.15))
             })
         };
-        // As few points of the stem as leave it where it is, each over the last one, and one at the height of its last leaves.
-        let long = reach(Vec3::Y).1;
-        let line: Vec<_> = self.axes[0].points.iter().map(|p| (*p, 1.0)).collect();
-        let line = straight(&line, BESIDE);
-        let mut stem = vec![Vec3::ZERO];
-        for (p, _) in &line {
-            if p.y > stem[stem.len() - 1].y + 0.05 && p.y < long - 0.05 {
-                stem.push(*p);
-            }
-        }
-        // Where the stem is at that height, or its tip where that is lower.
-        let over = line.windows(2).find(|w| w[1].0.y >= long);
-        stem.push(over.map_or(line[line.len() - 1].0.with_y(long), |w| {
-            let (a, b) = (w[0].0, w[1].0);
-            a.lerp(b, (long - a.y) / (b.y - a.y).max(1e-6)).with_y(long)
-        }));
+        let points = &self.axes[0].points;
+        // Include the complete stem even if there are no sprays near its tip.
+        let long = points.iter().map(|p| p.y).fold(reach(Vec3::Y).1, f32::max);
+        let stem = stem_rows(points, long);
         let mut mesh = Mesh::default();
         let seen = [Vec3::X, -Vec3::Z].map(|side| {
-            let (low, high) = reach(side);
+            // The orthogonal strips must physically intersect even if a bare
+            // part of the stem lies outside the foliage's projected extent.
+            let (low, high) = stem.iter().fold(reach(side), |(low, high), p| {
+                let x = p.dot(side);
+                (low.min(x), high.max(x))
+            });
             let view = View {
                 corner: low * side,
                 side,
@@ -135,10 +191,14 @@ impl Tree {
                 let t = middle.y / long;
                 let deep = view.up * middle.dot(view.up);
                 for x in [0.0, 1.0] {
-                    let p = view.corner + x * view.wide * side + middle.y * Vec3::Y + deep;
+                    // Use the original endpoints instead of low + (high - low),
+                    // which can round inward at the right boundary.
+                    let across = if x == 0.0 { low } else { high };
+                    let p = across * side + middle.y * Vec3::Y + deep;
                     let away = (p - core).normalize_or(Vec3::Y);
                     mesh.at.push(p);
-                    mesh.normal.push((0.8 * away + 0.35 * Vec3::Y).normalize());
+                    mesh.normal
+                        .push((0.8 * away + 0.35 * Vec3::Y).normalize_or(Vec3::Y));
                     mesh.uv
                         .push(Vec2::new(if first > 0 { 0.5 } else { 0.0 } + 0.5 * x, t));
                     mesh.open.push(1.0);
@@ -284,15 +344,85 @@ mod tests {
     use super::*;
     use crate::stand::stand;
 
+    // Independent reference: interpolate a pair by height in f64 and check
+    // both endpoints and interior points of every original segment.
+    fn certify(points: &[Vec3], rows: &[Vec3]) -> f64 {
+        let mut worst = 0.0f64;
+        for w in points.windows(2) {
+            for j in 0..=32 {
+                let p = w[0].as_dvec3().lerp(w[1].as_dvec3(), f64::from(j) / 32.0);
+                let i = rows
+                    .partition_point(|r| f64::from(r.y) <= p.y)
+                    .clamp(1, rows.len() - 1);
+                let [a, b] = [rows[i - 1], rows[i]].map(|r| r.as_dvec3());
+                let t = (p.y - a.y) / (b.y - a.y);
+                let dx = p.x - ((1.0 - t) * a.x + t * b.x);
+                let dz = p.z - ((1.0 - t) * a.z + t * b.z);
+                worst = worst.max(dx.hypot(dz));
+            }
+        }
+        assert!(worst <= BESIDE + 1e-8, "{worst} m");
+        worst
+    }
+
+    #[test]
+    fn adaptive_rows_certify_review_witnesses() {
+        let bent = [
+            Vec3::ZERO,
+            Vec3::new(0.6, 1.5, 0.3),
+            Vec3::new(0.3, 3.0, 0.15),
+            Vec3::new(1.2, 9.0, 0.5),
+            Vec3::new(1.7, 18.0, 0.9),
+        ];
+        let uniform = bent[0].lerp(bent[2], 0.5);
+        assert!(((bent[1] - uniform).length() - 0.503115).abs() < 1e-6);
+        for long in [18.0, 18.01, 18.15] {
+            let rows = stem_rows(&bent, long);
+            assert!(rows.contains(&bent[1]));
+            assert!(rows.contains(&bent[4]));
+            assert!(certify(&bent, &rows) < 1e-12);
+        }
+        // Both components are under 10 cm; their radial sum is not.
+        let diagonal = [Vec3::ZERO, Vec3::new(0.08, 2.0, 0.08), Vec3::Y * 4.0];
+        assert_eq!(stem_rows(&diagonal, 4.0), diagonal);
+        let leaning = [Vec3::ZERO, Vec3::new(0.18, 18.0, 0.18)];
+        for long in [18.0, 18.01, 18.15] {
+            let rows = stem_rows(&leaning, long);
+            assert!(rows.contains(&leaning[1]));
+            assert_eq!(rows.last().unwrap().y, long);
+            certify(&leaning, &rows);
+        }
+        // A genuine straight stem needs only the endpoints.
+        let straight: Vec<_> = (0..100)
+            .map(|i| Vec3::new(0.01, 1.0, 0.02) * i as f32)
+            .collect();
+        assert_eq!(stem_rows(&straight, 99.0).len(), 2);
+    }
+
+    #[test]
+    fn short_segments_duplicates_and_folds_are_not_dropped() {
+        let points = [
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::new(0.3, 0.001, 0.2),
+            Vec3::new(0.0, 0.002, 0.0),
+            Vec3::Y,
+        ];
+        let rows = stem_rows(&points, 1.0);
+        assert!(rows.contains(&points[2]));
+        certify(&points[1..], &rows);
+        let fold = [Vec3::ZERO, Vec3::Y, Vec3::new(0.5, 0.5, 0.0), Vec3::Y * 2.0];
+        assert_eq!(stem_rows(&fold, 2.0), fold);
+    }
+
     /// The cards of a portrait go where its stem goes, also between two of their points.
     #[test]
     fn cards_that_bend_with_the_stem() {
-        for which in 0..18 {
-            let one = &stand()[which];
+        let small = crate::twig::leaves().map(|l| l.picture(64, 96));
+        let twigs = [0, 1, 2].map(|family| crate::twig::twig(family).picture(&small));
+        for (which, one) in stand().iter().enumerate() {
             let tree = one.grown();
-            let small = crate::twig::leaves().map(|l| l.picture(64, 96));
-            let twig = crate::twig::twig(one.family).picture(&small);
-            let cards = tree.portrait(one.family, &twig).1;
+            let cards = tree.portrait(one.family, &twigs[one.family]).1;
             let half = cards.at.len() / 2;
             assert!(cards.index.len() / 3 < 80, "{which}: {}", cards.index.len());
             // How deep the first card is, and how far to the side the second one: where the stem is for both.
@@ -301,19 +431,34 @@ mod tests {
                 .map(|(south, east)| Vec3::new(east.x, south.y, south.z))
                 .collect();
             assert!(rows.windows(2).all(|r| r[1].y > r[0].y));
-            for p in self::along(&tree.axes[0].points) {
-                let i = rows
-                    .partition_point(|r| r.y <= p.y)
-                    .clamp(1, rows.len() - 1);
-                let (a, b) = (rows[i - 1], rows[i]);
-                let at = a.lerp(b, ((p.y - a.y) / (b.y - a.y)).clamp(0.0, 1.0));
-                let off = (at - p).with_y(0.0).length();
-                assert!(off < 0.16, "{which}: {off} m beside the stem at {}", p.y);
+            assert_eq!(cards.index.len(), 12 * (rows.len() - 1));
+            for triangle in cards.index.as_chunks::<3>().0 {
+                let indices = triangle.map(|i| i as usize);
+                assert!(indices.iter().all(|i| i / half == indices[0] / half));
+                let [a, b, c] = indices.map(|i| cards.uv[i]);
+                assert!((b - a).perp_dot(c - a) > 0.0, "tree {which}: UV winding");
+            }
+            certify(&tree.axes[0].points, &rows);
+            assert!(rows.last().unwrap().y >= tree.axes[0].points.last().unwrap().y);
+            for (side, group) in [0, 1].into_iter().zip([0..half, half..cards.at.len()]) {
+                let u0 = side as f32 * 0.5;
+                let top = rows.last().unwrap().y;
+                for (j, i) in group.enumerate() {
+                    let uv = cards.uv[i];
+                    assert_eq!(uv.x, u0 + 0.5 * (j % 2) as f32);
+                    assert!((uv.y - cards.at[i].y / top).abs() < 1e-6);
+                    assert!(cards.normal[i].is_finite());
+                    assert!((0.0..=1.0).contains(&uv.y));
+                }
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let south = &cards.at[2 * i..2 * i + 2];
+                let east = &cards.at[half + 2 * i..half + 2 * i + 2];
+                assert!(south.iter().all(|p| p.y == row.y && p.z == row.z));
+                assert!(east.iter().all(|p| p.y == row.y && p.x == row.x));
+                assert!((south[0].x..=south[1].x).contains(&row.x));
+                assert!((east[1].z..=east[0].z).contains(&row.z));
             }
         }
-    }
-    fn along(points: &[Vec3]) -> Vec<Vec3> {
-        let between = |w: &[Vec3]| [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| w[0].lerp(w[1], t));
-        points.windows(2).flat_map(between).collect()
     }
 }

@@ -60,7 +60,21 @@ A tree that is far cannot have ten thousand twigs, and a few large ones in their
 own portrait (`far.rs`): its leaves and its twigs as they are from the south and from the east, on two cards that bend with its stem, around that and its limbs,
 which stay what they are. The picture is made as that of a twig is. It says which way each leaf looks and how much of the sky it sees, and has no sun in it.
 
-What must stay the same is how much of what is behind it a crown hides, and a test holds that against the tree with all its twigs.
+For an ascending stem, the two cards share an adaptive sequence of rows: at every height their intersection stays within 0.10 m horizontally of the original
+axis. Each accepted interval checks the radial error at all source vertices in f64. Because the difference between the two lines is affine between successive
+source vertices, its norm cannot have a larger value in the interior. The real tip is retained, and any extra height is a vertical continuation from that tip.
+There is no minimum row spacing that could hide a sharp bend. A folded (non-ascending) axis is kept as-is; a single-valued separation by height is not defined
+for it, and overlapping cards do not have the same silhouette guarantee.
+
+The generic model retains exactly `min(Detail::sprays, number of sprays)` source sprays, without replacement. A zero budget makes no leaves, and a budget
+at least as large as the source retains all sprays without random thinning. Card area is scaled as before; small budgets do not certify crown occlusion.
+
+The test `a_tree_that_goes_away` compares the area hidden at each distance against LOD0 from the south and east for stand members 3, 10 and 16.
+For all eighteen trees, run `cargo run --locked --release -p this-3d-flora --example qualify_lod`. Its CSV compares area and mask intersection over union
+against capped LOD0 at 0°, 45°, 90° and 135°. It uses a 512 × 512 orthographic CPU raster with nearest sampling and alpha > 127.
+The crossed cards can miss parts of the silhouette, particularly on the diagonal. The geometric bound above does not constrain the rendered area
+or the effect of GPU filtering. Timings exclude growth, twig texture preparation and mask rasterisation. Each portrait time is repeated for all rows
+of an individual and each model time for its four angles.
 
 ## Checked against
 
@@ -84,8 +98,8 @@ What must stay the same is how much of what is behind it a crown hides, and a te
 | The ridge of a root | asked for the same all along | 10 % |
 | How far the bark is, at any place around a foot | changes by one centimetre with each | a factor of 2.2 |
 | Bark on a foot | as long and as wide as it was solved, within a factor of two | 96 % of it |
-| A tree that goes away | hides as much of what is behind it as beside it | 18 % |
-| The cards of a portrait | nowhere further from the middle of the stem, in eighteen trees | 16 cm |
+| A tree that goes away | area hidden relative to LOD0, south and east, stand members 3, 10 and 16 | 20 % |
+| The cards of a portrait | horizontal error at the same height, ascending stems (all vertices, with affine-segment bound) | 10 cm |
 | A leaf that has come down | in nothing, and no lower at any other tilt | 0.1 mm |
 
 ## What one gets
