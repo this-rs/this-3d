@@ -113,8 +113,8 @@ is lazy.
 
 The descent itself (`this_inert_generator::descent`, this-rs/this#679) is
 wired for the ground of a wood, in `crates/flora/src/ground.rs`: a piece of
-land asks which stems stand and turned which way (no two woods in each other,
-no two crowns in each other's light, the stand worth the most), and the foot
+land asks which stems stand and turned which way (sampled root clearance,
+space between crowns, the stand worth the most), and the foot
 of each stem that stands asks which stones, ferns, moss and sticks lie there
 (none in wood or in another, moss on what holds it). The descent reports how
 many settled parts have a proved optimum at each scale. If any are unproved,
@@ -124,6 +124,12 @@ this-rs/this#680. It records the inputs, question, selected ranks, scores
 and result. Reuse checks the inputs and geometry again and keeps the original
 scores. The optional receipt proof records the origin of the result.
 Optimality is local to the question asked at that point in the descent.
+
+Root clearance is checked in both directions. Each chart sample is mapped
+into the other tree's bilinear distance field. The pair is rejected if the
+sample lies more than 15 mm inside both roots in world coordinates. Two thin
+roots can still intersect between samples. A receipt certifies the decision
+under this sampling rule and gives no guarantee of continuous separation.
 
 ## What makes whole worlds possible, and what blocks them today
 

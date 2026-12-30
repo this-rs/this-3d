@@ -1,7 +1,7 @@
 //! A grown tree as triangles that any renderer can draw: its wood with its roots, and its twigs as pictures of what stands on them ([`crate::twig`]).
 //!
 //! Nadir makes its own from the lines and the sprays that [`crate::pack`] writes, for its shaders know more of a leaf than a common one does. What is here is for
-//! everything else: a file ([`crate::glb`]), a game, a scene of the engine.
+//! everything else, including a file (with the `glb` feature), a game or an engine scene.
 
 use crate::far::THIN;
 use crate::grow::Tree;

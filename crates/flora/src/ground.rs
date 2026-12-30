@@ -3,7 +3,7 @@
 //! A wood is not made by putting trees down one after the other, each where the last one left room. That is how two come to stand with their roots through
 //! each other, how a stone comes up in bark, and how moss comes to lie on nothing. Here it is one question, asked at every scale of
 //! [`this_inert_generator::descent`]:
-//! - of a piece of land: which of the stems that could stand there do, and turned which way. Two whose wood would be in each other cannot both stand, nor two
+//! - of a piece of land: which of the stems that could stand there do, and turned which way. Two whose sampled roots clash cannot both stand, nor two
 //!   whose crowns would take each other's light. Of what is left, the stand that is worth the most is taken, and proved to be so where the work allowed is
 //!   enough;
 //! - of the foot of each tree that stands: which stones, ferns, patches of moss and fallen sticks lie there. None is in wood, none is in another, no fern has its fronds in a
@@ -27,7 +27,7 @@ use this_inert_generator::descent::{self, Below, Question, Scales};
 pub use this_inert_generator::descent::{Descended, Limits, Refusal};
 use this_inert_generator::resolve::{self, Answer, Lit, Query, Rule, Theory};
 
-/// How deep two woods may press into each other, in metres: they may touch, and a root that bears on another flattens a little, but none goes through.
+/// Allowed penetration at root samples, in world metres.
 pub const GRAZE: f32 = 0.015;
 /// Of two trees, the nearer they are than this much of how tall both are, the more one takes the light of the other, so that it does not grow there. It is
 /// what a forester leaves between stems (and Nadir's stand, ground-plan.js).
@@ -535,7 +535,10 @@ impl<'a> Ground<'a> {
         let local = Vec2::from_angle(-self.angle(id, turn)).rotate(p - s.at) / s.scale;
         s.scale * self.forms[s.form].print.off(local)
     }
-    /// Whether two stems, turned so, cannot both stand: their crowns are too near, or their woods are in each other.
+    /// Two stems clash when their crowns are too close or a root sample is
+    /// deeper than [`GRAZE`] in both trees. Each chart is sampled in turn,
+    /// with bilinear interpolation on the opposite chart. Thin roots can
+    /// cross between samples, so a clear result gives no continuous bound.
     pub fn clash(&self, a: (u32, u8), b: (u32, u8)) -> bool {
         let (sa, sb) = (
             self.stems[a.0 as usize].unwrap(),
