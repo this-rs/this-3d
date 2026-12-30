@@ -266,6 +266,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     .filter(([, {room, if: only = how}]) => room !== 'near' && (!room || held[room]) && only === how)
     .map(([name, program]) => [name, makeProgram(name, program, true)]));
 
+  let previousLighting = 0;
   let tile = 1, tiles = [0, 0], blocks = null, size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
   // How many passes of a frame are carried out: all, but for who measures what each of them takes.
   let until = Infinity;
@@ -528,7 +529,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0);
+    // A previous colour is usable only under the same lighting mode.
+    const lighting = view.bounced === true ? (view.reflections === true ? 2 : 1) : 0;
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh && lighting === previousLighting ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);
@@ -563,7 +566,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       device.queue.writeBuffer(buffers.lamps, 64, shining);
       turned = false;
     }
-    if (full) fresh = anew = false;
+    if (full) {
+      previousLighting = lighting;
+      fresh = anew = false;
+    }
     drawn = full;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});

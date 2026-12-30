@@ -447,6 +447,14 @@ test('while something moves the world that light meets is told a part in each fr
       phases.add(k);
     }
     assert.equal(phases.size, 16);
+    const history = (bounced, reflections = false, cut = false) => {
+      drawing.draw(encoder, {...look(eye), steady: true, bounced, reflections, cut}, {});
+      return (new Uint32Array(view.buffer)[40] & 64) !== 0;
+    };
+    assert.deepEqual([history(false), history(false, true), history(true), history(true)],
+      [false, true, false, true], 'direct and bounced views cannot share a lighting history');
+    assert.deepEqual([history(true, true), history(true, true), history(true), history(true, false, true)],
+      [false, true, false, false], 'reflection changes and cuts discard the previous lighting');
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });
 

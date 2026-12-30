@@ -563,6 +563,8 @@ pub struct Drawing {
     begins: Vec<(String, u64, u64)>,
     screen: Option<Screen>,
     fresh: bool,
+    /// Whether the last complete frame used bounced light and reflections.
+    previous_lighting: [bool; 2],
     /// What stands there, and what its surfaces hang on.
     stood: Stood,
     bones: Vec<Bones>,
@@ -953,6 +955,7 @@ impl Drawing {
             begins,
             screen: None,
             fresh: true,
+            previous_lighting: [false; 2],
             stood: Stood::new(),
             bones: surfaces.iter().map(|own| Bones::read(own)).collect(),
             shining: Vec::new(),
@@ -1545,8 +1548,10 @@ impl Drawing {
         [words[68], words[69], words[70]] = view.environment.kinds();
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.stood.things();
+        let lighting = [view.bounced, view.bounced && view.reflections];
+        let known = !view.cut && !self.fresh && lighting == self.previous_lighting;
         words[40] = u32::from(view.fast && !self.fresh)
-            | (u32::from(!view.cut && !self.fresh) << 6)
+            | (u32::from(known) << 6)
             | (u32::from(view.fine) << 1)
             | (u32::from(self.stood.anew) << 3)
             | (u32::from(!view.shadow) << 4)
@@ -1563,6 +1568,7 @@ impl Drawing {
         words[92..94].copy_from_slice(&screen.tiles);
         words[94..96].copy_from_slice(&[screen.tile, self.count]);
         if full {
+            self.previous_lighting = lighting;
             self.fresh = false;
             self.stood.anew = false;
         }
