@@ -104,7 +104,7 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false,count
         crowd??=crowdBatches({scene,sun,sunMap,light,height,wardrobe},people,slots);
       if(crowd){
         stats.population=crowded?slots.length:people.length;
-        visible+=crowd.draw(time,camera,frustum,active&&crowded,stats);
+        visible+=crowd.draw(time,camera,frustum,active&&crowded,stats,pixels);
       }
       stats.ms=performance.now()-before;
       return visible;

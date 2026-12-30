@@ -37,6 +37,7 @@ const dir=process.env.THIS_3D_ANATOMY_DIR;
 test('benchmark excludes decoding and warmup and rejects incomplete or scaled frames',async t=>{
   const old={requestAnimationFrame:globalThis.requestAnimationFrame,document:globalThis.document};
   t.after(()=>Object.assign(globalThis,old));
+  t.mock.method(console,'info',()=>{});
   globalThis.requestAnimationFrame=queueMicrotask;
   globalThis.document={createElement:()=>({style:{}}),body:{append(){}}};
   const dataset={population:'96',detailed:'2',passants:'75',details:'0',triangles:'1000',peopleMs:'0'};
@@ -53,6 +54,17 @@ test('benchmark excludes decoding and warmup and rejects incomplete or scaled fr
   equal(report.warmup.frame,-1);
   equal(report.packs,2);
   deepEqual(report.frames.map(r=>r.seconds),[1/24,2/24]);
+  equal(report.drawMs,undefined);
+  await rejects(measureCrowd(view,gl,{yaw:0},24,'test',true),/surveyed/);
+  const track=[];
+  view.draw=(_,look)=>{track.push([look.x,look.z]);dataset.travel=String(++draws);};
+  await measureCrowd(view,gl,{yaw:-Math.PI/2,x:12,z:7,walkLength:3},24,'test',true);
+  const moving=JSON.parse(dataset.benchmark);
+  equal(moving.frames.at(-1).walkMetres,1);
+  deepEqual(track[0],[12,7]);
+  deepEqual(track.at(-1),[13,7]);
+  for(let i=1;i<track.length;i++)ok(track[i][0]>track[i-1][0]);
+  ok(moving.drawMs.median<=moving.drawMs.p95&&moving.drawMs.p95<=moving.drawMs.max);
   view.loadPedestrianDetails=async()=>3;
   await rejects(measureCrowd(view,gl,{yaw:0},1,'test'),/incomplet/);
   gl.drawingBufferHeight=1080;
@@ -104,7 +116,8 @@ test('the world batches distinct People poses, culls and releases the active pop
     ok(p!==original);
     let max=0;
     const u=new Vector3(),v=new Vector3();
-    for(let i=0;i<p.count;i++)max=Math.max(max,u.fromBufferAttribute(p,i).distanceTo(v.fromBufferAttribute(original,i)));
+    ok(p.count>=original.count,'the insert may append a second UV sample for a rim vertex');
+    for(let i=0;i<original.count;i++)max=Math.max(max,u.fromBufferAttribute(p,i).distanceTo(v.fromBufferAttribute(original,i)));
     ok(max>.002&&max<.012,'outer panel fit, metres '+max);
   }
   for(const [i,head] of heads.entries()){
@@ -112,6 +125,15 @@ test('the world batches distinct People poses, culls and releases the active pop
     const seam=[...head.all].filter(p=>face.all.has(p));
     ok(seam.length>0);
     for(const p of seam)equal(head.kept.has(p),face.kept.has(p),'Open seam at '+p);
+  }
+  const skin=name=>scene.children.filter(g=>g.name==='People crowd '+name);
+  for(const [i,head] of skin('head').entries()){
+    const face=skin('face')[i];
+    for(const [part,peer] of [[head,face],[face,head]]){
+      equal(part.material.defines.SKIN_JOIN,1);
+      equal(part.material.uniforms.neighbourTint.value,peer.material.uniforms.sheet.value);
+      ok(part.geometry.attributes.skinJoin.count===part.geometry.attributes.position.count);
+    }
   }
   const data=sections[0].material.uniforms.bones.value.image;
   const width=data.width*4;
@@ -121,6 +143,38 @@ test('the world batches distinct People poses, culls and releases the active pop
   ok(first.some((x,i)=>x!==data.data[width+i]));
   b.draw(null,camera,0,.3,true,true);
   ok(first.some((x,i)=>x!==data.data[i]));
+  const budget=b.stats.triangles;
+  const full=b.stats.levels[0];
+  // The detailed pair can now trigger their local shadow pass. Keep
+  // its bookkeeping separate from the instanced geometry assertions.
+  const renderer={autoClear:true,autoClearDepth:true,getRenderTarget:()=>null,setRenderTarget(){},render(){}};
+  const visible=b.draw(renderer,camera,2880,.3,true,true);
+  equal(b.stats.levels.reduce((sum,k)=>sum+k,0),visible-b.stats.detailed);
+  equal(visible-b.stats.detailed,full);
+  ok(b.stats.levels.every(k=>k>0));
+  ok(b.stats.triangles<.9*budget);
+  t.diagnostic('5K, '+full+' instances, triangles '+budget+' → '+b.stats.triangles);
+  // A draw-local index is not a skeleton index once the camera moves.
+  // Read back every submitted transform across distance and zoom changes.
+  for(const height of [720,2880,12000,0]){
+    b.draw(renderer,camera,height,.3,true,true);
+    for(const body of sections){
+      const seen=new Set(),bones=body.material.uniforms.bones.value;
+      for(const m of skin('hair')){
+        const rows=m.geometry.attributes.poseRow;
+        if(!rows||m.material.uniforms.bones.value!==bones)continue;
+        for(let i=0;i<m.count;i++){
+          const row=rows.getX(i);
+          ok(row<body.count&&!seen.has(row));
+          seen.add(row);
+          const matrix=(part,k)=>part.instanceMatrix.array.subarray(k*16,(k+1)*16);
+          deepEqual(matrix(m,i),matrix(body,row));
+        }
+      }
+      equal(seen.size,body.count);
+    }
+  }
+  equal(b.stats.triangles,budget);
   equal(b.draw(null,camera,0,.4,false,true),0);
   ok(sections.every(x=>!x.visible));
   // Rebind after the detailed pair have walked, as on a lighting change.

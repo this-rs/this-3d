@@ -72,7 +72,7 @@ if(districtSite){
   const z=districtSite.z,heading=Math.PI;
   const start={x:0,z:-32.6,yaw:heading,heading,pitch:.115,third:true};
   const promenade=crowdPlan(districtSite,4)[0]?.route.path;
-  if(promenade)scenes['#foule']={x:promenade.x,z:promenade.z,
+  if(promenade)scenes['#foule']={x:promenade.x,z:promenade.z,walkLength:promenade.length,
     yaw:Math.atan2(promenade.dx,promenade.dz)+Math.PI,pitch:-.085,time:0};
   const paths=sidewalkPaths(districtSite),first=paths[0];
   if(first){

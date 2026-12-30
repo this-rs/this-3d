@@ -2238,7 +2238,8 @@ async function initialise(){
     starting.abort();
     status.hidden=true;
     const {measureCrowd}=await import('./crowd-measure.js');
-    return measureCrowd(view,gl,sceneStart('#foule'),Math.trunc(option('mesure',1,600,6)),name);
+    return measureCrowd(view,gl,sceneStart('#foule'),Math.trunc(option('mesure',1,600,6)),name,
+      skyParams.get('marche')==='1');
   }
   if(diagnostic){
     resize(false);

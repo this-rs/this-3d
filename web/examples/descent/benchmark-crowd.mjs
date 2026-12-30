@@ -6,8 +6,9 @@ import {access,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {chromium} from 'playwright-core';
 
-const [file,prefix='crowd',requested='96',samples='24']=process.argv.slice(2);
+const [file,prefix='crowd',requested='96',samples='24',mode='fixed']=process.argv.slice(2);
 const count=Number(samples),population=Number(requested);
+assert.ok(mode==='fixed'||mode==='walk','Camera mode must be fixed or walk');
 assert.ok(file,'Pass monde.html, an output prefix, population, sample count');
 await access(file);
 assert.ok(Number.isInteger(count)&&count>=1&&count<=600);
@@ -34,6 +35,7 @@ try{
   page.setDefaultTimeout(software?3600000:300000);
   const url=new URL('http://127.0.0.1:'+server.address().port+'/monde.html#foule');
   url.search=new URLSearchParams({meteo:0,heure:14,jour:345,natif:1,foule:population,mesure:count,definition:'5k'});
+  if(mode==='walk')url.searchParams.set('marche','1');
   await page.goto(url.href);
   await page.waitForFunction(()=>document.querySelector('canvas[data-benchmark]')||
     document.querySelector('#status pre')?.textContent?.trim(),null,{polling:1000});
@@ -50,6 +52,9 @@ try{
   for(const frame of report.frames){
     assert.equal(frame.population,population,'Survey cannot accommodate the requested population');
     assert.ok(frame.visible>frame.detailed&&frame.triangles>0,'Missing instanced walkers');
+    assert.equal(frame.levels.reduce((sum,n)=>sum+n,0),frame.visible-frame.detailed);
+    if(mode==='walk')assert.ok(frame.walkMetres>previous.walkMetres,'Stationary camera');
+    else assert.equal(frame.walkMetres,0);
     assert.ok(frame.travel>previous.travel,'Stationary crowd');
     assert.ok(frame.completeMs>=frame.submitMs&&frame.submitMs>=frame.peopleMs);
     previous=frame;

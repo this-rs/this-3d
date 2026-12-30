@@ -1440,7 +1440,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         if(canvas.dataset.details!==ready)canvas.dataset.details=ready;
       }
       if(pedestrians&&shared.crowdSize){
-        const {population,detailed,triangles,travel,ms}=pedestrians.stats;
+        const {population,detailed,triangles,travel,ms,levels}=pedestrians.stats;
+        if(levels)canvas.dataset.crowdLevels=levels.join(',');
         Object.assign(canvas.dataset,{population,detailed,triangles,travel:travel.toFixed(3),peopleMs:ms.toFixed(3)});
       }
       if(shared.people&&canvas.dataset.passants!==String(passing))canvas.dataset.passants=String(passing);

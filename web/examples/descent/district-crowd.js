@@ -3,10 +3,12 @@
 import * as T from 'three';
 import {MeshoptSimplifier} from 'three/addons/libs/meshopt_simplifier.module.js';
 import {bindWalker} from '../../presentation/people-lead.js';
+import {gussetRows,restCopies,splitRims,textileSample} from '../../presentation/people-gusset.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {sunMapGLSL} from './sun-map.js';
 import {createAvatar} from './avatar.js';
+import {compactRibbons,crowdLevel,ribbonError} from './crowd-detail.js';
 import {crowdPose} from './sidewalk.js';
 
 const vertex=treeAirGLSL+/* glsl */`
@@ -14,14 +16,26 @@ uniform highp sampler2D bones;
 uniform int rigid;
 attribute vec4 weights,indices;
 attribute vec3 dye;
+#ifdef SKIN_JOIN
+  attribute vec3 skinJoin;
+  varying vec3 peerChart;
+#endif
 varying vec3 site,face,air,scatter,cloth;
 varying vec2 coord;
+#ifdef DETAIL
+  attribute float poseRow;
+#endif
 mat4 joint(float id){
+  #ifdef DETAIL
+    int row=int(poseRow);
+  #else
+    int row=gl_InstanceID;
+  #endif
   int i=int(id)*4;
-  return mat4(texelFetch(bones,ivec2(i,gl_InstanceID),0),
-    texelFetch(bones,ivec2(i+1,gl_InstanceID),0),
-    texelFetch(bones,ivec2(i+2,gl_InstanceID),0),
-    texelFetch(bones,ivec2(i+3,gl_InstanceID),0));
+  return mat4(texelFetch(bones,ivec2(i,row),0),
+    texelFetch(bones,ivec2(i+1,row),0),
+    texelFetch(bones,ivec2(i+2,row),0),
+    texelFetch(bones,ivec2(i+3,row),0));
 }
 void main(){
   #ifdef JOINTS
@@ -35,6 +49,9 @@ void main(){
   site=(world*vec4(position,1.)).xyz;
   face=mat3(world)*normal;
   coord=uv;
+  #ifdef SKIN_JOIN
+    peerChart=skinJoin;
+  #endif
   cloth=dye;
   #ifdef TINT
     cloth*=instanceColor;
@@ -48,10 +65,23 @@ const fragment=daylightGLSL+sunMapGLSL+/* glsl */`
 varying vec3 site,face,air,scatter,cloth;
 varying vec2 coord;
 uniform sampler2D sheet;
+#ifdef SKIN_JOIN
+  varying vec3 peerChart;
+  uniform sampler2D neighbourTint;
+#endif
 void main(){
   vec3 base=cloth;
   #ifdef MAP
     vec4 texel=texture2D(sheet,coord);
+    #ifdef SKIN_JOIN
+      // Use the two native UV charts already paired by joinSkinCharts.
+      // Keep the cheaper diffuse-only shader for the instanced walkers.
+      // Gradients must be evaluated before discard or divergent flow.
+      vec2 peerUV=peerChart.xy/max(.01,peerChart.z);
+      vec2 dx=dFdx(peerUV),dy=dFdy(peerUV);
+      float blend=.5*smoothstep(.04,1.,peerChart.z);
+      if(blend>0.)texel.rgb=mix(texel.rgb,textureGrad(neighbourTint,peerUV,dx,dy).rgb,blend);
+    #endif
     if(texel.a<.32)discard;
     #ifdef TINT
       base*=clamp(dot(texel.rgb,vec3(.21,.72,.07))*5.,.26,1.35);
@@ -83,31 +113,110 @@ function sections(mesh,actor){
   return new T.BufferAttribute(trimmed,1);
 }
 
+// The near-field gussets are child meshes updated by the cloth solver.
+// The compact walker instead stitches both moving rims into its single
+// skinned draw. Resolve the rims *after* reduction, in the bind pose.
+function stitchPanels(shape,source,ids){
+  if(!source.attributes.uv||!source.attributes.skinIndex)return;
+  const paths=splitRims({attributes:source.attributes,index:shape.index},ids);
+  if(!paths.length)return;
+  const p=shape.attributes.position,insert=[],copies=new Map(),ease=new Map();
+  const index=Array.from(shape.index.array);
+  function copy(i){
+    if(!copies.has(i)){
+      copies.set(i,p.count+insert.length);
+      insert.push(i);
+    }
+    return copies.get(i);
+  }
+  for(const path of paths){
+    // At low resolution the sample count no longer measures depth.
+    // A long U-shaped opening needs separate sleeve and torso faces.
+    const rim=path.left,a=new T.Vector3().fromBufferAttribute(p,rim[0]);
+    const b=new T.Vector3().fromBufferAttribute(p,rim.at(-1));
+    const low=Math.min(...rim.map(i=>p.getY(i)));
+    const high=Math.min(a.y,b.y),width=a.distanceTo(b);
+    const deep=high-low>.45*width;
+    // A flat chord cuts into the ribs where the detailed patch bows.
+    // Reserve one fold thickness near the low point of a deep opening.
+    if(deep)for(const j of rim){
+      const gap=Math.min(.004,width*.025)*T.MathUtils.smoothstep(high-p.getY(j),0,high-low);
+      ease.set(ids[j],Math.sign(p.getX(j))*gap);
+    }
+    const rows=gussetRows(path,deep);
+    for(let i=1;i<rows.length;i++){
+      const [l,r]=rows[i-1],[u,v]=rows[i];
+      if(l!==r)index.push(copy(l),copy(u),copy(r));
+      if(u!==v)index.push(copy(r),copy(u),copy(v));
+    }
+  }
+  // The sleeve and torso lie on distinct atlas islands. Preserve their
+  // boundary motion but give the insert its own sample within the knit.
+  const [u,v]=textileSample(source);
+  for(const [key,attribute] of Object.entries(shape.attributes)){
+    const attr=attribute.isInterleavedBufferAttribute?attribute.clone():attribute;
+    const data=new attr.array.constructor((p.count+insert.length)*attr.itemSize);
+    data.set(attr.array);
+    const out=new T.BufferAttribute(data,attr.itemSize,attr.normalized);
+    if(key==='position'&&ease.size)for(let i=0;i<p.count;i++){
+      const dx=ease.get(ids[i]);
+      if(dx)out.setX(i,p.getX(i)+dx);
+    }
+    insert.forEach((id,j)=>{
+      if(key==='uv')out.setXY(p.count+j,u,v);
+      else out.copyAt(p.count+j,out,id);
+    });
+    shape.setAttribute(key,out);
+  }
+  shape.setIndex(index);
+}
+
 // Compact walkers do not run the near-field textile solver. Allow for
 // the lost thickness when a coarse outer panel spans the hip or armpit.
 // The overlap comes from the fitted waistband, in this body's bind space.
-function fitOuterPanel(shape,waist,material){
-  if(!(waist>0))return;
+function fitOuterPanel(shape,waist,material,source){
+  const ids=restCopies(source.attributes.position);
+  if(!(waist>0))return stitchPanels(shape,source,ids);
   const knit=material==='sweater'||material==='jacket';
   const p=shape.attributes.position.clone(),n=shape.attributes.normal;
   const scale=T.MathUtils.clamp(waist,.75,1.3);
   const v=new T.Vector3(),out=new T.Vector3();
+  // A turned cuff or hem has two shading normals on the same stitch.
+  // Offset along their bisector once so the fold cannot split open.
+  const shared=new Map();
+  for(let i=0;i<p.count;i++)if(ids[i]!==i){
+    const root=ids[i];
+    if(!shared.has(root))shared.set(root,new T.Vector3().fromBufferAttribute(n,root));
+    shared.get(root).add(out.fromBufferAttribute(n,i));
+  }
   for(let i=0;i<p.count;i++){
+    if(ids[i]!==i){p.copyAt(i,p,ids[i]);continue;}
     v.fromBufferAttribute(p,i);
     out.fromBufferAttribute(n,i).normalize();
+    const crease=shared.get(i);
+    if(crease&&crease.lengthSq()>1e-8){
+      crease.normalize();
+      out.copy(crease.multiplyScalar(1/Math.max(.8,crease.dot(out))));
+    }
     const lap=1-T.MathUtils.smoothstep(v.y,waist-.04*scale,waist+.12*scale);
     const allowance=scale*(knit?.0035+.0035*lap:.0015+.002*lap);
     v.addScaledVector(out,allowance);
     p.setXYZ(i,v.x,v.y,v.z);
   }
   shape.setAttribute('position',p);
+  stitchPanels(shape,source,ids);
 }
 
 function batch(actor,capacity,{scene,sun,sunMap,light}){
   let skeleton,waist=0;
+  const tints=new Map();
   const pieces=[];
+  // The head and all garments retain the same indices through transitions.
+  const tiers=ribbonError.map(()=>({parts:[],count:0,
+    rows:new T.InstancedBufferAttribute(new Float32Array(capacity),1).setUsage(T.DynamicDrawUsage)}));
   actor.group.traverse(o=>{
     if(o.isSkinnedMesh&&o.material.name==='body')skeleton=o.skeleton;
+    if(o.geometry?.attributes.skinJoin&&o.material.map)tints.set(o.material.name,o.material.map);
     if(o.isSkinnedMesh&&['jeans','leggings','trousers'].includes(o.material.name)){
       const p=o.geometry.attributes.position;
       for(let i=0;i<p.count;i++)waist=Math.max(waist,p.getY(i));
@@ -163,23 +272,51 @@ function batch(actor,capacity,{scene,sun,sunMap,light}){
     }
     if(['t-shirt','sweater','sports top','shirt','jacket'].includes(m.name)){
       defines.TINT=1;
-      fitOuterPanel(shape,waist,m.name);
+      fitOuterPanel(shape,waist,m.name,g);
     }
     if(m.map)defines.MAP=1;
+    const peer=tints.get(m.name==='face'?'head':'face');
+    if(a.skinJoin&&peer&&m.map){
+      defines.SKIN_JOIN=1;
+      shape.setAttribute('skinJoin',a.skinJoin);
+    }
+    const hair=o.name==='hair'&&!o.isSkinnedMesh;
+    const small=MeshoptSimplifier.supported&&(m.name==='eyes'||m.name==='mouth');
+    if(hair||small)defines.DETAIL=1;
     const material=new T.ShaderMaterial({vertexShader:vertex,fragmentShader:fragment,
       defines,side:m.side,uniforms:{...uniforms,sheet:{value:m.map}}});
+    if(defines.SKIN_JOIN)material.uniforms.neighbourTint={value:peer};
     material.defaultAttributeValues.dye=[1,1,1];
-    const mesh=new T.InstancedMesh(shape,material,capacity);
-    mesh.name='People crowd '+m.name;
-    mesh.frustumCulled=false;
-    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    mesh.visible=false;
-    scene.add(mesh);
-    pieces.push(mesh);
+    const admit=(geometry,list)=>{
+      const mesh=new T.InstancedMesh(geometry,material,capacity);
+      mesh.name='People crowd '+m.name;
+      mesh.frustumCulled=false;
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      mesh.visible=false;
+      scene.add(mesh);
+      list.push(mesh);
+    };
+    if(!defines.DETAIL){admit(shape,pieces);return;}
+    const source=shape.index.array,position=shape.attributes.position;
+    for(const [level,tier] of tiers.entries()){
+      const geometry=level?new T.BufferGeometry():shape;
+      if(level){
+        for(const [name,attr] of Object.entries(shape.attributes))
+          if(name!=='poseRow')geometry.setAttribute(name,attr);
+        const error=ribbonError[level];
+        const indices=hair?compactRibbons(source,position,error):
+          MeshoptSimplifier.simplify(source,position.array,3,
+            3*Math.floor(source.length*(level===1?.36:.15)/3),
+            error/Math.max(.001,MeshoptSimplifier.getScale(position.array,3)))[0];
+        geometry.setIndex(new T.BufferAttribute(indices,1));
+      }
+      geometry.setAttribute('poseRow',tier.rows);
+      admit(geometry,tier.parts);
+    }
   });
   let count=0;
   return {
-    add(slot,avatar){
+    add(slot,avatar,level){
       const mesh=avatar.mesh;
       walk(mesh.material.uniforms.joints.value,avatar.soles);
       for(const {joint,target,ratio} of arcs){
@@ -195,6 +332,10 @@ function batch(actor,capacity,{scene,sun,sunMap,light}){
         section.setMatrixAt(count,matrix);
         if(section.material.defines.TINT)section.setColorAt(count,shade);
       }
+      const tier=tiers[level];
+      tier.rows.setX(tier.count,count);
+      for(const part of tier.parts)part.setMatrixAt(tier.count,matrix);
+      tier.count++;
       count++;
     },
     upload(){
@@ -207,14 +348,26 @@ function batch(actor,capacity,{scene,sun,sunMap,light}){
         if(part.instanceColor)part.instanceColor.needsUpdate=true;
         triangles+=part.geometry.index.count*count/3;
       }
+      for(const tier of tiers){
+        if(tier.count)tier.rows.needsUpdate=true;
+        for(const part of tier.parts){
+          part.count=tier.count;
+          part.visible=tier.count>0;
+          if(!tier.count)continue;
+          part.instanceMatrix.needsUpdate=true;
+          triangles+=part.geometry.index.count*tier.count/3;
+        }
+        tier.count=0;
+      }
       if(count)palette.needsUpdate=true;
       count=0;
       return triangles;
     },
     dispose(){
-      for(const p of pieces){
-        p.removeFromParent();p.material.dispose();p.geometry.dispose();p.dispose();
+      for(const p of pieces.concat(...tiers.map(t=>t.parts))){
+        p.removeFromParent();p.geometry.dispose();p.dispose();
       }
+      for(const p of pieces.concat(tiers[0].parts))p.material.dispose();
       palette.dispose();
     },
   };
@@ -254,10 +407,15 @@ export function crowdBatches(options,people,slots){
   const batches=people.map(({actor})=>batch(actor,slots.length,options));
   const walkers=[],sphere=new T.Sphere(new T.Vector3(),1.24);
   const contact=footprints(scene,slots.length);
+  const levels=new Uint8Array(slots.length);
   const transform=new T.Matrix4();
   return {
-    draw(time,camera,frustum,active,stats){
+    draw(time,camera,frustum,active,stats,pixels=0){
+      const focal=.5*pixels*camera.projectionMatrix.elements[5];
+      const view=camera.matrixWorldInverse.elements;
       let visible=0,travel=0;
+      stats.levels??=[0,0,0];
+      stats.levels.fill(0);
       if(active)for(let i=people.length;i<slots.length;i++){
         const slot=slots[i],pose=crowdPose(slot,time);
         const {x,z,yaw,distance}=pose;
@@ -268,7 +426,11 @@ export function crowdBatches(options,people,slots){
         const update=walkers[i]??=crowdWalker(options,slot);
         pose.base=base;
         const walker=update(pose,time);
-        batches[(slot.id+Math.floor(slot.phase*3))%batches.length].add(slot,walker);
+        const depth=-(view[2]*x+view[6]*(base+1)+view[10]*z+view[14]);
+        const projection=camera.isOrthographicCamera?focal:focal/Math.max(.01,depth-sphere.radius);
+        const level=levels[i]=crowdLevel(levels[i],projection*slot.scale);
+        stats.levels[level]++;
+        batches[(slot.id+Math.floor(slot.phase*3))%batches.length].add(slot,walker,level);
         contact.setMatrixAt(visible++,transform.makeRotationY(yaw).setPosition(x,base+.006,z));
       }
       stats.triangles=0;

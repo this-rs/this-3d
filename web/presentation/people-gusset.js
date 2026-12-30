@@ -1,19 +1,24 @@
 import {Vector3,BufferAttribute,BufferGeometry,DoubleSide,DynamicDrawUsage,Mesh,MeshStandardMaterial} from 'three';
 
-// At rest, the inner sleeve and the side of a long top may lie on the
-// very same surface. These copies must separate during elevation. Find
-// *opposed* half-edges with identical rest endpoints but different
-// material motion. Cuffs, collars and unrelated open boundaries are
-// deliberately excluded.
-export function splitRims(g){
-  const {position:p,skinIndex:j,skinWeight:w}=g.attributes;
-  const roots=new Map(),edges=new Map(),rims=[],byVertex=new Map();
+export function restCopies(p){
+  const roots=new Map();
   const id=new Uint32Array(p.count);
   for(let i=0;i<p.count;i++){
     const key=p.getX(i)+','+p.getY(i)+','+p.getZ(i);
     if(!roots.has(key))roots.set(key,i);
     id[i]=roots.get(key);
   }
+  return id;
+}
+
+// At rest, the inner sleeve and the side of a long top may lie on the
+// very same surface. These copies must separate during elevation. Find
+// *opposed* half-edges with identical rest endpoints but different
+// material motion. Cuffs, collars and unrelated open boundaries are
+// deliberately excluded.
+export function splitRims(g,id=restCopies(g.attributes.position)){
+  const {position:p,skinIndex:j,skinWeight:w}=g.attributes;
+  const edges=new Map(),rims=[],byVertex=new Map();
   function same(a,b){
     for(let k=0;k<4;k++)if(w.getComponent(a,k)!==w.getComponent(b,k)||
       w.getComponent(a,k)&&j.getComponent(a,k)!==j.getComponent(b,k))return false;
@@ -56,39 +61,23 @@ export function splitRims(g){
   return paths;
 }
 
-// Close the two sides independently. A strip from matching vertices
-// would create a web stretching from the elbow to the waist. Each edge
-// follows the solved cloth, including self contacts and inter-layer slip.
-export function bindGussets(mesh){
-  const g=mesh.geometry;
-  if(!g.index||g.morphAttributes.position?.length!==4||!g.attributes.uv)return;
-  const paths=splitRims(g);
-  if(!paths.length)return;
-  // Mesh a curved cross section at every pair of boundary samples.
-  // For a deep armhole, walk around the sleeve tip, along the gusset
-  // and back down the torso. A short notch only needs a single strip.
-  const rows=[],indices=[],steps=10,cols=steps+1;
-  for(const {left,right} of paths){
-    const first=rows.length,n=left.length-1,mid=n>>1;
-    if(n>=12){
-      for(let j=mid;j>=0;j--)rows.push([left[j],left[n-j]]);
-      for(let j=0;j<=mid;j++)rows.push([right[j],right[n-j]]);
-    }else{
-      for(let j=0;j<=n;j++)rows.push([left[j],right[j]]);
-    }
-    for(let i=first;i<rows.length-1;i++)for(let j=0;j<steps;j++){
-      const a=i*cols+j,b=a+cols;
-      indices.push(a,b,a+1,b,b+1,a+1);
-    }
+// For a deep armhole, walk around the sleeve tip, along the gusset
+// and back down the torso. A short notch only needs a single strip.
+export function gussetRows({left,right},deep=left.length>12){
+  const rows=[],n=left.length-1,mid=n>>1;
+  if(deep){
+    for(let j=mid;j>=0;j--)rows.push([left[j],left[n-j]]);
+    for(let j=0;j<=mid;j++)rows.push([right[j],right[n-j]]);
+  }else{
+    for(let j=0;j<=n;j++)rows.push([left[j],right[j]]);
   }
-  const count=rows.length*cols;
-  const out=new BufferGeometry(),coords=new Float32Array(count*3);
-  const position=new BufferAttribute(coords,3).setUsage(DynamicDrawUsage);
-  out.setAttribute('position',position);
-  out.setIndex(indices);
-  // Sample the central textile colour within a triangle instead of
-  // interpolating between distinct islands in the garment UV atlas.
-  const uv=g.attributes.uv,p=g.attributes.position,tex=new Float32Array(count*2);
+  return rows;
+}
+
+// Sample the central textile colour within a triangle instead of
+// interpolating between distinct islands in the garment UV atlas.
+export function textileSample(g){
+  const uv=g.attributes.uv,p=g.attributes.position;
   const f=g.index.array;
   let best=-Infinity,u=0,v=0;
   for(let i=0;i<f.length;i+=3){
@@ -99,6 +88,32 @@ export function bindGussets(mesh){
     u=(uv.getX(a)+uv.getX(b)+uv.getX(c))/3;
     v=(uv.getY(a)+uv.getY(b)+uv.getY(c))/3;
   }
+  return [u,v];
+}
+
+// Close the two sides independently. A strip from matching vertices
+// would create a web stretching from the elbow to the waist. Each edge
+// follows the solved cloth, including self contacts and inter-layer slip.
+export function bindGussets(mesh){
+  const g=mesh.geometry;
+  if(!g.index||g.morphAttributes.position?.length!==4||!g.attributes.uv)return;
+  const paths=splitRims(g);
+  if(!paths.length)return;
+  const rows=[],indices=[],steps=10,cols=steps+1;
+  for(const path of paths){
+    const first=rows.length;
+    rows.push(...gussetRows(path));
+    for(let i=first;i<rows.length-1;i++)for(let j=0;j<steps;j++){
+      const a=i*cols+j,b=a+cols;
+      indices.push(a,b,a+1,b,b+1,a+1);
+    }
+  }
+  const count=rows.length*cols;
+  const out=new BufferGeometry(),coords=new Float32Array(count*3);
+  const position=new BufferAttribute(coords,3).setUsage(DynamicDrawUsage);
+  out.setAttribute('position',position);
+  out.setIndex(indices);
+  const [u,v]=textileSample(g),tex=new Float32Array(count*2);
   for(let i=0;i<count;i++){tex[2*i]=u;tex[2*i+1]=v;}
   out.setAttribute('uv',new BufferAttribute(tex,2));
   const fabric=mesh.material;

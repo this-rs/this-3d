@@ -49,6 +49,10 @@ the full 5120 × 2880 WebGL buffer with no adaptive reconstruction. Set
 `THIS_3D_SOFTWARE=1` for SwiftShader. Check the recorded driver before
 interpreting performance. In a browser the equivalent route is
 `?meteo=0&heure=14&jour=345&natif=1&foule=96&mesure=24&definition=5k#foule`.
+For a reproducible camera walk, use the same command with `96 240 walk`
+as the last three arguments, or add `&marche=1` before the fragment.
+The camera travels on the surveyed centreline at up to 1.38 m/s. The
+speed is limited to end at least two metres before the next obstacle.
 The diagnostic awaits all embedded pedestrian atlases before warm-up.
 One warm-up frame is excluded. Simulation advances 1/24 s per sample
 regardless of measured throughput. Synchronous readback after each
@@ -61,6 +65,13 @@ includes frame scheduling.
 - `triangles` and `travel` cover only the instanced walkers. The former
   counts submitted triangles. The latter is cumulative path length
   (including initial offsets), in metres, including out-of-view slots.
+- `levels` counts near, intermediate and far instances. The projected
+  error bands have hysteresis. Both edges of each hair ribbon keep
+  their root and tip and every winding change. Eye and mouth reduction
+  uses the same object-space tolerances. The body, facial seam, support
+  history and textile inserts are shared by all three bands.
+- `walkMetres` measures camera travel. At 20 samples or more `drawMs`
+  reports median, 95th percentile and maximum draw-to-readback time.
 - `peopleMs` measures the call to update the population, including local
   shadow submissions. `submitMs` times the full draw through submission.
   `completeMs` includes the readback. The three times overlap.

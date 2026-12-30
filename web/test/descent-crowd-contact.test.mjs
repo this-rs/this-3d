@@ -1,11 +1,14 @@
 import {test} from 'node:test';
 import {ok} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
-import {Ray,Vector3} from 'three';
+import {Matrix4,PerspectiveCamera,Ray,Scene,Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createDaylight} from '@this-rs/3d/three';
-import {crowdWalker} from '../examples/descent/district-crowd.js';
+import {crowdBatches,crowdWalker,ready} from '../examples/descent/district-crowd.js';
+import {crowdPlan} from '../examples/descent/sidewalk.js';
+import {createPasserby} from '../presentation/people-scene.js';
 import {bindWalker} from '../presentation/people-lead.js';
 
 const dir=process.env.THIS_3D_ANATOMY_DIR;
@@ -131,5 +134,81 @@ test('swinging fingers and thumbs stay outside the fitted jeans and trousers',{s
     t.diagnostic(pants.material.name+' minimum projected clearance '+(1000*Math.min(...gaps)).toFixed(2)+' mm');
     ok(gaps.every(Number.isFinite),'both hands swept across their own thigh');
     ok(gaps.every(gap=>gap>.002),'all projected hand samples clear the trouser panel');
+  }
+});
+
+// Evaluate the actual compact palette rather than the hero's cloth pose.
+// Each ray begins on the ribs and must leave the knit on the same side.
+test('both armholes cover the exposed ribs throughout an instanced stride',{skip:!dir},async t=>{
+  const options=setup(t),camera=new PerspectiveCamera(),frustum={intersectsSphere:()=>true};
+  const site={x:0,z:0,streets:[{from:[0,-22],to:[0,22],width:11,sidewalk:3.5}],trees:[],collisions:[]};
+  const slots=crowdPlan(site,4),wasm=new WebAssembly.Module(readFileSync(join(dir,'people-live.wasm')));
+  await ready;
+  for(const name of designs){
+    const data=readFileSync(join(dir,name+'.glb')),hash=createHash('sha256').update(data).digest('hex');
+    const actor=await createPasserby(data,hash,{anatomy:{wasm,data:readFileSync(join(dir,name+'.anatomy.bin'))}});
+    const scene=new Scene(),batch=crowdBatches({...options,scene,sunMap:{uniforms:{}}},[{actor}],slots);
+    t.after(()=>{batch.dispose();actor.dispose();});
+    let rig,source;
+    actor.group.traverse(m=>{
+      if(!m.isSkinnedMesh)return;
+      if(m.material.name==='body')rig=m.skeleton;
+      if(['sweater','t-shirt'].includes(m.material.name))source=m.geometry.attributes.position;
+    });
+    const centre=part=>new Vector3().setFromMatrixPosition(
+      rig.boneInverses[rig.bones.findIndex(b=>b.name===part)].clone().invert());
+    const socket=centre('LeftArm'),length=socket.distanceTo(centre('LeftForeArm'));
+    const body=scene.getObjectByName('People crowd body').geometry;
+    const panel=scene.children.find(m=>m.material?.defines?.TINT);
+    const cloth=panel.geometry,index=cloth.index.array,kept=new Set(index);
+    // The hem's turned-back UV chart has its own normals. Inflating
+    // those independently used to leave a 5 mm gap along the fold.
+    const seam=new Map(),sample=new Vector3(),position=cloth.attributes.position;
+    ok(index.some(i=>i>=source.count),'insert triangles share the garment draw');
+    for(let i=0;i<source.count;i++){
+      const key=sample.fromBufferAttribute(source,i).toArray().join(',');
+      sample.fromBufferAttribute(position,i);
+      if(seam.has(key))ok(seam.get(key).equals(sample),'split allowance at '+key);
+      else seam.set(key,sample.clone());
+    }
+    const ribs=[...new Set(body.index.array)].filter(i=>{
+      const {position:p,indices:j}=body.attributes;
+      const d=(socket.y-p.getY(i))/length;
+      return d>.24&&d<.90&&Math.abs(p.getX(i))>socket.x*.55&&/^Spine/.test(rig.bones[j.getX(i)].name);
+    });
+    const matrices=rig.bones.map(()=>new Matrix4()),rest=new Vector3(),arm=new Vector3();
+    function pose(g,i,out){
+      const {position,indices,weights}=g.attributes;
+      rest.fromBufferAttribute(position,i);
+      out.set(0,0,0);
+      for(let k=0;k<4;k++){
+        const w=weights.getComponent(i,k);
+        if(w)out.addScaledVector(arm.copy(rest).applyMatrix4(matrices[indices.getComponent(i,k)]),w);
+      }
+    }
+    const posed=Array.from({length:cloth.attributes.position.count},()=>new Vector3());
+    const ray=new Ray(),hit=new Vector3(),gap={1:Infinity,'-1':Infinity};
+    for(let frame=0;frame<32;frame++){
+      ok(batch.draw(frame/24,camera,frustum,true,{})>0);
+      const palette=panel.material.uniforms.bones.value.image.data;
+      matrices.forEach((m,j)=>m.fromArray(palette,16*j));
+      for(const i of kept)pose(cloth,i,posed[i]);
+      for(const i of ribs){
+        pose(body,i,ray.origin);
+        const {x,y}=ray.origin,side=Math.sign(x);
+        ray.direction.set(side,0,0);
+        let reach=0;
+        for(let j=0;j<index.length;j+=3){
+          const a=posed[index[j]],b=posed[index[j+1]],c=posed[index[j+2]];
+          if(y<Math.min(a.y,b.y,c.y)||y>Math.max(a.y,b.y,c.y))continue;
+          if(ray.intersectTriangle(a,b,c,false,hit))reach=Math.max(reach,side*(hit.x-x));
+        }
+        gap[side]=Math.min(gap[side],reach);
+      }
+    }
+    const gaps=Object.values(gap);
+    t.diagnostic(name+' minimum projected rib clearance '+(1000*Math.min(...gaps)).toFixed(2)+' mm');
+    ok(gaps.every(Number.isFinite),'both sides sampled');
+    ok(gaps.every(d=>d>.0005),'the outer garment covers both flanks');
   }
 });
