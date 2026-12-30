@@ -978,7 +978,6 @@ mod atelier_materials_still_life {
     use crate::{
         book,
         dress::Beam,
-        glb,
         interior::{Interior, Object, Opening},
     };
     use glam::camera::rh::{proj::directx::perspective_infinite_reverse, view::look_at_mat4};
@@ -1147,18 +1146,22 @@ mod atelier_materials_still_life {
         tri: usize,
         counts: &'a [usize],
         at: [f32; 3],
-        projections: &'a [[f32; 3]],
+        projections: &'a [[f64; 3]],
         rough: f32,
         wood_tint: bool,
     }
+    struct SceneOutput<'a> {
+        files: &'a mut Vec<String>,
+        things: &'a mut Vec<Value>,
+        matters: &'a mut Vec<Value>,
+        manifest: &'a mut Vec<Value>,
+    }
+
     fn add_specimen(
         input: &Path,
         output: &Path,
         s: Specimen<'_>,
-        files: &mut Vec<String>,
-        things: &mut Vec<Value>,
-        matters: &mut Vec<Value>,
-        manifest: &mut Vec<Value>,
+        scene: SceneOutput<'_>,
         top: &[[f64; 2]],
         reservation: BoxMm,
     ) -> Result<(), String> {
@@ -1197,7 +1200,7 @@ mod atelier_materials_still_life {
         for (i, m) in surface.matters.iter_mut().enumerate() {
             // Measured D65 reflectance projected into RGB, not measured BRDF.
             // Wood retains the source's explicitly synthetic vertex estimate.
-            m.base_color = s.projections[i];
+            m.base_color = s.projections[i].map(|channel| channel as f32);
             m.roughness = s.rough;
             m.metallic = 0.;
             m.ior = 1.5;
@@ -1239,6 +1242,12 @@ mod atelier_materials_still_life {
         }
         let filename = format!("{}.clus", s.id);
         fs::write(output.join(&filename), p.bytes()).map_err(|e| e.to_string())?;
+        let SceneOutput {
+            files,
+            things,
+            matters,
+            manifest,
+        } = scene;
         let offset = matters.len();
         matters.extend(surface.matters.iter().map(rgb_matter));
         let index = files.len();
@@ -1652,10 +1661,12 @@ mod atelier_materials_still_life {
                 &input,
                 &out,
                 s,
-                &mut files,
-                &mut things,
-                &mut matters,
-                &mut samples,
+                SceneOutput {
+                    files: &mut files,
+                    things: &mut things,
+                    matters: &mut matters,
+                    manifest: &mut samples,
+                },
                 &top,
                 reserve,
             )

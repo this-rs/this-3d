@@ -342,7 +342,7 @@ mod tests {
         json!({"id":"topology-independent","seed":seed,"stone":"limestone","light":"none","rooms":rooms,"corridors":corridors})
     }
     fn native_piers(layout: &Layout) -> usize {
-        let d = dress::halls::dress(&[layout.hall.clone()], &[]);
+        let d = dress::halls::dress(std::slice::from_ref(&layout.hall), &[]);
         let mut points = Vec::new();
         for stand in &d.stands {
             let mesh = &d.parts[stand.part].mesh;
@@ -485,7 +485,7 @@ mod tests {
         assert!(Halls::read(&corrupt).is_err());
         let b = brief([3, 3]);
         assert!(matches!(
-            solve("glass-tower", &old, &[b.clone()], 1, BUDGET),
+            solve("glass-tower", &old, std::slice::from_ref(&b), 1, BUDGET),
             Err(LayoutError::Unsupported)
         ));
         let mut impossible = b.clone();
