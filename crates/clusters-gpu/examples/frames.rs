@@ -318,7 +318,7 @@ fn parse_gi_snapshot(raw: &[u8], view: &[u8], scene: [u32; 8]) -> Result<GiSnaps
                     bad(tile, "idle slot with outstanding contribution");
                 }
             }
-            4 | 5 | 6 => {
+            4..=6 => {
                 if n != m || [word(s), word(s + 1), word(s + 2)] != [epoch, n, tile as u32] {
                     bad(tile, "primary token/count mismatch");
                 }
@@ -410,12 +410,21 @@ fn gi_ready(s: &GiSnapshot) -> bool {
             .iter()
             .all(|t| t.state == 0 && t.n == t.m && (!t.visible || t.n > 0))
 }
-fn gi_report(
-    to: &Path,
+struct GiReport<'a> {
+    to: &'a Path,
     k: usize,
-    scene: &Value,
-    adapter: &Value,
+    scene: &'a Value,
+    adapter: &'a Value,
     options: StaticGi,
+}
+fn gi_report(
+    GiReport {
+        to,
+        k,
+        scene,
+        adapter,
+        options,
+    }: &GiReport<'_>,
     warmup: u32,
     sampling: u32,
     drained: u32,
@@ -671,6 +680,13 @@ fn main() {
         let mut gi_told = None;
         let counted = if let Some(options) = static_gi {
             let (words, scene_receipt) = receipt.as_ref().expect("static scene receipt");
+            let report = GiReport {
+                to,
+                k,
+                scene: scene_receipt,
+                adapter: &adapter_receipt,
+                options,
+            };
             let mut checkpoints = Vec::new();
             let mut calm = 0u32;
             let mut enabled = false;
@@ -690,19 +706,7 @@ fn main() {
                         }
                         Err("static GI warmup incomplete") => {}
                         Err(e) => {
-                            gi_report(
-                                to,
-                                k,
-                                scene_receipt,
-                                &adapter_receipt,
-                                options,
-                                frames,
-                                0,
-                                0,
-                                "refused",
-                                e,
-                                &checkpoints,
-                            );
+                            gi_report(&report, frames, 0, 0, "refused", e, &checkpoints);
                             panic!("{e}");
                         }
                     }
@@ -714,11 +718,7 @@ fn main() {
             }
             if !enabled {
                 gi_report(
-                    to,
-                    k,
-                    scene_receipt,
-                    &adapter_receipt,
-                    options,
+                    &report,
                     frames,
                     0,
                     0,
@@ -740,11 +740,7 @@ fn main() {
                 Ok(s) => s,
                 Err(e) => {
                     gi_report(
-                        to,
-                        k,
-                        scene_receipt,
-                        &adapter_receipt,
-                        options,
+                        &report,
                         frames,
                         sampling,
                         drained,
@@ -764,17 +760,13 @@ fn main() {
             let target: Vec<u32> = current
                 .tiles
                 .iter()
-                .map(|t| t.n + u32::from(matches!(t.state, 4 | 5 | 6)))
+                .map(|t| t.n + u32::from(matches!(t.state, 4..=6)))
                 .collect();
             // Always retain the final available raw state on failure, not a misleading photo.
             let failed = |detail: &str, s: &GiSnapshot, checkpoints: &[Value], drained: u32| -> ! {
                 fs::write(to.join(format!("{k}.gi-v2-ledger.bin")), &s.tail).expect("final ledger");
                 gi_report(
-                    to,
-                    k,
-                    scene_receipt,
-                    &adapter_receipt,
-                    options,
+                    &report,
                     frames,
                     sampling,
                     drained,
@@ -852,11 +844,7 @@ fn main() {
             checkpoints.push(json!({"phase":"complete","ledger":current.summary,
                 "pictures":counted.pictures,"shadowWaiting":counted.waiting,"short":counted.short}));
             gi_report(
-                to,
-                k,
-                scene_receipt,
-                &adapter_receipt,
-                options,
+                &report,
                 frames,
                 sampling,
                 drained,

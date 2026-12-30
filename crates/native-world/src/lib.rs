@@ -21,7 +21,7 @@ mod tiles;
 mod wrenches;
 use actors::Walker;
 /// The upright capsule owned by a host. Existing actor implementation, not a second solver.
-pub use actors::{ActorContact,ContactKind,Motion as ActorMotion, Walker as ActorWalker};
+pub use actors::{ActorContact, ContactKind, Motion as ActorMotion, Walker as ActorWalker};
 pub use contact_impulse::Receipt as ActorActuationReceipt;
 use convex::{Form, V};
 use fields::Fields;
@@ -120,10 +120,15 @@ pub fn advance_actor(
     index: usize,
     asked: [f64; 3],
 ) -> Result<ActorMotion, Error> {
-    admit_actor_motion(physics,walkers,index,asked)?;
+    admit_actor_motion(physics, walkers, index, asked)?;
     Ok(actors::advance(physics, walkers, index, asked))
 }
-fn admit_actor_motion(physics:&PhysicsWorld,walkers:&[ActorWalker],index:usize,asked:[f64;3])->Result<(),Error>{
+fn admit_actor_motion(
+    physics: &PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+    asked: [f64; 3],
+) -> Result<(), Error> {
     admit_actor_walkers(physics, walkers, index)?;
     let dt = f64::from(physics.integration_parameters.dt);
     if !dt.is_finite()
@@ -141,10 +146,13 @@ fn admit_actor_motion(physics:&PhysicsWorld,walkers:&[ActorWalker],index:usize,a
 /// timestep or broad-phase update occurs here. The contact receipt is not a
 /// general rigid-body impulse law or proof of Game/legacy dynamic parity.
 pub fn preview_actor_contacts(
-    physics:&PhysicsWorld,walkers:&[ActorWalker],index:usize,asked:[f64;3]
-)->Result<(ActorMotion,Vec<ActorContact>),Error>{
-    admit_actor_motion(physics,walkers,index,asked)?;
-    Ok(actors::resolve_host(physics,walkers,index,asked,true))
+    physics: &PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+    asked: [f64; 3],
+) -> Result<(ActorMotion, Vec<ActorContact>), Error> {
+    admit_actor_motion(physics, walkers, index, asked)?;
+    Ok(actors::resolve_host(physics, walkers, index, asked, true))
 }
 
 /// A staged impulse at an actual original collider projection, tied to that
@@ -166,12 +174,12 @@ pub fn preview_actor_actuation(
     physics: &PhysicsWorld,
     walkers: &[ActorWalker],
     index: usize,
-    asked: [f64;3],
+    asked: [f64; 3],
     proxy_mass: f64,
 ) -> Result<(ActorMotion, Vec<ActorActuation>, ActorActuationReceipt), Error> {
     let (motion, trace) = preview_actor_contacts(physics, walkers, index, asked)?;
     let dt = f64::from(physics.integration_parameters.dt);
-    let command = [asked[0]/dt, 0., asked[2]/dt];
+    let command = [asked[0] / dt, 0., asked[2] / dt];
     let actor = &walkers[index];
     let wide = |v: Vector| v.to_array().map(f64::from);
     let mut selected = Vec::new();
@@ -179,57 +187,109 @@ pub fn preview_actor_actuation(
         let Some(col) = physics.colliders.get(c.collider) else {
             return Err(invalid("Missing selected actor collider"));
         };
-        let Some(body) = col.parent() else { continue; };
+        let Some(body) = col.parent() else {
+            continue;
+        };
         let Some(parent) = physics.bodies.get(body) else {
             return Err(invalid("Missing selected actor body"));
         };
-        if !parent.is_dynamic() || c.kind == ContactKind::Support { continue; }
+        if !parent.is_dynamic() || c.kind == ContactKind::Support {
+            continue;
+        }
         let normal = c.projection_normal.map(|x| -x);
-        if convex::dot(command, normal) <= 0. || convex::dot(c.translation_remaining, normal) <= 0. { continue; }
-        let delta = convex::minus(c.axis_point,c.surface_point);
-        let expected = actor.radius+c.signed_gap;
-        let tol = (c.gap_limit-0.01).max(1e-5);
+        if convex::dot(command, normal) <= 0. || convex::dot(c.translation_remaining, normal) <= 0.
+        {
+            continue;
+        }
+        let delta = convex::minus(c.axis_point, c.surface_point);
+        let expected = actor.radius + c.signed_gap;
+        let tol = (c.gap_limit - 0.01).max(1e-5);
         // Actual original projection must certify the contact on the selected
         // collider, not be a mere conservative blocked-path fallback.
-        if !c.signed_gap.is_finite() || c.signed_gap > c.gap_limit
-            || expected <= 0. || (convex::hypot(&delta)-expected).abs()>tol
-            || convex::hypot(&convex::plus(delta,convex::times(normal,expected)))>tol
+        if !c.signed_gap.is_finite()
+            || c.signed_gap > c.gap_limit
+            || expected <= 0.
+            || (convex::hypot(&delta) - expected).abs() > tol
+            || convex::hypot(&convex::plus(delta, convex::times(normal, expected))) > tol
             || !c.surface_point.iter().all(|v| v.is_finite())
-        { return Err(invalid("Selected actor projection cannot certify dynamic actuation")); }
+        {
+            return Err(invalid(
+                "Selected actor projection cannot certify dynamic actuation",
+            ));
+        }
         let point = vec3(c.surface_point);
-        let arm = wide(point-parent.mass_properties().world_com);
-        selected.push((body,c.collider,point,arm,normal));
+        let arm = wide(point - parent.mass_properties().world_com);
+        selected.push((body, c.collider, point, arm, normal));
     }
-    selected.sort_by(|a,b| {
-        let id = |h:RigidBodyHandle| {let (i,g)=h.into_raw_parts();(g,i)};
-        id(a.0).cmp(&id(b.0)).then_with(|| a.3.into_iter().chain(a.4).zip(b.3.into_iter().chain(b.4))
-            .map(|(x,y)| if x==y{std::cmp::Ordering::Equal}else{x.total_cmp(&y)})
-            .find(|&v|v!=std::cmp::Ordering::Equal).unwrap_or(std::cmp::Ordering::Equal))
+    selected.sort_by(|a, b| {
+        let id = |h: RigidBodyHandle| {
+            let (i, g) = h.into_raw_parts();
+            (g, i)
+        };
+        id(a.0)
+            .cmp(&id(b.0))
+            .then_with(|| {
+                a.3.into_iter()
+                    .chain(a.4)
+                    .zip(b.3.into_iter().chain(b.4))
+                    .map(|(x, y)| {
+                        if x == y {
+                            std::cmp::Ordering::Equal
+                        } else {
+                            x.total_cmp(&y)
+                        }
+                    })
+                    .find(|&v| v != std::cmp::Ordering::Equal)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| a.1.into_raw_parts().cmp(&b.1.into_raw_parts()))
     });
     // Exact repeat of a geometric contact is one physical constraint.
-    selected.dedup_by(|a,b| a.0==b.0 && a.3==b.3 && a.4==b.4);
-    let mut bodies=Vec::new();
-    let mut last=None;
-    let mut contacts=Vec::new();
-    for &(body,_,_,arm,normal) in &selected {
-        if last!=Some(body) {
-            let b=&physics.bodies[body]; let p=b.mass_properties();
-            let cols=[p.effective_world_inv_inertia*Vector::X,p.effective_world_inv_inertia*Vector::Y,p.effective_world_inv_inertia*Vector::Z];
-            bodies.push(contact_impulse::Body{
-                inv_mass:wide(p.effective_inv_mass),inv_inertia:std::array::from_fn(|r|std::array::from_fn(|c|f64::from(cols[c].to_array()[r]))),
-                velocity:wide(b.linvel()),angular:wide(b.angvel())});
-            last=Some(body);
+    selected.dedup_by(|a, b| a.0 == b.0 && a.3 == b.3 && a.4 == b.4);
+    let mut bodies = Vec::new();
+    let mut last = None;
+    let mut contacts = Vec::new();
+    for &(body, _, _, arm, normal) in &selected {
+        if last != Some(body) {
+            let b = &physics.bodies[body];
+            let p = b.mass_properties();
+            let cols = [
+                p.effective_world_inv_inertia * Vector::X,
+                p.effective_world_inv_inertia * Vector::Y,
+                p.effective_world_inv_inertia * Vector::Z,
+            ];
+            bodies.push(contact_impulse::Body {
+                inv_mass: wide(p.effective_inv_mass),
+                inv_inertia: std::array::from_fn(|r| {
+                    std::array::from_fn(|c| f64::from(cols[c].to_array()[r]))
+                }),
+                velocity: wide(b.linvel()),
+                angular: wide(b.angvel()),
+            });
+            last = Some(body);
         }
-        contacts.push(contact_impulse::Contact{body:bodies.len()-1,arm,normal});
+        contacts.push(contact_impulse::Contact {
+            body: bodies.len() - 1,
+            arm,
+            normal,
+        });
     }
-    let mut values=vec![0.;contacts.len()];
-    let receipt=contact_impulse::solve(proxy_mass,command,&bodies,&contacts,&mut values)
-        .map_err(|why| invalid(&format!("Selected actor actuation refused: {why:?}")))?;
-    debug_assert!(receipt.residual<=1e-8 && receipt.total_work.is_finite());
-    let staged=selected.into_iter().zip(values).filter(|(_,j)|*j>0.).map(|((body,collider,point,_,normal),j)|
-        ActorActuation {collider,body,point,impulse:vec3(normal)*j as f32}).collect();
-    Ok((motion,staged,receipt))
+    let mut values = vec![0.; contacts.len()];
+    let receipt = contact_impulse::solve(proxy_mass, command, &bodies, &contacts, &mut values)
+        .map_err(|why| invalid(format!("Selected actor actuation refused: {why:?}")))?;
+    debug_assert!(receipt.residual <= 1e-8 && receipt.total_work.is_finite());
+    let staged = selected
+        .into_iter()
+        .zip(values)
+        .filter(|(_, j)| *j > 0.)
+        .map(|((body, collider, point, _, normal), j)| ActorActuation {
+            collider,
+            body,
+            point,
+            impulse: vec3(normal) * j as f32,
+        })
+        .collect();
+    Ok((motion, staged, receipt))
 }
 
 /// Query current committed support without moving the actor or stepping time.
@@ -646,7 +706,7 @@ fn exact_cell(points: &[V], triangles: &[[u32; 3]]) -> Option<ColliderBuilder> {
             *sign += if u < v { 1 } else { -1 };
         }
     }
-    if !(volume > 0.)
+    if volume.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater)
         || used.len() != p.len()
         || edges.values().any(|e| *e != (2, 0))
         || p.len() + triangles.len() != edges.len() + 2

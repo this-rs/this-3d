@@ -1489,7 +1489,7 @@ impl Drawing {
         if whole(&abi["version"]) != 2
             || self.buffers["glow"].size() != 4 * header_at
             || size > limits.max_buffer_size
-            || size > u64::from(limits.max_storage_buffer_binding_size)
+            || size > limits.max_storage_buffer_binding_size
         {
             return Err("static GI buffer ABI or device limit");
         }

@@ -4,9 +4,9 @@
 //! reasons and the measures are in `docs/actor-locomotion.md`.
 use super::convex::{V, cross, dot, hypot, minus, plus, times, turned};
 use super::vec3;
-use std::cell::RefCell;
 use rapier3d::parry::shape::ShapeType;
 use rapier3d::prelude::*;
+use std::cell::RefCell;
 
 /// Metres between a standing capsule and the height at which it would touch its support.
 const STANDING_GAP: f64 = 0.02;
@@ -76,16 +76,20 @@ pub struct Motion {
 /// An actual selected contact during the common controller's committed-path
 /// calculation, not a speculative support/step query. A support contact is
 /// separately marked: its actor stands above the body by STANDING_GAP, not SKIN.
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum ContactKind { Slide, Climb, Support }
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactKind {
+    Slide,
+    Climb,
+    Support,
+}
+#[derive(Clone, Copy, Debug)]
 pub struct ActorContact {
-    pub kind:ContactKind,
-    pub collider:ColliderHandle,
-    pub position:V,
-    pub normal:V,
-    pub translation_remaining:V,
-    pub segment_start:V,
+    pub kind: ContactKind,
+    pub collider: ColliderHandle,
+    pub position: V,
+    pub normal: V,
+    pub translation_remaining: V,
+    pub segment_start: V,
     /// Original point on the selected collider and the capsule-axis sample
     /// that produced it; these are not a reconstructed Rapier shape cast.
     pub surface_point: V,
@@ -159,7 +163,7 @@ struct Tick<'a> {
     half: f64,
     tie: f64,
     // None for the ordinary shared controller, so it remains allocation-free here.
-    contacts:RefCell<Option<Vec<ActorContact>>>,
+    contacts: RefCell<Option<Vec<ActorContact>>>,
 }
 
 fn moves(body: &RigidBody) -> bool {
@@ -254,7 +258,7 @@ impl<'a> Tick<'a> {
             near,
             half: actor.height - actor.radius - STANDING_GAP,
             tie: TIE.max(3e-7 * furthest),
-            contacts:RefCell::new(None),
+            contacts: RefCell::new(None),
         }
     }
 
@@ -368,7 +372,7 @@ impl<'a> Tick<'a> {
         let mut back = None;
         for _ in 0..48 {
             let projection = self.apart(thing, plus(at, times(motion, share)));
-            let (gap, normal) = (projection.gap,projection.normal);
+            let (gap, normal) = (projection.gap, projection.normal);
             let left = gap - SKIN;
             let closing = -dot(motion, normal);
             if left < -self.tie && closing > GRAZE && share != 0. {
@@ -411,7 +415,7 @@ impl<'a> Tick<'a> {
                 continue;
             };
             let met = Met {
-                collider:thing.collider,
+                collider: thing.collider,
                 share,
                 normal,
                 closing: -dot(motion, normal),
@@ -522,12 +526,34 @@ impl<'a> Tick<'a> {
         })
     }
 
-    fn observe(&self,kind:ContactKind,collider:ColliderHandle,segment_start:V,position:V,normal:V,translation_remaining:V,projection:Look){
-        if let Some(list)=self.contacts.borrow_mut().as_mut(){
-            let gap_limit=if kind==ContactKind::Support{STANDING_GAP+SUPPORTED+self.tie}else{SKIN+self.tie};
-            list.push(ActorContact{kind,collider,position,normal,translation_remaining,segment_start,
-                surface_point:projection.surface_point,axis_point:projection.axis_point,projection_normal:projection.normal,
-                signed_gap:projection.gap,gap_limit});
+    fn observe(
+        &self,
+        kind: ContactKind,
+        collider: ColliderHandle,
+        [segment_start, position]: [V; 2],
+        normal: V,
+        translation_remaining: V,
+        projection: Look,
+    ) {
+        if let Some(list) = self.contacts.borrow_mut().as_mut() {
+            let gap_limit = if kind == ContactKind::Support {
+                STANDING_GAP + SUPPORTED + self.tie
+            } else {
+                SKIN + self.tie
+            };
+            list.push(ActorContact {
+                kind,
+                collider,
+                position,
+                normal,
+                translation_remaining,
+                segment_start,
+                surface_point: projection.surface_point,
+                axis_point: projection.axis_point,
+                projection_normal: projection.normal,
+                signed_gap: projection.gap,
+                gap_limit,
+            });
         }
     }
 
@@ -557,10 +583,17 @@ impl<'a> Tick<'a> {
                 at = plus(at, left);
                 break;
             };
-            let segment_start=at;
+            let segment_start = at;
             at = plus(at, times(left, hit.share));
             left = times(left, 1. - hit.share);
-            self.observe(ContactKind::Slide,hit.collider,segment_start,at,hit.normal,left,hit.projection);
+            self.observe(
+                ContactKind::Slide,
+                hit.collider,
+                [segment_start, at],
+                hit.normal,
+                left,
+                hit.projection,
+            );
             if let Some(at) = met(at, left, &hit) {
                 return Slid {
                     at,
@@ -750,10 +783,19 @@ impl<'a> Tick<'a> {
             facing * scale,
             ahead[2] * tilt * scale,
         ];
-        let met=self.first(&self.near,at,way);
-        let share=met.map_or(1.,|met|met.share);
-        let over=plus(at,times(way,share));
-        if let Some(hit)=met {self.observe(ContactKind::Climb,hit.collider,at,over,hit.normal,times(way,1.0-share),hit.projection);}
+        let met = self.first(&self.near, at, way);
+        let share = met.map_or(1., |met| met.share);
+        let over = plus(at, times(way, share));
+        if let Some(hit) = met {
+            self.observe(
+                ContactKind::Climb,
+                hit.collider,
+                [at, over],
+                hit.normal,
+                times(way, 1.0 - share),
+                hit.projection,
+            );
+        }
         let rise = over[1] - at[1];
         // The ground it came from is a whole rise below: only the ledge is nearer.
         let on = self.support(&self.near, over, STANDING_GAP + rise / 2.);
@@ -825,8 +867,19 @@ impl<'a> Tick<'a> {
             // intent when standing is solved separately. It is an actual
             // support, not a speculative floor or ledge probe. Host policy
             // decides how to map this receipt into its existing impulse laws.
-            if self.physics.colliders[here.thing.collider].parent().is_some_and(|h|self.physics.bodies[h].is_dynamic()) {
-                if self.contacts.borrow().is_some(){self.observe(ContactKind::Support,here.thing.collider,p,p,here.normal,[0.0,dy,0.0],self.apart(&here.thing,p));}
+            if self.physics.colliders[here.thing.collider]
+                .parent()
+                .is_some_and(|h| self.physics.bodies[h].is_dynamic())
+                && self.contacts.borrow().is_some()
+            {
+                self.observe(
+                    ContactKind::Support,
+                    here.thing.collider,
+                    [p, p],
+                    here.normal,
+                    [0.0, dy, 0.0],
+                    self.apart(&here.thing, p),
+                );
             }
             // Up a slope in its plane, down it level: the ground is found again below.
             let walked = self.slide(
@@ -960,14 +1013,20 @@ pub fn is_supported(physics: &PhysicsWorld, walkers: &[Walker], index: usize) ->
 /// One tick of an actor: the walk it asks for, and what gravity or a jump adds.
 /// Two actors found inside one another may only part.
 pub fn advance(physics: &mut PhysicsWorld, walkers: &[Walker], index: usize, asked: V) -> Motion {
-    let (moved,_)=resolve_host(physics,walkers,index,asked,false);
+    let (moved, _) = resolve_host(physics, walkers, index, asked, false);
     physics.bodies[walkers[index].body].set_next_kinematic_translation(vec3(moved.position));
     moved
 }
 
 /// Resolve with no world mutation; optionally expose the actual contact path
 /// so a host can validate all impulse witnesses before changing any body.
-pub fn resolve_host(physics:&PhysicsWorld,walkers:&[Walker],index:usize,asked:V,record:bool)->(Motion,Vec<ActorContact>){
+pub fn resolve_host(
+    physics: &PhysicsWorld,
+    walkers: &[Walker],
+    index: usize,
+    asked: V,
+    record: bool,
+) -> (Motion, Vec<ActorContact>) {
     let actor = &walkers[index];
     let p = wide(physics.bodies[actor.body].translation());
     let [dx, _, dz] = asked;
@@ -988,9 +1047,11 @@ pub fn resolve_host(physics:&PhysicsWorld,walkers:&[Walker],index:usize,asked:V,
         .map(|(_, peer)| peer.collider)
         .collect();
     let reach = NEIGHBOUR + hypot(&asked);
-    let tick=Tick::new(physics,walkers,index,p,reach,&parting);
-    if record{*tick.contacts.borrow_mut()=Some(Vec::new());}
-    let moved=tick.resolve(asked);
-    let list=tick.contacts.into_inner().unwrap_or_default();
-    (moved,list)
+    let tick = Tick::new(physics, walkers, index, p, reach, &parting);
+    if record {
+        *tick.contacts.borrow_mut() = Some(Vec::new());
+    }
+    let moved = tick.resolve(asked);
+    let list = tick.contacts.into_inner().unwrap_or_default();
+    (moved, list)
 }

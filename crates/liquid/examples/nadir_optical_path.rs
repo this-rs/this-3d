@@ -56,7 +56,9 @@ fn positions(dir: &Path, file: &str, offset: V) -> R<Vec<V>> {
         return Err("position bytes".into());
     }
     let out: Vec<V> = b
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .map(|a| {
             std::array::from_fn(|i| {
                 f64::from(f32::from_le_bytes(a[4 * i..4 * i + 4].try_into().unwrap())) - offset[i]
@@ -73,8 +75,10 @@ fn indices(dir: &Path, file: &str) -> R<Vec<u32>> {
     if b.len() % 4 != 0 {
         return Err("index bytes".into());
     }
-    Ok(b.chunks_exact(4)
-        .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+    Ok(b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| u32::from_le_bytes(*v))
         .collect())
 }
 type Tri = [V; 3];
@@ -83,7 +87,9 @@ fn triangles(p: Vec<V>, ids: Vec<u32>) -> R<Vec<Tri>> {
         return Err("index bounds".into());
     }
     Ok(ids
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|v| std::array::from_fn(|k| p[v[k] as usize]))
         .collect())
 }
@@ -199,8 +205,10 @@ fn unpack_interior(dir: &Path) -> R<Vec<Tri>> {
         return Err("bad interior CLUS".into());
     }
     let w: Vec<u32> = b
-        .chunks_exact(4)
-        .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| u32::from_le_bytes(*v))
         .collect();
     let f = |i: usize| f32::from_bits(w[i]);
     if w[1] != 3 {

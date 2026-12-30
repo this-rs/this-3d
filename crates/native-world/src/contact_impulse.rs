@@ -58,7 +58,11 @@ fn mul(a: V3, b: V3) -> V3 {
     core::array::from_fn(|i| a[i] * b[i])
 }
 fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn mv(a: [V3; 3], x: V3) -> V3 {
     a.map(|r| dot(r, x))
@@ -79,8 +83,7 @@ fn body_valid(b: &Body) -> bool {
     // Refuse asymmetric data or a negative mode; no eigenvalue clipping or tolerance
     // allowing a materially negative inertia. A zero diagonal must have a zero row.
     if (0..3).any(|i| {
-        a[i][i] < 0.
-            || (0..3).any(|j| a[i][j] != a[j][i] || (a[i][i] == 0. && a[i][j] != 0.))
+        a[i][i] < 0. || (0..3).any(|j| a[i][j] != a[j][i] || (a[i][i] == 0. && a[i][j] != 0.))
     }) {
         return false;
     }
@@ -99,8 +102,17 @@ fn body_valid(b: &Body) -> bool {
 }
 fn cmp(a: &Contact, b: &Contact) -> core::cmp::Ordering {
     a.body.cmp(&b.body).then_with(|| {
-        a.arm.into_iter().chain(a.normal).zip(b.arm.into_iter().chain(b.normal))
-            .map(|(x, y)| if x == y { core::cmp::Ordering::Equal } else { x.total_cmp(&y) })
+        a.arm
+            .into_iter()
+            .chain(a.normal)
+            .zip(b.arm.into_iter().chain(b.normal))
+            .map(|(x, y)| {
+                if x == y {
+                    core::cmp::Ordering::Equal
+                } else {
+                    x.total_cmp(&y)
+                }
+            })
             .find(|&v| v != core::cmp::Ordering::Equal)
             .unwrap_or(core::cmp::Ordering::Equal)
     })
@@ -148,7 +160,10 @@ pub fn solve(
     }) {
         return Err(Refusal::Invalid);
     }
-    if contacts.windows(2).any(|w| cmp(&w[0], &w[1]) != core::cmp::Ordering::Less) {
+    if contacts
+        .windows(2)
+        .any(|w| cmp(&w[0], &w[1]) != core::cmp::Ordering::Less)
+    {
         return Err(Refusal::DuplicateOrUnordered);
     }
     let mut virtuals = [Body::default(); MAX_BODIES];
@@ -211,12 +226,23 @@ pub fn solve(
             return Err(Refusal::MomentumBudget);
         }
         let eps = 1e-7 * energy0.max(body_work.abs()).max(1.);
-        let independent_total = body_work + 0.5 * mass * (dot(u, u) - dot(initial_proxy, initial_proxy));
-        if total_work > eps || body_work > energy0 + eps || (independent_total - total_work).abs() > eps {
+        let independent_total =
+            body_work + 0.5 * mass * (dot(u, u) - dot(initial_proxy, initial_proxy));
+        if total_work > eps
+            || body_work > energy0 + eps
+            || (independent_total - total_work).abs() > eps
+        {
             return Err(Refusal::EnergyBudget);
         }
         out.copy_from_slice(&lambda[..contacts.len()]);
-        return Ok(Receipt { proxy_after: u, impulse_l1, body_work, total_work, sweeps, residual });
+        return Ok(Receipt {
+            proxy_after: u,
+            impulse_l1,
+            body_work,
+            total_work,
+            sweeps,
+            residual,
+        });
     }
     Err(Refusal::NoConvergence)
 }
@@ -225,10 +251,17 @@ pub fn solve(
 mod tests {
     use super::*;
     fn body(m: f64) -> Body {
-        Body { inv_mass: [1. / m; 3], ..Default::default() }
+        Body {
+            inv_mass: [1. / m; 3],
+            ..Default::default()
+        }
     }
     fn c(y: f64) -> Contact {
-        Contact { body: 0, arm: [0., y, 0.], normal: [1., 0., 0.] }
+        Contact {
+            body: 0,
+            arm: [0., y, 0.],
+            normal: [1., 0., 0.],
+        }
     }
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() < 2e-6, "{a} != {b}");
@@ -245,7 +278,10 @@ mod tests {
             let actual_body_v = expected / m;
             close(actual_body_v, r.proxy_after[0]);
             close(r.body_work, 0.5 * m * actual_body_v * actual_body_v);
-            close(r.total_work, r.body_work + 0.5 * 70. * (actual_body_v * actual_body_v - 4.));
+            close(
+                r.total_work,
+                r.body_work + 0.5 * 70. * (actual_body_v * actual_body_v - 4.),
+            );
             assert!(r.total_work <= 0. && r.residual <= TOL);
         }
     }
@@ -259,7 +295,10 @@ mod tests {
         close(j[0], expected);
         // Angular z = -0.5 * impulse, body point x speed linear + rotational.
         close(r.proxy_after[0], expected / 70. + 0.5 * expected);
-        close(r.body_work, 0.5 * 70. * (expected / 70.) * (expected / 70.) + (0.5 * expected) * (0.5 * expected));
+        close(
+            r.body_work,
+            0.5 * 70. * (expected / 70.) * (expected / 70.) + (0.5 * expected) * (0.5 * expected),
+        );
         let mut both = [0.; 2];
         let r = solve(70., [2., 0., 0.], &[b], &[c(-1.), c(1.)], &mut both).unwrap();
         close(both[0], 35.);
@@ -291,17 +330,32 @@ mod tests {
     fn duplicate_invalid_and_budget_refusal_leave_output_untouched() {
         let b = body(70.);
         let mut j = [99.; 2];
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(0.), c(0.)], &mut j).unwrap_err(), Refusal::DuplicateOrUnordered);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(0.), c(0.)], &mut j).unwrap_err(),
+            Refusal::DuplicateOrUnordered
+        );
         assert_eq!(j, [99.; 2]);
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(1.), c(-1.)], &mut j).unwrap_err(), Refusal::DuplicateOrUnordered);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(1.), c(-1.)], &mut j).unwrap_err(),
+            Refusal::DuplicateOrUnordered
+        );
         assert_eq!(j, [99.; 2]);
         let mut b = b;
         b.velocity = [-100., 0., 0.];
         let mut j = [99.];
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(), Refusal::MomentumBudget);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(),
+            Refusal::MomentumBudget
+        );
         assert_eq!(j, [99.]);
-        let malformed = Contact { normal: [2., 0., 0.], ..c(0.) };
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[malformed], &mut j).unwrap_err(), Refusal::Invalid);
+        let malformed = Contact {
+            normal: [2., 0., 0.],
+            ..c(0.)
+        };
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[malformed], &mut j).unwrap_err(),
+            Refusal::Invalid
+        );
         assert_eq!(j, [99.]);
     }
     #[test]
@@ -324,13 +378,22 @@ mod tests {
         close(r.body_work, 35.);
         b.inv_inertia = [[1., 2., 0.], [2., 1., 0.], [0., 0., 1.]];
         j = [99.];
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(), Refusal::Invalid);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(),
+            Refusal::Invalid
+        );
         assert_eq!(j, [99.]);
         b.inv_inertia = [[0., 0.1, 0.], [0.1, 1., 0.], [0., 0., 1.]];
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(), Refusal::Invalid);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(),
+            Refusal::Invalid
+        );
         assert_eq!(j, [99.]);
         b.inv_inertia = [[1e300, 0., 0.], [0., 1., 0.], [0., 0., 1.]];
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(), Refusal::Invalid);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(0.)], &mut j).unwrap_err(),
+            Refusal::Invalid
+        );
         assert_eq!(j, [99.]);
     }
     #[test]
@@ -351,7 +414,10 @@ mod tests {
         let mut b = body(70.);
         b.inv_inertia[2][2] = 1e6;
         let mut j = [99.; 2];
-        assert_eq!(solve(70., [2., 0., 0.], &[b], &[c(-1.), c(1.)], &mut j).unwrap_err(), Refusal::NoConvergence);
+        assert_eq!(
+            solve(70., [2., 0., 0.], &[b], &[c(-1.), c(1.)], &mut j).unwrap_err(),
+            Refusal::NoConvergence
+        );
         assert_eq!(j, [99.; 2]);
     }
 }

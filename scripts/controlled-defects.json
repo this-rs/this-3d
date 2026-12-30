@@ -8739,8 +8739,8 @@
    "issue": 318,
    "why": "A lamp does not show in clear glass.",
    "file": "crates/optics/src/trace.rs",
-   "find": "        if !inside {\n            let (under, coat)",
-   "replace": "        if !inside && m.transmit < 1. {\n            let (under, coat)",
+   "find": "        if !inside && !spectral_active {\n            let (under, coat)",
+   "replace": "        if !inside && !spectral_active && m.transmit < 1. {\n            let (under, coat)",
    "command": [
     "cargo",
     "test",
@@ -24965,8 +24965,8 @@
    "issue": 391,
    "why": "The pages are kept when the sun goes on.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "select(1u, 0u, all(book.sun == view.sun))",
-   "replace": "select(1u, 0u, all(book.sun.w == view.sun.w))",
+   "find": "select(1u, 0u, all(book.sun == sun_shadow_key()))",
+   "replace": "select(1u, 0u, book.sun.w == sun_shadow_key().w)",
    "command": [
     "cargo",
     "test",
@@ -29580,7 +29580,7 @@
     "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
     "file": "crates/people/src/glb.rs",
     "find": "stage.then(|| crate::stage::lighter(p, form))",
-    "replace": "stage.then(|| (p.clone().into_owned(), Mesh::default()))",
+    "replace": "stage.then(|| Ok::<_, String>((p.clone().into_owned(), Mesh::default())))",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
   },

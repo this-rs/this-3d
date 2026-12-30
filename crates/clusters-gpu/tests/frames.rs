@@ -6462,7 +6462,7 @@ fn static_gi_snapshot(stage: &Stage, scene: [u32; 8]) -> Vec<StaticGiTile> {
                 assert_eq!(n, m);
                 assert!((0..32).all(|k| word(s + k) == 0));
             }
-            4 | 5 | 6 => {
+            4..=6 => {
                 assert_eq!(n, m);
                 assert_eq!((word(s), word(s + 1), word(s + 2)), (epoch, n, tile as u32));
             }
@@ -6622,7 +6622,7 @@ fn static_gi_fixture(cavity: bool) {
     }
     let target: Vec<u32> = before
         .iter()
-        .map(|t| t.n + u32::from(matches!(t.state, 4 | 5 | 6)))
+        .map(|t| t.n + u32::from(matches!(t.state, 4..=6)))
         .collect();
     stage.drawing.drain_static_gi_v2().unwrap();
     let mut final_ = before.clone();
