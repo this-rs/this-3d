@@ -51,6 +51,8 @@ pub(crate) struct Mesh {
     normals: Vec<[V; 3]>,
     /// Vertex indices of the same triangles, for the closed-surface test.
     faces: Vec<[u32; 3]>,
+    #[cfg(test)]
+    source_ordinals: Vec<u32>,
     nodes: Vec<Node>,
     /// Six times the signed unit-frame volume. Meaningful for a closed mesh.
     volume6: f64,
@@ -119,7 +121,13 @@ impl Mesh {
         };
         let (mut faces, mut bounds) = (Vec::new(), Vec::new());
         let mut skipped = 0;
-        for &face in &corners {
+        #[cfg(test)]
+        let mut source_ordinals = Vec::new();
+        #[cfg(test)]
+        let walks = corners.iter().enumerate().map(|(i, &f)| (i as u32, f));
+        #[cfg(not(test))]
+        let walks = corners.iter().map(|&f| (0u32, f));
+        for (_source_ordinal, face) in walks {
             // Zero in authored units, or too small to carry a direction.
             if cross(&points, face) == V::ZERO || cross(&unit, face).length_squared() < MIN_NORMAL {
                 skipped += 1;
@@ -127,6 +135,8 @@ impl Mesh {
             }
             let [a, b, c] = face.map(|i| unit[i as usize]);
             faces.push(face);
+            #[cfg(test)]
+            source_ordinals.push(_source_ordinal);
             bounds.push((a.min(b).min(c), a.max(b).max(c)));
         }
         check(
@@ -134,6 +144,8 @@ impl Mesh {
             "mesh.indices: no triangle with a nonzero area",
         )?;
         let (nodes, order) = tree::build(&bounds, LEAF, SAH_DEPTH);
+        #[cfg(test)]
+        let source_ordinals = order.iter().map(|&i| source_ordinals[i as usize]).collect();
         let faces: Vec<_> = order.iter().map(|&i| faces[i as usize]).collect();
         let triangles: Vec<_> = faces.iter().map(|f| f.map(|i| unit[i as usize])).collect();
         Ok(Self {
@@ -145,6 +157,8 @@ impl Mesh {
             volume6: triangles.iter().map(|[a, b, c]| a.dot(b.cross(*c))).sum(),
             triangles,
             faces,
+            #[cfg(test)]
+            source_ordinals,
             nodes,
             centre,
             half,
@@ -156,6 +170,19 @@ impl Mesh {
 
     pub fn triangles(&self) -> usize {
         self.triangles.len()
+    }
+
+    /// Test-only receipt: original authored corner ordinal and exact source
+    /// position words, indexed by the actual reordered native leaf.
+    #[cfg(test)]
+    pub(crate) fn test_source_face(&self, leaf: usize) -> Option<(u32, [V; 3])> {
+        let ordinal = *self.source_ordinals.get(leaf)?;
+        let source = self.source.positions.as_chunks::<3>().0;
+        let corners = self
+            .faces
+            .get(leaf)?
+            .map(|i| V::from_array(source[i as usize]));
+        Some((ordinal, corners))
     }
     /// Its hierarchy for a graphics processor, no leaf further than `deep` from the root, and the triangles in the order of its leaves.
     #[cfg(feature = "gpu")]

@@ -22,6 +22,8 @@ mod layers;
 mod particles;
 mod scene;
 mod shade;
+#[cfg(feature = "spectral")]
+pub mod spectral;
 pub mod temporal;
 mod texture;
 mod trace;

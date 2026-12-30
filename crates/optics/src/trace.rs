@@ -43,6 +43,15 @@ pub(crate) struct Hit {
     patch: Patch,
 }
 impl Hit {
+    #[cfg(all(feature = "spectral", test))]
+    pub(crate) fn test_leaf(&self) -> u32 {
+        self.patch.0
+    }
+    #[cfg(all(test, feature = "spectral"))]
+    pub(crate) fn geometric_normal(self) -> V {
+        self.outward
+    }
+
     fn contact(&self) -> Contact {
         Contact {
             t: self.t,
@@ -821,12 +830,45 @@ impl Scene {
         interface: &Interface,
         emitters: &[usize],
     ) -> V {
+        self.emissive_area_with(h, shading, face, emitters, |direction| {
+            interface.reflect(direction)
+        })
+    }
+
+    fn emissive_area_with(
+        &self,
+        h: Hit,
+        shading: V,
+        face: V,
+        emitters: &[usize],
+        reflect: impl Fn(V) -> V,
+    ) -> V {
+        let mut sum = V::ZERO;
+        self.emissive_area_samples(
+            h,
+            shading,
+            face,
+            emitters,
+            |_, direction, emission, weight| {
+                sum += reflect(direction) * emission * weight;
+            },
+        );
+        sum
+    }
+
+    fn emissive_area_samples(
+        &self,
+        h: Hit,
+        shading: V,
+        face: V,
+        emitters: &[usize],
+        mut sample: impl FnMut(usize, V, V, f64),
+    ) {
         let samples = self.direct_emissive_samples;
         let nx = 1u32 << samples.ilog2().div_ceil(2);
         let ny = samples / nx;
         let origin = h.point + face * BIAS;
-        let mut sum = V::ZERO;
-        for &idx in emitters {
+        for (slot, &idx) in emitters.iter().enumerate() {
             // A plane cannot illuminate another point on itself.
             if idx == h.object {
                 continue;
@@ -876,13 +918,40 @@ impl Scene {
                     let emission = seen
                         .as_ref()
                         .map_or(emitter.surface.emission, |seen| seen.surface.emission);
-                    sum += interface.reflect(direction)
-                        * emission
-                        * (cell * cos_receiver * cos_emitter / r2);
+                    sample(
+                        slot,
+                        direction,
+                        emission,
+                        cell * cos_receiver * cos_emitter / r2,
+                    );
                 }
             }
         }
-        sum
+    }
+
+    #[cfg(feature = "spectral")]
+    fn spectral_lambertian(&self, h: Hit, normal: V, emitters: &[usize], rho: f64) -> V {
+        use crate::spectral::image::AreaKey;
+        let key = AreaKey::new(h.object, h.point, normal);
+        // Geometric weights depend only on this exact hit, the fixed scene
+        // geometry and source rectangles; no spectrum, tint or radiance.
+        let compute = || {
+            let mut weights = vec![0.; emitters.len()];
+            self.emissive_area_samples(h, normal, normal, emitters, |slot, _, _, weight| {
+                weights[slot] += weight;
+            });
+            weights
+        };
+        let weights = self
+            .spectral_area_cache
+            .as_ref()
+            .map_or_else(compute, |cache| cache.weights(key, compute));
+        weights
+            .into_iter()
+            .zip(emitters)
+            .map(|(weight, &idx)| self.objects[idx].surface.emission * weight)
+            .sum::<V>()
+            * (rho / std::f64::consts::PI)
     }
 
     /// One directional integral of actual first-surface emitted radiance,
@@ -1173,7 +1242,12 @@ impl Scene {
         // Where a lamp stands for the sun, its highlight on a face is the
         // disc that is seen there.
         let sun = self.around.is_none();
-        let onward = |dir: V, side: f64, contribution: f64, way: Way, remaining: usize| {
+        let onward_path = |dir: V,
+                           side: f64,
+                           contribution: f64,
+                           way: Way,
+                           remaining: usize,
+                           skip_emitters: bool| {
             let next_weight = weight * contribution;
             if remaining == 0 || next_weight < 1e-5 {
                 return V::ZERO;
@@ -1188,6 +1262,15 @@ impl Scene {
                 ..trip
             };
             let next = self.hit(ray, BIAS, f64::INFINITY);
+            if skip_emitters
+                && next.is_some_and(|next| {
+                    self.direct_emissive_planes
+                        .as_ref()
+                        .is_some_and(|sources| sources.contains(&next.object))
+                })
+            {
+                return V::ZERO;
+            }
             let light = match next {
                 Some(next) => {
                     self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0., None)
@@ -1197,9 +1280,66 @@ impl Scene {
             };
             self.past(ray, next, [0., f64::INFINITY], trip.straight, light)
         };
+        let onward = |dir, side, contribution, way, remaining| {
+            onward_path(dir, side, contribution, way, remaining, false)
+        };
         let mut result = m.emission;
         let mut over = V::ZERO;
-        if !inside {
+        #[cfg(feature = "spectral")]
+        let spectral_active = !self.spectral_diffuse.is_empty();
+        #[cfg(not(feature = "spectral"))]
+        let spectral_active = false;
+        #[cfg(feature = "spectral")]
+        let rho = self.spectral_diffuse.get(h.object).copied().flatten();
+        #[cfg(all(feature = "spectral", test))]
+        let rho = if self.spectral_test_phase_required == Some(h.object)
+            && self.spectral_test_layered_required
+        {
+            let Some((owner, table)) = &self.spectral_test_layered else {
+                return V::splat(f64::NAN);
+            };
+            if *owner != h.object {
+                return V::splat(f64::NAN);
+            }
+            let Some(&sample) = table.get(h.patch.0 as usize) else {
+                return V::splat(f64::NAN);
+            };
+            let Some(emitters) = &self.direct_emissive_planes else {
+                return V::splat(f64::NAN);
+            };
+            // Existing area Jacobian already applies receiver cosine. Supply
+            // pure BRDF; no separate Lambertian/legacy/VNDF term.
+            result += self.emissive_area_with(h, normal, normal, emitters, |light| {
+                let (diffuse, specular) = sample.components(-d, normal, light);
+                V::splat(diffuse + specular)
+            });
+            None
+        } else if self.spectral_test_phase_required == Some(h.object) {
+            let Some((owner, table)) = &self.spectral_test_phase_rho else {
+                return V::splat(f64::NAN);
+            };
+            if *owner != h.object {
+                return V::splat(f64::NAN);
+            }
+            let Some(&v) = table.get(h.patch.0 as usize) else {
+                return V::splat(f64::NAN);
+            };
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return V::splat(f64::NAN);
+            }
+            Some(v)
+        } else {
+            rho
+        };
+        #[cfg(feature = "spectral")]
+        if let Some(rho) = rho
+            && let Some(emitters) = &self.direct_emissive_planes
+        {
+            result += self.spectral_lambertian(h, normal, emitters, rho);
+        }
+        // The narrow spectral witness has disjoint diffuse and specular laws;
+        // never add the legacy RGB BRDF on top of them.
+        if !inside && !spectral_active {
             let (under, coat) = self.direct(h, m, layers, [lit, smooth, normal], -d, bend);
             result += under;
             over = coat;
@@ -1256,22 +1396,83 @@ impl Scene {
                     / count
             };
         } else if m.metal > 0. {
-            let back = m.color * m.metal * (1. - m.roughness).powi(2);
-            let dir = mirror(d, shading, normal);
-            // Where the sky lights, what a metal shows of it is there already.
-            let ray = Ray {
-                origin: h.point + normal * BIAS,
-                direction: dir,
-            };
-            let open = || self.around.is_some() && self.hit(ray, BIAS, f64::INFINITY).is_none();
-            if back.max_element() > 0. {
-                result += back
-                    * if open() {
-                        self.past(ray, None, [0., f64::INFINITY], false, V::ZERO)
+            #[cfg(feature = "spectral")]
+            let spectral = self.spectral_conductors.get(h.object).copied().flatten();
+            #[cfg(feature = "spectral")]
+            if let Some(sample) = spectral {
+                let alpha = m.roughness * m.roughness;
+                let direct_area = m.rough() && self.direct_emissive_planes.is_some();
+                // Finite sources integrate the same single-scatter conductor
+                // BRDF deterministically; the sampled reflection excludes
+                // first hits on those exact sources to prevent double counting.
+                if direct_area {
+                    let emitters = self.direct_emissive_planes.as_ref().unwrap();
+                    result += self.emissive_area_with(h, normal, normal, emitters, |light| {
+                        V::splat(crate::spectral::image::rough_conductor_brdf(
+                            sample, d, normal, light, alpha,
+                        ))
+                    });
+                }
+                let reflect = |n: V, way: Way| {
+                    let dir = d - 2. * d.dot(n) * n;
+                    let outgoing = normal.dot(dir);
+                    if outgoing <= 0. {
+                        return V::ZERO;
+                    }
+                    let r = crate::spectral::image::exact_conductor_power(sample, d, n);
+                    if !r.is_finite() {
+                        return V::splat(f64::NAN);
+                    }
+                    let power = if m.rough() {
+                        r * crate::spectral::image::smith_outgoing(outgoing, alpha)
                     } else {
-                        let remaining = remaining.saturating_sub(1);
-                        onward(dir, 1., back.max_element(), way, remaining)
+                        r
                     };
+                    onward_path(
+                        dir,
+                        1.,
+                        power,
+                        way,
+                        remaining.saturating_sub(1),
+                        direct_area,
+                    ) * power
+                };
+                result += if m.rough() {
+                    let share = way.share(self.facets);
+                    let count = share.len() as f64;
+                    share
+                        .map(|way| {
+                            let (u, next) = way.draw();
+                            reflect(facet(normal, -d, alpha, u), next)
+                        })
+                        .sum::<V>()
+                        / count
+                } else {
+                    reflect(normal, way)
+                };
+            }
+            #[cfg(feature = "spectral")]
+            let legacy = spectral.is_none();
+            #[cfg(not(feature = "spectral"))]
+            let legacy = true;
+            if legacy {
+                let back = m.color * m.metal * (1. - m.roughness).powi(2);
+                let dir = mirror(d, shading, normal);
+                // Where the sky lights, what a metal shows of it is there already.
+                let ray = Ray {
+                    origin: h.point + normal * BIAS,
+                    direction: dir,
+                };
+                let open = || self.around.is_some() && self.hit(ray, BIAS, f64::INFINITY).is_none();
+                if back.max_element() > 0. {
+                    result += back
+                        * if open() {
+                            self.past(ray, None, [0., f64::INFINITY], false, V::ZERO)
+                        } else {
+                            let remaining = remaining.saturating_sub(1);
+                            onward(dir, 1., back.max_element(), way, remaining)
+                        };
+                }
             }
         }
         if let Some(coat) = layers.coat {
@@ -1741,3 +1942,90 @@ mod emissive_integration_tests;
 #[cfg(test)]
 #[path = "emissive_area_tests.rs"]
 mod emissive_area_tests;
+// Test-only, after Scene impl in trace.rs. Existing finite area integration
+// supplies actual first-hit geometry and exact source visibility. No production path.
+#[cfg(all(test, feature = "spectral"))]
+impl Scene {
+    pub(crate) fn spectral_one_bounce_witness(
+        &self,
+        receiver: Ray,
+        reflectors: &[usize],
+    ) -> (f64, f64, usize) {
+        let h = self
+            .hit(receiver, BIAS, f64::INFINITY)
+            .expect("receiver hit");
+        let normal = h.outward;
+        assert!(normal.dot(receiver.direction) < 0.);
+        let rho = self.spectral_diffuse[h.object].expect("admitted matte receiver");
+        assert!((0.0..=1.0).contains(&rho));
+        let emitters = self
+            .direct_emissive_planes
+            .as_ref()
+            .expect("admitted finite sources");
+        assert!(reflectors.iter().all(|i| !emitters.contains(i)
+            && *i != h.object
+            && self.objects[*i].shape == Shape::Plane
+            && self.spectral_diffuse[*i].is_some()));
+        assert_eq!(
+            reflectors
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            reflectors.len()
+        );
+        // Preserve the actual current production-direct source, not a proxy.
+        let direct = self.radiance(
+            receiver.direction,
+            h,
+            BOUNCES,
+            1.,
+            Way::from([0; 3]),
+            Trip {
+                far: 0.,
+                slant: 1.,
+                straight: true,
+            },
+            0.,
+            None,
+        );
+        let explicit = self.spectral_lambertian(h, normal, emitters, rho);
+        assert!((direct - explicit).length() < 1e-12);
+        let mut bounce = V::ZERO;
+        let mut hit_count = 0usize;
+        self.emissive_area_samples(
+            h,
+            normal,
+            normal,
+            reflectors,
+            |slot, direction, _, weight| {
+                let idx = reflectors[slot];
+                // Use the physical ray from the true receiver contact, excluding
+                // self by BIAS. The existing integrator already proved first-hit
+                // visibility from its biased origin. Test fixture is separated.
+                let first = self
+                    .hit(
+                        Ray {
+                            origin: h.point,
+                            direction,
+                        },
+                        BIAS,
+                        f64::INFINITY,
+                    )
+                    .expect("visible quadrature contact");
+                assert_eq!(first.object, idx);
+                assert!(first.outward.dot(direction) < 0.);
+                let second_rho = self.spectral_diffuse[idx].expect("admitted matte reflector");
+                let incoming = self.spectral_lambertian(first, first.outward, emitters, second_rho);
+                bounce += incoming * weight;
+                hit_count += 1;
+            },
+        );
+        bounce *= rho / std::f64::consts::PI;
+        assert!(direct.is_finite() && bounce.is_finite());
+        assert_eq!(direct.x, direct.y);
+        assert_eq!(direct.y, direct.z);
+        assert_eq!(bounce.x, bounce.y);
+        assert_eq!(bounce.y, bounce.z);
+        (direct.x, bounce.x, hit_count)
+    }
+}

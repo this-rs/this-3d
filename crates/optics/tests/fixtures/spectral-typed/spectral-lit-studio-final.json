@@ -1,0 +1,302 @@
+{
+  "version": "2",
+  "camera": {
+    "kind": "perspective",
+    "fov": 27,
+    "near": 0.05,
+    "far": 30,
+    "position": [
+      0.16,
+      1.68,
+      6.45
+    ],
+    "target": [
+      0,
+      0.84,
+      0
+    ]
+  },
+  "lights": [],
+  "materials": [
+    {
+      "id": "wall-matte",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 1
+    },
+    {
+      "id": "table-matte",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 1
+    },
+    {
+      "id": "plinth-matte",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 1
+    },
+    {
+      "id": "key",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 1
+    },
+    {
+      "id": "rim",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 1
+    },
+    {
+      "id": "fill-rect",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 1
+    },
+    {
+      "id": "glass",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 0,
+      "transmission": 1,
+      "ior": 1.518726
+    },
+    {
+      "id": "polished",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 0,
+      "metallic": 1
+    },
+    {
+      "id": "satin",
+      "baseColor": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 0.38,
+      "metallic": 1
+    }
+  ],
+  "nodes": [
+    {
+      "id": "floor",
+      "material": "table-matte",
+      "position": [
+        0,
+        -0.08,
+        0
+      ],
+      "primitive": {
+        "kind": "box",
+        "width": 18,
+        "height": 0.16,
+        "depth": 18
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "wall",
+      "material": "wall-matte",
+      "position": [
+        0,
+        2.4,
+        -2.8
+      ],
+      "primitive": {
+        "kind": "box",
+        "width": 10,
+        "height": 5,
+        "depth": 0.12
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "left-wall",
+      "material": "wall-matte",
+      "position": [
+        -5,
+        2.4,
+        1
+      ],
+      "primitive": {
+        "kind": "box",
+        "width": 0.12,
+        "height": 5,
+        "depth": 8
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "right-wall",
+      "material": "wall-matte",
+      "position": [
+        5,
+        2.4,
+        1
+      ],
+      "primitive": {
+        "kind": "box",
+        "width": 0.12,
+        "height": 5,
+        "depth": 8
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "pedestal",
+      "material": "plinth-matte",
+      "position": [
+        0,
+        0.12,
+        0.1
+      ],
+      "primitive": {
+        "kind": "box",
+        "width": 4.7,
+        "height": 0.24,
+        "depth": 1.35
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "metal-polished",
+      "material": "polished",
+      "position": [
+        -1.42,
+        0.8102,
+        0.1
+      ],
+      "primitive": {
+        "kind": "sphere",
+        "radius": 0.57
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "glass",
+      "material": "glass",
+      "position": [
+        0,
+        0.8102,
+        0.1
+      ],
+      "primitive": {
+        "kind": "sphere",
+        "radius": 0.57
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "metal-satin",
+      "material": "satin",
+      "position": [
+        1.42,
+        0.8102,
+        0.1
+      ],
+      "primitive": {
+        "kind": "sphere",
+        "radius": 0.57
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "key-light",
+      "material": "key",
+      "position": [
+        -3,
+        2.35,
+        1.8
+      ],
+      "rotation": [
+        0,
+        125,
+        0
+      ],
+      "primitive": {
+        "kind": "quad",
+        "width": 2.4,
+        "height": 2.8
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "rim-light",
+      "material": "rim",
+      "position": [
+        4.1,
+        2.7,
+        0.7
+      ],
+      "rotation": [
+        0,
+        -95,
+        0
+      ],
+      "primitive": {
+        "kind": "quad",
+        "width": 1.7,
+        "height": 2.2
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    },
+    {
+      "id": "fill-light",
+      "material": "fill-rect",
+      "position": [
+        0,
+        3.8,
+        1.8
+      ],
+      "rotation": [
+        180,
+        0,
+        0
+      ],
+      "primitive": {
+        "kind": "plane",
+        "width": 3.2,
+        "depth": 2
+      },
+      "castsShadow": true,
+      "receivesShadow": true
+    }
+  ]
+}

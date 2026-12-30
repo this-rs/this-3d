@@ -969,3 +969,745 @@ pub fn generate(
         open_glb,
     })
 }
+
+// Test-only original authoring composition, append to furnish/rich.rs at exact #476.
+// Uses actual existing geometry producers and the native drawn/frames CLUS/PICS path.
+#[cfg(test)]
+mod atelier_materials_still_life {
+    use super::*;
+    use crate::{
+        book,
+        dress::Beam,
+        glb,
+        interior::{Interior, Object, Opening},
+    };
+    use glam::camera::rh::{proj::directx::perspective_infinite_reverse, view::look_at_mat4};
+    use serde_json::json;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+    use this_3d_clusters::{Options, cook, glb as read, pictures};
+
+    fn bbox(lo: [i32; 3], hi: [i32; 3]) -> BoxMm {
+        BoxMm::new(lo, hi).unwrap()
+    }
+    fn shade(a: [f32; 3], b: [f32; 3], rough: f32, surf: Option<(Surface, f32)>) -> Matter {
+        let mut m = Matter::plain(a, b);
+        m.roughness = rough;
+        if let Some((s, scale)) = surf {
+            m = m.of(s, scale);
+        }
+        m
+    }
+    fn boxes_disjoint(boxes: &[(String, BoxMm)]) {
+        for (i, (id, a)) in boxes.iter().enumerate() {
+            for (other, b) in &boxes[i + 1..] {
+                assert!(!a.overlaps(b), "reserved fixtures overlap: {id} / {other}");
+            }
+        }
+    }
+    // Closed native rolled top cap: exact welded projected boundary, consistent
+    // orientation and convexity, so checking every support rectangle corner
+    // against this cap is stronger than an AABB/nominal table dimension.
+    fn cap_polygon(mesh: &Mesh) -> Vec<[f64; 2]> {
+        let key = |p: Vec3| {
+            [
+                if p.x == 0. { 0 } else { p.x.to_bits() },
+                if p.z == 0. { 0 } else { p.z.to_bits() },
+            ]
+        };
+        let mut vertices = BTreeMap::<[u32; 2], [f64; 2]>::new();
+        let mut edges = BTreeMap::<([u32; 2], [u32; 2]), (usize, i32)>::new();
+        let mut signed_area = 0f64;
+        let mut faces = 0;
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let p = t.map(|i| mesh.place(i));
+            if p.iter().any(|q| (q.y - 0.75).abs() > 1e-6) {
+                continue;
+            }
+            let q = p.map(|v| [f64::from(v.x), f64::from(v.z)]);
+            let a = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1])
+                - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
+            assert!(a.abs() > 1e-12);
+            signed_area += a / 2.;
+            faces += 1;
+            let ids = p.map(key);
+            for k in 0..3 {
+                vertices.insert(ids[k], q[k]);
+                let a = ids[k];
+                let b = ids[(k + 1) % 3];
+                let (l, h, s) = if a < b { (a, b, 1) } else { (b, a, -1) };
+                let e = edges.entry((l, h)).or_default();
+                e.0 += 1;
+                e.1 += s;
+            }
+        }
+        assert!(faces > 0);
+        let mut boundary = BTreeMap::<[u32; 2], [u32; 2]>::new();
+        for ((a, b), (n, s)) in edges {
+            if n == 1 {
+                let (a, b) = if s == 1 { (a, b) } else { (b, a) };
+                assert!(boundary.insert(a, b).is_none());
+            } else {
+                assert_eq!((n, s), (2, 0));
+            }
+        }
+        let start = *boundary.keys().next().unwrap();
+        let mut at = start;
+        let mut poly = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        loop {
+            assert!(seen.insert(at));
+            poly.push(vertices[&at]);
+            at = boundary[&at];
+            if at == start {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), boundary.len());
+        let signed: f64 = poly
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let b = poly[(i + 1) % poly.len()];
+                a[0] * b[1] - a[1] * b[0]
+            })
+            .sum::<f64>()
+            / 2.;
+        assert!((signed - signed_area).abs() < 2e-6);
+        for i in 0..poly.len() {
+            let (a, b, c) = (
+                poly[i],
+                poly[(i + 1) % poly.len()],
+                poly[(i + 2) % poly.len()],
+            );
+            let turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+            assert!(turn * signed >= -1e-10, "not convex cap");
+        }
+        poly
+    }
+    fn within_cap(poly: &[[f64; 2]], centre: [f64; 2], lo: [f64; 2], hi: [f64; 2]) {
+        for x in [lo[0], hi[0]] {
+            for z in [lo[1], hi[1]] {
+                let p = [x - centre[0], z - centre[1]];
+                let mut positive = false;
+                let mut negative = false;
+                for (i, a) in poly.iter().enumerate() {
+                    let b = poly[(i + 1) % poly.len()];
+                    let v = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+                    positive |= v > 1e-7;
+                    negative |= v < -1e-7;
+                }
+                assert!(!(positive && negative), "prop outside actual rounded cap");
+            }
+        }
+    }
+    fn rgb_matter(m: &read::Matter) -> Value {
+        json!({"baseColor":m.base_color,"roughness":m.roughness,"metallic":m.metallic,
+          "ior":m.ior,"emissive":m.emissive,"picture":m.picture})
+    }
+    fn finest(p: &this_3d_clusters::Packed) -> BTreeMap<u16, usize> {
+        let mut out = BTreeMap::new();
+        let start = p.words[4] as usize;
+        let many = p.words[5] as usize;
+        for c in 0..many {
+            let w = &p.words[start + 20 * c..start + 20 * (c + 1)];
+            if (w[14] >> 16) & 31 == 0 {
+                *out.entry((w[14] & 0xffff) as u16).or_insert(0) += ((w[12] & 127) + 1) as usize;
+            }
+        }
+        out
+    }
+    fn pack_mesh(surface: &read::Surface, step: f32) -> Result<this_3d_clusters::Packed, String> {
+        let p = cook(
+            &surface.source(),
+            Options {
+                step,
+                threads: 1,
+                ..Options::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let actual = f32::from_bits(p.words[8]);
+        let rounded = f32::from_bits(p.words[9]);
+        if actual > step || rounded > step * 2. {
+            return Err(format!(
+                "material detail exceeds allowed quantization {actual} / {rounded}"
+            ));
+        }
+        Ok(p)
+    }
+    // Separate local cluster bank for each actual tiny source object: the
+    // whole-room f32 grid floor would erase the fine wood relief otherwise.
+    struct Specimen<'a> {
+        id: &'a str,
+        file: &'a str,
+        sha: &'a str,
+        tri: usize,
+        counts: &'a [usize],
+        at: [f32; 3],
+        projections: &'a [[f32; 3]],
+        rough: f32,
+        wood_tint: bool,
+    }
+    fn add_specimen(
+        input: &Path,
+        output: &Path,
+        s: Specimen<'_>,
+        files: &mut Vec<String>,
+        things: &mut Vec<Value>,
+        matters: &mut Vec<Value>,
+        manifest: &mut Vec<Value>,
+        top: &[[f64; 2]],
+        reservation: BoxMm,
+    ) -> Result<(), String> {
+        let raw = fs::read(input.join(s.file)).map_err(|e| e.to_string())?;
+        // Exact SHA verification is in the host wrapper, before this native run.
+        let mut surface = read::read(&raw)?;
+        if surface.triangles.len() != s.tri
+            || surface.matters.len() != s.counts.len()
+            || surface.positions.len() != surface.normals.len()
+            || surface.two_sided != 0
+            || !surface.skins.is_empty()
+            || !surface.pictures.is_empty()
+        {
+            return Err(format!("{} changed source mesh profile", s.id));
+        }
+        if s.wood_tint {
+            if surface.tints.len() != surface.positions.len() {
+                return Err("wood source tint lost".into());
+            }
+        } else if !surface.tints.is_empty() {
+            return Err("unexpected synthetic geology tint".into());
+        }
+        let mut expected = BTreeMap::new();
+        for &m in &surface.materials {
+            *expected.entry(m).or_insert(0usize) += 1;
+        }
+        let declared: BTreeMap<_, _> = s
+            .counts
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| (i as u16, n))
+            .collect();
+        if expected != declared {
+            return Err(format!("{} material origins differ", s.id));
+        }
+        for (i, m) in surface.matters.iter_mut().enumerate() {
+            // Measured D65 reflectance projected into RGB, not measured BRDF.
+            // Wood retains the source's explicitly synthetic vertex estimate.
+            m.base_color = s.projections[i];
+            m.roughness = s.rough;
+            m.metallic = 0.;
+            m.ior = 1.5;
+            if m.picture.is_some() {
+                return Err("unexpected source picture".into());
+            }
+        }
+        let (lo, hi) = surface.positions.iter().fold(
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+            |(lo, hi), p| {
+                let p = Vec3::from_array(*p);
+                (lo.min(p), hi.max(p))
+            },
+        );
+        let world_lo = lo + Vec3::from_array(s.at);
+        let world_hi = hi + Vec3::from_array(s.at);
+        if (world_lo.y - 0.75).abs() > 2e-6 {
+            return Err(format!("{} floats or penetrates top", s.id));
+        }
+        if world_lo
+            .cmplt(mmvec(reservation.min()) - Vec3::splat(1e-5))
+            .any()
+            || world_hi
+                .cmpgt(mmvec(reservation.max()) + Vec3::splat(1e-5))
+                .any()
+        {
+            return Err(format!("{} source leaves its nonoverlap reservation", s.id));
+        }
+        within_cap(
+            top,
+            [1.5, 1.52],
+            [world_lo.x as f64, world_lo.z as f64],
+            [world_hi.x as f64, world_hi.z as f64],
+        );
+        let step = 2f32.powi(-20);
+        let p = pack_mesh(&surface, step)?;
+        if finest(&p) != declared || p.words[23] != 1 {
+            return Err(format!("{} lost finest faces/material or closure", s.id));
+        }
+        let filename = format!("{}.clus", s.id);
+        fs::write(output.join(&filename), p.bytes()).map_err(|e| e.to_string())?;
+        let offset = matters.len();
+        matters.extend(surface.matters.iter().map(rgb_matter));
+        let index = files.len();
+        files.push(filename);
+        things.push(json!({"surface":index,"rows":[1.,0.,0.,s.at[0],0.,1.,0.,s.at[1],0.,0.,1.,s.at[2]],"matter":offset,"scale":1.0}));
+        manifest.push(json!({"id":s.id,"literal_source_sha":s.sha,"surface_index":index,"material_offset":offset,
+            "source_triangles":s.tri,"source_group_counts":s.counts,"native_finest":finest(&p),"step_m":f32::from_bits(p.words[8]),"max_rounding_m":f32::from_bits(p.words[9]),"closed":true,"world_min_m":world_lo.to_array(),"world_max_m":world_hi.to_array(),"identity":"exact original source geometry local placement, no scaling","spectral_scope":if s.wood_tint{"synthetic source tint; no measured wood spectrum"}else{"measured D65 reflectance RGB projection; roughness and morphology authored, not measured"}}));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "explicit new atelier source asset directory and output; cooks only, no rendering"]
+    fn cook_new_daylight_materials_atelier() {
+        let input = PathBuf::from(
+            std::env::var_os("THIS_ATELIER_ASSETS").expect("checked asset source files"),
+        );
+        let out =
+            PathBuf::from(std::env::var_os("THIS_ATELIER_OUTPUT").expect("new isolated output"));
+        fs::create_dir(&out).expect("new isolated atelier output");
+        let limestone = shade(
+            [0.52, 0.46, 0.38],
+            [0.65, 0.58, 0.49],
+            0.84,
+            Some((Surface::CutStone, 0.55)),
+        );
+        let plaster = shade(
+            [0.68, 0.66, 0.60],
+            [0.76, 0.73, 0.67],
+            0.88,
+            Some((Surface::Plaster, 1.25)),
+        );
+        let boards = shade(
+            [0.27, 0.15, 0.075],
+            [0.36, 0.22, 0.12],
+            0.55,
+            Some((Surface::Wood, 0.34)),
+        );
+        let backing = shade([0.11, 0.08, 0.05], [0.12, 0.09, 0.06], 0.92, None);
+        let desk = shade(
+            [0.30, 0.17, 0.085],
+            [0.38, 0.24, 0.13],
+            0.42,
+            Some((Surface::Wood, 0.24)),
+        );
+        let dark = shade(
+            [0.20, 0.105, 0.055],
+            [0.26, 0.15, 0.075],
+            0.48,
+            Some((Surface::Wood, 0.22)),
+        );
+        let crate_wood = shade(
+            [0.39, 0.24, 0.13],
+            [0.46, 0.29, 0.15],
+            0.69,
+            Some((Surface::Wood, 0.25)),
+        );
+        let mut iron = shade([0.12, 0.10, 0.08], [0.16, 0.14, 0.11], 0.55, None);
+        iron.metal = 0.85;
+        let plain = |m| Finish::Plain(m);
+        let mason = |face, seed| Finish::Masonry {
+            matter: limestone,
+            face,
+            seed,
+        };
+        let mut room = Interior::default();
+        room.objects.push(Object::solid(
+            "floor-structure",
+            bbox([-280, -120, -280], [5080, -32, 4080]),
+            plain(backing),
+        ));
+        for i in 0..20 {
+            room.objects.push(Object::solid(
+                format!("floorboard-{i:02}"),
+                bbox([240 * i, -32, 0], [240 * (i + 1) - 2, 0, 3800]),
+                plain(boards),
+            ));
+        }
+        room.objects.push(Object::solid(
+            "outside-courtyard",
+            bbox([-3500, -120, -280], [-280, 0, 4080]),
+            plain(limestone),
+        ));
+        room.objects.push(
+            Object::wall(
+                "west-window-masonry",
+                bbox([-280, 0, -280], [0, 3000, 4080]),
+                Face::PosX,
+                &[
+                    Opening {
+                        along: [700, 1530],
+                        y: [850, 2450],
+                    },
+                    Opening {
+                        along: [1630, 2460],
+                        y: [850, 2450],
+                    },
+                ],
+                mason(Face::PosX, 7731),
+            )
+            .unwrap(),
+        );
+        room.objects.push(
+            Object::wall(
+                "north-work-wall",
+                bbox([0, 0, -280], [4800, 3000, 0]),
+                Face::PosZ,
+                &[],
+                mason(Face::PosZ, 8879),
+            )
+            .unwrap(),
+        );
+        room.objects.push(
+            Object::wall(
+                "east-doorway",
+                bbox([4800, 0, -280], [5080, 3000, 4080]),
+                Face::NegX,
+                &[Opening {
+                    along: [2450, 3450],
+                    y: [0, 2100],
+                }],
+                plain(plaster),
+            )
+            .unwrap(),
+        );
+        room.objects.push(
+            Object::wall(
+                "south-plaster",
+                bbox([0, 0, 3800], [4800, 3000, 4080]),
+                Face::NegZ,
+                &[],
+                plain(plaster),
+            )
+            .unwrap(),
+        );
+        room.objects.push(Object::solid(
+            "ceiling",
+            bbox([-280, 3000, -280], [5080, 3150, 4080]),
+            plain(plaster),
+        ));
+        // Light through two actual holes, not an imaginary studio softbox.
+        // RGB daylight colors are the native hall's overcast beam convention.
+        for (z, dz) in [(1.115, 0.10), (2.045, -0.04)] {
+            room.beams.push(Beam {
+                place: Vec3::new(-0.31, 1.65, z),
+                toward: Vec3::new(1.0, -0.28, dz).normalize(),
+                colour: [125., 121.5, 132.5],
+                reach: 9.0,
+                edge: 0.78,
+                radius: 0.415,
+            });
+        }
+        let mut c = room.compile().expect("actual measured room/native masonry");
+        let reservations = vec![
+            ("main-table".into(), bbox([600, 0, 1070], [2400, 750, 1970])),
+            ("chair".into(), bbox([1410, 0, 2195], [1990, 1000, 2765])),
+            ("console".into(), bbox([2800, 0, 300], [4200, 750, 1000])),
+            (
+                "storage-crate".into(),
+                bbox([3530, 0, 1260], [4070, 540, 1800]),
+            ),
+        ];
+        boxes_disjoint(&reservations);
+        let route = bbox([2700, 0, 1970], [4800, 2100, 3800]);
+        assert!(reservations.iter().all(|(_, b)| !b.overlaps(&route)));
+        let mut receipts = Vec::new();
+        let table = table_profile_dims(1800, 900, 26, 40, 18).expect("existing native rolled desk");
+        let top = cap_polygon(
+            &table
+                .iter()
+                .find(|p| p.name == "rolled-top")
+                .expect("native tabletop")
+                .mesh,
+        );
+        for p in table {
+            put(
+                &mut c,
+                format!("main-table/{}", p.name),
+                p.mesh,
+                desk,
+                Placement {
+                    at: Vec3::new(1.5, 0., 1.52),
+                    turn: 0.,
+                    scale: 1.,
+                    bounds: reservations[0].1,
+                },
+                &mut receipts,
+            )
+            .unwrap();
+        }
+        let chair_brief = chair::Brief {
+            footprint_mm: [580, 570],
+            height_mm: 1000,
+            seat_width_at_least_mm: 480,
+            seat_depth_at_least_mm: 420,
+            seat_height_mm: [460, 480],
+            support_mm: [135, 135],
+            seed: 17,
+        };
+        let ch = chair::Design::solve(chair_brief).expect("existing checked large chair");
+        for p in chair::parts(&ch, chair_brief).unwrap() {
+            put(
+                &mut c,
+                format!("chair/{}", p.name),
+                p.mesh,
+                dark,
+                Placement {
+                    at: Vec3::new(1.7, 0., 2.48),
+                    turn: 0.,
+                    scale: 1.,
+                    bounds: reservations[1].1,
+                },
+                &mut receipts,
+            )
+            .unwrap();
+        }
+        let console = table_profile_dims(1400, 700, 26, 34, 18).expect("existing console profile");
+        let console_top = cap_polygon(
+            &console
+                .iter()
+                .find(|p| p.name == "rolled-top")
+                .unwrap()
+                .mesh,
+        );
+        for p in console {
+            put(
+                &mut c,
+                format!("console/{}", p.name),
+                p.mesh,
+                desk,
+                Placement {
+                    at: Vec3::new(3.5, 0., 0.65),
+                    turn: 0.,
+                    scale: 1.,
+                    bounds: reservations[2].1,
+                },
+                &mut receipts,
+            )
+            .unwrap();
+        }
+        let crate_mesh = props::crate_(105);
+        let (crate_lo, _) = union(&crate_mesh).unwrap();
+        let base = Vec3::new(3.8, -crate_lo.y * 0.48, 1.53);
+        for (i, m) in crate_mesh.into_iter().enumerate() {
+            put(
+                &mut c,
+                format!("crate/{}", ["boards", "nails"][i]),
+                m,
+                [crate_wood, iron][i],
+                Placement {
+                    at: base,
+                    turn: 0.,
+                    scale: 0.48,
+                    bounds: reservations[3].1,
+                },
+                &mut receipts,
+            )
+            .unwrap();
+        }
+        let folio_bounds = bbox([850, 750, 1210], [1270, 815, 1510]);
+        let folio = book::open(
+            "working-folio",
+            book::OpenBrief {
+                width_mm: 420,
+                depth_mm: 300,
+                margin_mm: 10,
+                seed: 39,
+            },
+        )
+        .expect("native curved pages");
+        within_cap(&top, [1.5, 1.52], [0.850, 1.210], [1.270, 1.510]);
+        for p in folio.book.parts {
+            put(
+                &mut c,
+                p.id,
+                p.mesh,
+                p.matter,
+                Placement {
+                    at: Vec3::new(0.850, 0.750, 1.210),
+                    turn: 0.,
+                    scale: 1.,
+                    bounds: folio_bounds,
+                },
+                &mut receipts,
+            )
+            .unwrap();
+        }
+        let stack_bounds = bbox([3200, 750, 460], [3600, 850, 760]);
+        let stack = book::stack(
+            "reference-books",
+            book::StackBrief {
+                width_mm: 400,
+                depth_mm: 300,
+                max_height_mm: 100,
+                seed: 27,
+            },
+        )
+        .expect("native supported stack");
+        within_cap(&console_top, [3.5, 0.65], [3.2, 0.46], [3.6, 0.76]);
+        for b in stack.books {
+            for p in b.parts {
+                put(
+                    &mut c,
+                    p.id,
+                    p.mesh,
+                    p.matter,
+                    Placement {
+                        at: Vec3::new(3.2, 0.75, 0.46),
+                        turn: 0.,
+                        scale: 1.,
+                        bounds: stack_bounds,
+                    },
+                    &mut receipts,
+                )
+                .unwrap();
+            }
+        }
+
+        let sample_reserves = vec![
+            ("open-folio".into(), folio_bounds),
+            (
+                "heterogeneous-marble".into(),
+                bbox([1539, 750, 1359], [1601, 763, 1401]),
+            ),
+            (
+                "polished-marble".into(),
+                bbox([1656, 750, 1369], [1684, 756, 1391]),
+            ),
+            (
+                "limestone".into(),
+                bbox([1705, 750, 1378], [1736, 756, 1403]),
+            ),
+            (
+                "fine-wood".into(),
+                bbox([1563, 750, 1453], [1597, 755, 1487]),
+            ),
+        ];
+        boxes_disjoint(&sample_reserves);
+        // Actual room+furniture PBR source and material charts, same native
+        // places/glb → clusters/read → cook → PICS pipeline as drawn.rs.
+        let glb = c.glb(512).expect("native labeled room/props");
+        fs::write(out.join("atelier-room.glb"), &glb).unwrap();
+        let surface = read::read(&glb).expect("same native RGB PBR read path");
+        let room_cooked = pack_mesh(&surface, 2f32.powi(-14)).expect("native mm room grid");
+        fs::write(out.join("atelier-room.clus"), room_cooked.bytes()).unwrap();
+        let file = fs::File::create(out.join("atelier-room.pics")).unwrap();
+        pictures::cut(
+            &surface.pictures,
+            pictures::Options::default(),
+            &mut std::io::BufWriter::new(file),
+        )
+        .unwrap();
+        let mut files = vec!["atelier-room.clus".into()];
+        let mut matters: Vec<_> = surface.matters.iter().map(rgb_matter).collect();
+        let mut things = vec![json!({"surface":0,"rows":[1,0,0,0,0,1,0,0,0,0,1,0],"matter":0})];
+        let measured_marble = [0.71882110, 0.70242341, 0.70123925];
+        let projections = [
+            measured_marble,
+            [0.88756374, 0.83366651, 0.79572550],
+            [0.83870515, 0.82040548, 0.81096232],
+            [0.56037973, 0.54781255, 0.50356635],
+        ];
+        let mut samples = Vec::new();
+        for s in [
+            Specimen {
+                id: "heterogeneous-marble",
+                file: "marble-heterogeneous.glb",
+                sha: "eeabacb565b162eacec90aec746754d62f5aa429c8377640098343a8405407ec",
+                tri: 52192,
+                counts: &[37632, 6240, 1664, 6656],
+                at: [1.57, 0.756, 1.38],
+                projections: &projections,
+                rough: 0.24,
+                wood_tint: false,
+            },
+            Specimen {
+                id: "polished-marble",
+                file: "marble.glb",
+                sha: "be5b504badd109b98126373a3ef938f5dd016c1496ed29fc2489de66903eb23b",
+                tri: 480,
+                counts: &[480],
+                at: [1.67, 0.75, 1.38],
+                projections: &[measured_marble],
+                rough: 0.20,
+                wood_tint: false,
+            },
+            Specimen {
+                id: "limestone",
+                file: "limestone.glb",
+                sha: "2e1adcde763bc01550d4b070c482a5ab65ae46d46f3e112de57408047f4f07de",
+                tri: 3968,
+                counts: &[3968],
+                at: [1.72, 0.75, 1.39],
+                projections: &[[0.21853033, 0.18742748, 0.15493637]],
+                rough: 0.82,
+                wood_tint: false,
+            },
+            Specimen {
+                id: "fine-wood",
+                file: "wood-fine.glb",
+                sha: "ff4bec21fd59be9464ba847424ee333090cdb5a9c3093027d173739ce1dc834a",
+                tri: 81920,
+                counts: &[81920],
+                at: [1.58, 0.75, 1.47],
+                projections: &[[1., 1., 1.]],
+                rough: 0.72,
+                wood_tint: true,
+            },
+        ] {
+            let reserve = sample_reserves.iter().find(|(id, _)| id == s.id).unwrap().1;
+            add_specimen(
+                &input,
+                &out,
+                s,
+                &mut files,
+                &mut things,
+                &mut matters,
+                &mut samples,
+                &top,
+                reserve,
+            )
+            .unwrap();
+        }
+        assert_eq!(samples.len(), 4);
+        let camera = |eye: Vec3, at: Vec3, fov_deg: f32, reflections: bool| {
+            let (width, height) = (1280u32, 720u32);
+            let near = 0.025;
+            let fov = fov_deg.to_radians();
+            let clip = perspective_infinite_reverse(fov, width as f32 / height as f32, near)
+                * look_at_mat4(eye, at, Vec3::Y);
+            let view = json!({"clip":clip.to_cols_array(),"eye":eye.to_array(),"focal":height as f32/2./(fov/2.).tan(),"near":near,
+                "steady":true,"bounced":true,"whole":true,"fine":true,"shadow":true,"reflections":reflections});
+            let mut lamps:Vec<(f32,Value)>=c.dressing.lamps.iter().map(|l|(l.place.distance(eye),json!({"position":l.place.to_array(),"color":l.colour,"intensity":1.,"distance":l.reach,"decay":2.,"radius":l.radius,"castsShadow":true}))).collect();
+            lamps.extend(c.dressing.beams.iter().map(|b|(b.place.distance(eye),json!({"position":b.place.to_array(),"color":b.colour,"intensity":1.,"distance":b.reach,"decay":2.,"radius":b.radius,"castsShadow":true,"direction":b.toward.to_array(),"angle":b.edge.acos().to_degrees(),"penumbra":1.}))));
+            lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
+            json!({"files":files,"pictures":"atelier-room.pics","width":width,"height":height,
+                "rooms":{"near":8192,"leaves":1024},"things":things,"matters":matters,
+                "lamps":lamps.into_iter().take(12).map(|p|p.1).collect::<Vec<_>>(),
+                "light":{"sun":[0,1,0,0],"sunlight":[0,0,0,0],"above":[0.012,0.014,0.018,1.],"below":[0.002,0.002,0.002,1.],"behind":[0,0,0,1.],"environment":{"toneMapping":"photograph"}},
+                "views":vec![view;48]})
+        };
+        let room_eye = Vec3::new(3.92, 1.55, 2.19);
+        let room_look = Vec3::new(1.32, 0.90, 1.42);
+        let detail_eye = Vec3::new(2.78, 1.30, 1.62);
+        let detail_look = Vec3::new(1.42, 0.82, 1.42);
+        for (name, doc) in [
+            ("scene-room.json", camera(room_eye, room_look, 45., true)),
+            (
+                "scene-detail.json",
+                camera(detail_eye, detail_look, 34., true),
+            ),
+            (
+                "scene-detail-no-reflections.json",
+                camera(detail_eye, detail_look, 34., false),
+            ),
+        ] {
+            fs::write(out.join(name), serde_json::to_vec(&doc).unwrap()).unwrap();
+        }
+        let report = json!({"kind":"new-native-rgb-pbr-atelier-source","engine":"fcf32e72fb68a3365c3f0ebc5426fd164c070de8",
+            "scope":"Native room, furniture, source GLB samples and true metre-scale geometry; no rendered image or replay of another room. Current spectral mesh Lambertian mode cannot represent all PBR paper/wood/iron/specular/GI; RGB path only until those materials qualified.",
+            "room_free_mm":[4800,3000,3800],"west_wall_thickness_mm":280,"west_openings_mm":[[700,1530,850,2450],[1630,2460,850,2450]],"east_opening_mm":[2450,3450,0,2100],
+            "room_source_triangles":surface.triangles.len(),"room_finest":finest(&room_cooked),"room_grid_m":f32::from_bits(room_cooked.words[8]),"room_rounding_m":f32::from_bits(room_cooked.words[9]),"room_picture_count":surface.pictures.len(),
+            "editable_room_native_ids":c.ids,"native_furniture_parts":receipts,"chair_design":ch.receipt(),"actual_table_cap_convex_polygon_m":top,
+            "samples":samples,"rgb_projection_scope":"USGS measured reflectance projected through existing D65/CIE 21-band weights; authored roughness/BRDF, synthetic specimen morphology and wood estimated color, not measured full material response",
+            "light_scope":"native hall overcast beam convention through two actual measured west apertures, fixed photograph tone mapping/48 frames real bounced/whole/fine, optional reflection control. Values not calibrated weather/lux.",
+            "render":"NOT EXECUTED by source generation"});
+        fs::write(
+            out.join("atelier-source-receipt.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+}

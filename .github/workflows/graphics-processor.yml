@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd life, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd life, or cost, or glow, or spectral, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -114,6 +114,26 @@ jobs:
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null || failed=1
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=none --fault=kept --expect=fail > /dev/null || failed=1
           exit $failed
+      - name: Spectral interface, GPU per-band transport and CIE parity
+        if: ${{ !cancelled() && contains(inputs.only, 'spectral') }}
+        timeout-minutes: 20
+        run: |
+          mkdir -p spectral-gpu
+          failed=0
+          node web/scripts/spectral-interface-probe.mjs spectral-gpu || failed=1
+          node web/scripts/spectral-scene-probe.mjs spectral-gpu/scene || failed=1
+          typed_fixture=crates/optics/tests/fixtures/spectral-typed
+          THIS_TYPED_CAPTURE_EXPORT=1 cargo run --release --locked -p this-3d-optics --features spectral --example spectral_daylight -- "$typed_fixture/spectral-lit-studio-final.json" "$typed_fixture/cie.csv" "$typed_fixture/d65.csv" 64 36 spectral-gpu/native-packet.json 32 32 1 20 || failed=1
+          node web/scripts/spectral-typed-capture-probe.mjs spectral-gpu/typed spectral-gpu/native-packet.json || failed=1
+          cargo test --release --locked -p this-3d-optics --features spectral --lib spectral::image::indirect_diffuse_witness_tests || failed=1
+          node web/scripts/spectral-bounce-probe.mjs spectral-gpu/bounce || failed=1
+          (cd crates/clusters-gpu && cargo run --release --locked --example spectral_interface_probe -- ../../spectral-gpu) || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && contains(inputs.only, 'spectral') }}
+        with:
+          name: spectral-interface-gpu
+          path: spectral-gpu/
       - name: The same frame in a page of three engines and natively, cluster by cluster
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
         working-directory: web
