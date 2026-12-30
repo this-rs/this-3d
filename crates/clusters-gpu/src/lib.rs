@@ -249,6 +249,13 @@ pub enum Tone {
     /// brighter than that it is to be.
     #[default]
     Photograph,
+    /// Opt in to a highlight shoulder in AgX input stops, without changing metering or scene radiance.
+    PhotographHdr,
+}
+impl Tone {
+    pub const fn is_photographic(self) -> bool {
+        matches!(self, Self::Photograph | Self::PhotographHdr)
+    }
 }
 /// Whoever says nothing gets a photograph.
 impl Default for Environment {
@@ -1817,7 +1824,7 @@ impl Drawing {
             "mirrored" => goes_on && view.reflections,
             "gi_v2" => goes_on && gi_v2,
             "gi_legacy" => goes_on && !gi_v2,
-            "photographed" => view.environment.tone == Tone::Photograph,
+            "photographed" => view.environment.tone.is_photographic(),
             "unfold" => telling.is_some(),
             "dressed" => dressed,
             "sorted" => by_sort,

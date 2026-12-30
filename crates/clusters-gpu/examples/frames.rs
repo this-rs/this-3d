@@ -67,6 +67,7 @@ fn environment(told: &Value) -> Environment {
         exposure: one(&told["exposure"], 1.),
         tone: match told["toneMapping"].as_str() {
             Some("photograph") => Tone::Photograph,
+            Some("photograph-hdr") => Tone::PhotographHdr,
             Some("linear") => Tone::Linear,
             Some("reinhard") => Tone::Reinhard,
             Some("aces") => Tone::Aces,
@@ -513,6 +514,47 @@ fn photograph_receipt(
     json!({"kind":"native-photograph-readback-v1","frame":frame,"sceneSHA256":scene_sha,"parts":parts})
 }
 
+/// Opt-in raw visibility at the existing eighth frame, independently of photo tone.
+fn visibility_receipt(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    drawing: &Drawing,
+    output: &Path,
+    scene_sha: &str,
+) -> Value {
+    let save = |kind: &str, bytes: Vec<u8>, layout: Value| {
+        let file = format!("7.{kind}.bin");
+        fs::write(output.join(&file), &bytes).expect("visibility witness bytes");
+        json!({"file":file,"sha256":hex(&Sha256::digest(&bytes)),"bytes":bytes.len(),"layout":layout})
+    };
+    let view = drawing.buffer("view").expect("visibility view");
+    assert_eq!(view.size(), 384);
+    let view = save(
+        "view",
+        read(device, queue, view),
+        json!({"format":"words-le","wordBytes":4}),
+    );
+    let depth = drawing.depth().expect("visibility depth texture");
+    assert_eq!(depth.format(), wgpu::TextureFormat::Depth32Float);
+    assert!(depth.width() <= 1920 && depth.height() <= 1080);
+    let raw = pixels(device, queue, depth);
+    assert_eq!(
+        raw.len(),
+        (u64::from(depth.width()) * u64::from(depth.height()) * 4) as usize
+    );
+    let depth = save(
+        "depth",
+        raw,
+        json!({"format":"depth32float-le","width":depth.width(),"height":depth.height()}),
+    );
+    let already = |file: &str| {
+        let bytes = fs::read(output.join(file)).expect("existing frame capture");
+        json!({"file":file,"sha256":hex(&Sha256::digest(&bytes)),"bytes":bytes.len()})
+    };
+    json!({"kind":"native-visibility-phase7-v1","frame":7,"sceneSHA256":scene_sha,
+        "parts":{"view":view,"depth":depth,"seen":already("7.seen"),"drawn":already("7.drawn")}})
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     assert!(
@@ -533,10 +575,22 @@ fn main() {
         Err(std::env::VarError::NotPresent) => false,
         Err(error) => panic!("photometry witness: {error}"),
     };
-    if photograph_witness && to.exists() {
+    let visibility_witness = match std::env::var("THIS_3D_VISIBILITY_WITNESS") {
+        Ok(value) => {
+            assert_eq!(value, "1", "visibility witness expects 1");
+            assert!(
+                static_gi.is_none() && !photograph_witness,
+                "ordinary phase7 visibility witness only"
+            );
+            true
+        }
+        Err(std::env::VarError::NotPresent) => false,
+        Err(error) => panic!("visibility witness: {error}"),
+    };
+    if (photograph_witness || visibility_witness) && to.exists() {
         assert!(
             fs::read_dir(to).expect("output folder").next().is_none(),
-            "photometry witness requires fresh output"
+            "readback witness requires fresh output"
         );
     }
     if static_gi.is_some() && to.exists() {
@@ -548,6 +602,13 @@ fn main() {
     let scene_bytes = fs::read(from).expect("a scene");
     let scene: Value = serde_json::from_slice(&scene_bytes).expect("JSON");
     let photograph_sha = photograph_witness.then(|| hex(&Sha256::digest(&scene_bytes)));
+    let visibility_sha = visibility_witness.then(|| hex(&Sha256::digest(&scene_bytes)));
+    if visibility_witness {
+        assert!(
+            (8..=64).contains(&scene["views"].as_array().expect("views").len()),
+            "bounded phase7 visibility witness"
+        );
+    }
     if photograph_witness {
         assert!(
             scene["views"].as_array().expect("views").len() <= 64,
@@ -1012,12 +1073,21 @@ fn main() {
             let final_frame = k + 1 == scene["views"].as_array().expect("views").len();
             if final_frame || matches!(k, 15 | 31) {
                 assert!(
-                    own.whole && own.show == 0 && own.environment.tone == Tone::Photograph,
+                    own.whole && own.show == 0 && own.environment.tone.is_photographic(),
                     "photometry needs whole ordinary photographic frames"
                 );
                 told_view["photometry"] =
                     photograph_receipt(&device, &queue, &drawing, to, k, final_frame, sha);
             }
+        }
+        if k == 7
+            && let Some(sha) = &visibility_sha
+        {
+            assert!(
+                own.whole && own.show == 0,
+                "visibility witness needs whole ordinary frames"
+            );
+            told_view["visibility"] = visibility_receipt(&device, &queue, &drawing, to, sha);
         }
         if let Some(gi) = gi_told {
             told_view["staticGiV2"] = gi;

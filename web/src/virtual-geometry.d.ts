@@ -87,7 +87,7 @@ export interface Environment {
    * than that it is to be.
    */
   exposure?: number;
-  toneMapping?: 'none' | 'linear' | 'reinhard' | 'aces' | 'neutral' | 'agx' | 'photograph';
+  toneMapping?: 'none' | 'linear' | 'reinhard' | 'aces' | 'neutral' | 'agx' | 'photograph' | 'photograph-hdr';
 }
 export interface View extends Seen, Lights {
   /** Default: `{toneMapping: 'photograph'}`. */

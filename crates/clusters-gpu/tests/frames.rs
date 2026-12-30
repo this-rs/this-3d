@@ -3,6 +3,8 @@
 //!
 //! Without a graphics processor nothing of this can be run; `THIS_3D_GPU=1` makes that a failure. A software one will do.
 mod around;
+#[path = "native_static_gi/source.rs"]
+mod native_static_gi_source;
 #[path = "../../clusters/tests/support/mod.rs"]
 mod support;
 #[path = "../../clusters/tests/support/arm.rs"]
@@ -6589,7 +6591,11 @@ fn static_gi_step(stage: &mut Stage, view: &View) {
     );
     stage.queue.submit([encoder.finish()]);
 }
-fn static_gi_snapshot(stage: &Stage, scene: [u32; 8]) -> Vec<StaticGiTile> {
+fn static_gi_snapshot(
+    stage: &Stage,
+    scene: [u32; 8],
+    selected: [u32; 2],
+) -> (Vec<StaticGiTile>, native_static_gi_source::Snapshot) {
     let raw = read(
         &stage.device,
         &stage.queue,
@@ -6620,6 +6626,20 @@ fn static_gi_snapshot(stage: &Stage, scene: [u32; 8]) -> Vec<StaticGiTile> {
         assert_eq!(word(l + 15), 2, "visible fixed tile {tile} not admitted");
         assert_eq!(word(l + 7), epoch);
         assert!(n >= m && n - m <= 1, "tile {tile} n={n},m={m}");
+        if state == 8 {
+            // Failure-only diagnostic: retain all slot words before the strict gate.
+            // A sky sentinel with a negative far is different from an invalid real hit.
+            let slot: [u32; 32] = std::array::from_fn(|k| word(s + k));
+            let ledger: [u32; 16] = std::array::from_fn(|k| word(l + k));
+            let identity: [u32; 4] = std::array::from_fn(|k| word(GI_STATIC_ID + 4 * tile + k));
+            eprintln!(
+                "GI V2 fault tile={tile} code={} slot={slot:08x?} ledger={ledger:08x?} identity={identity:08x?} ray_state_x_as_f32={} ray_state_y_as_f32={} ray_state_z={:08x}",
+                slot[31],
+                f32::from_bits(slot[20]),
+                f32::from_bits(slot[21]),
+                slot[22],
+            );
+        }
         assert_ne!(state, 8, "tile {tile} fault code {}", word(s + 31));
         match state {
             0 => {
@@ -6660,7 +6680,27 @@ fn static_gi_snapshot(stage: &Stage, scene: [u32; 8]) -> Vec<StaticGiTile> {
         assert!((0..32).all(|k| word(GI_STATIC_SLOT + 32 * tile + k) == 0));
         assert!((0..4).all(|k| word(GI_STATIC_ID + 4 * tile + k) == 0));
     }
-    result
+    // Same completed native readback as the ledger assertions above. No
+    // additional draw or sample is generated to manufacture a source receipt.
+    let view = read(
+        &stage.device,
+        &stage.queue,
+        stage.drawing.buffer("view").expect("view"),
+    );
+    let seen = pixels(
+        &stage.device,
+        &stage.queue,
+        stage.drawing.seen().expect("seen"),
+    );
+    let drawn = read(
+        &stage.device,
+        &stage.queue,
+        stage.drawing.buffer("drawn").expect("drawn"),
+    );
+    let source =
+        native_static_gi_source::capture(|i| Some(word(i)), &view, &seen, &drawn, scene, selected)
+            .expect("actual fixed source receipt");
+    (result, source)
 }
 fn static_gi_monotone(a: &[StaticGiTile], b: &[StaticGiTile]) {
     for (tile, (a, b)) in a.iter().zip(b).enumerate() {
@@ -6772,11 +6812,27 @@ fn static_gi_fixture(cavity: bool) {
     for _ in 0..24 {
         static_gi_step(&mut stage, &view);
     }
-    let early = static_gi_snapshot(&stage, receipt);
+    // This pixel is deliberately not the screen centre. The reader verifies
+    // that it really is a native V2 fixed sample, not a neighbouring pixel.
+    let selected = [9, 11];
+    let selected_tile = (selected[1] * GI_STATIC_SIDE + selected[0]) as usize;
+    let (early, early_source) = static_gi_snapshot(&stage, receipt, selected);
+    assert_eq!(
+        (early_source.begun, early_source.finished),
+        (early[selected_tile].n, early[selected_tile].m)
+    );
+    assert_eq!(
+        native_static_gi_source::consume(
+            &early_source.source,
+            &early_source,
+            early_source.begun.checked_add(1).unwrap()
+        ),
+        Ok(None)
+    );
     for _ in 0..24 {
         static_gi_step(&mut stage, &view);
     }
-    let before = static_gi_snapshot(&stage, receipt);
+    let (before, before_source) = static_gi_snapshot(&stage, receipt, selected);
     static_gi_monotone(&early, &before);
     if cavity {
         assert!(
@@ -6790,6 +6846,7 @@ fn static_gi_fixture(cavity: bool) {
         .collect();
     stage.drawing.drain_static_gi_v2().unwrap();
     let mut final_ = before.clone();
+    let mut final_source = before_source;
     let mut drained = 0;
     for _ in 0..16 {
         if final_.iter().all(|t| t.state == 0) {
@@ -6799,13 +6856,42 @@ fn static_gi_fixture(cavity: bool) {
             static_gi_step(&mut stage, &view);
             drained += 1;
         }
-        let next = static_gi_snapshot(&stage, receipt);
+        let (next, next_source) = static_gi_snapshot(&stage, receipt, selected);
         static_gi_monotone(&final_, &next);
         final_ = next;
+        final_source = next_source;
     }
     assert!(
         final_.iter().all(|t| t.state == 0),
         "pending paths not drained; no incomplete result accepted"
+    );
+    // Only the exact requested source and complete native ledger may qualify.
+    let selected_count = target[selected_tile];
+    let selected_receipt =
+        native_static_gi_source::consume(&early_source.source, &final_source, selected_count)
+            .expect("unchanged exact source/camera/scene")
+            .expect("selected native path completely drained");
+    let selected_ledger = &final_[selected_tile];
+    assert_eq!(
+        (final_source.begun, final_source.finished),
+        (selected_count, selected_count)
+    );
+    assert_eq!(selected_receipt.samples, selected_count);
+    assert_eq!(
+        selected_receipt.direct.map(f32::to_bits),
+        selected_ledger
+            .direct
+            .map(|x| (x / selected_count as f32).to_bits())
+    );
+    assert_eq!(
+        selected_receipt.indirect.map(f32::to_bits),
+        selected_ledger
+            .indirect
+            .map(|x| (x / selected_count as f32).to_bits())
+    );
+    println!(
+        "GI V2 actual source {:?} completed {:?}",
+        final_source.source, selected_receipt
     );
     let count: u64 = final_.iter().map(|t| t.n as u64).sum();
     assert!(count >= 4096);

@@ -177,6 +177,9 @@ jobs:
           set -o pipefail
           system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > native-world/displays.txt
       - name: Render source static world in existing native virtual geometry engine
+        id: world-render
+        env:
+          THIS_3D_VISIBILITY_WITNESS: '1'
         run: |
           OUT="$PWD/native-world/scene"
           (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene.json" "$OUT/seen")
@@ -208,6 +211,11 @@ jobs:
           assert.ok(!broad.rgba.equals(direct.rgba),'Indirect transport had no visual effect');
           JS
           (cd native-world/scene && shasum -a 256 seen/{7,15}.{rgba,seen} seen/told.json direct/7.{rgba,seen} direct/told.json > ../native-pixels.sha256)
+      - name: Diagnose the same native phase7 depth and view bits
+        if: ${{ always() && steps.world-render.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          node crates/places/tests/fixtures/nadir/native-visibility-phase7-verify.mjs native-world/scene | tee native-world/native-visibility-phase7.json
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -228,6 +236,13 @@ jobs:
             native-world/scene/direct/told.json
             native-world/scene/direct/7.rgba
             native-world/scene/direct/7.seen
+            native-world/scene/seen/7.view.bin
+            native-world/scene/seen/7.depth.bin
+            native-world/scene/seen/7.drawn
+            native-world/scene/direct/7.view.bin
+            native-world/scene/direct/7.depth.bin
+            native-world/scene/direct/7.drawn
+            native-world/native-visibility-phase7.json
 
       - uses: actions/download-artifact@v4
         if: ${{ always() && steps.exact-world.outcome == 'success' }}
@@ -418,6 +433,7 @@ jobs:
           # conservation must pass before any GPU work. Do not raise leaves.
           node "$PWD/crates/places/tests/fixtures/atelier/atelier-material-source-diff-v4.mjs" "$OUT" "$NEW" | tee "$NEW/material-source-receipt.json"
       - name: Render only the admitted native C material wide view
+        id: material-render
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/atelier-proof"
@@ -427,6 +443,63 @@ jobs:
           (cd crates/clusters-gpu && THIS_3D_PHOTOMETRY_WITNESS=1 cargo run --release --locked --example frames -- "$NEW/cooked/scene-room-C-exterior.json" "$NEW/seen-room-C-material") | tee "$NEW/render.log"
           node "$PWD/crates/places/tests/fixtures/atelier/atelier-material-capture-verify.mjs" "$OUT" "$NEW" | tee "$NEW/material-capture-receipt.json"
           node "$PWD/crates/places/tests/fixtures/atelier/atelier-photometry-oracle.mjs" --capture "$NEW/cooked/scene-room-C-exterior.json" "$NEW/seen-room-C-material" | tee "$NEW/photometry-room-C-material.json"
+      - name: Render one isolated opt-in extended photographic range of the same C material source
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          MAT="$OUT/material-control"
+          FIX="$PWD/crates/places/tests/fixtures/atelier"
+          test -s "$MAT/material-capture-receipt.json"
+          node "$FIX/atelier-hdr-range-control.mjs" --prepare "$MAT" | tee "$MAT/hdr-range-source-receipt.json"
+          test ! -e "$MAT/seen-room-C-hdr-range"
+          (cd crates/clusters-gpu && THIS_3D_PHOTOMETRY_WITNESS=1 cargo run --release --locked --example frames -- "$MAT/cooked/scene-room-C-hdr-range.json" "$MAT/seen-room-C-hdr-range") | tee "$MAT/render-hdr-range.log"
+          node "$FIX/atelier-hdr-range-control.mjs" --verify "$MAT" | tee "$MAT/hdr-range-capture-receipt.json"
+          node "$FIX/atelier-photometry-oracle.mjs" --capture "$MAT/cooked/scene-room-C-hdr-range.json" "$MAT/seen-room-C-hdr-range" | tee "$MAT/photometry-room-C-hdr-range.json"
+      - name: Cook one explicit bounded masonry geometry control on the same C material source
+        id: masonry-cook
+        if: ${{ !cancelled() && steps.material-render.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          MAT="$OUT/material-control"
+          NEW="$OUT/masonry-control"
+          FIX="$PWD/crates/places/tests/fixtures/atelier"
+          test -s "$MAT/material-source-receipt.json"
+          test ! -e "$NEW"
+          mkdir "$NEW"
+          # The actual independent native projected-volume and measured aperture tests are mandatory.
+          cargo test --release --locked -p this-3d-places --lib metric_patch_preserves_boundary_volume_and_owner_under_budget | tee "$NEW/native-face-test.log"
+          cargo test --release --locked -p this-3d-places --lib masonry_face_detail_owns_real_geometry_and_keeps_measured_apertures | tee "$NEW/native-aperture-test.log"
+          grep -Eq 'test .*metric_patch_preserves_boundary_volume_and_owner_under_budget \.\.\. ok' "$NEW/native-face-test.log"
+          grep -Eq 'test .*masonry_face_detail_owns_real_geometry_and_keeps_measured_apertures \.\.\. ok' "$NEW/native-aperture-test.log"
+          cp -R "$OUT/assets" "$NEW/assets"
+          THIS_ATELIER_ASSETS="$NEW/assets" THIS_ATELIER_OUTPUT="$NEW/cooked" \
+            THIS_ATELIER_STONE_SIDE=2048 THIS_ATELIER_WOOD_PROFILE=organic-rect-v1 THIS_ATELIER_MASONRY_FACE_DETAIL=16384 \
+            cargo test --release --locked -p this-3d-places --lib cook_new_daylight_materials_atelier -- --ignored --nocapture | tee "$NEW/cook.log"
+          (cd "$NEW" && find assets cooked -type f -print | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) > "$NEW/source.sha256"
+          # Independent decoder refuses missing geometry, unequal PICS, fixed boundaries
+          # or new T-junctions; source volume/admission tests executed above, no cap increase.
+          node --input-type=module - "$NEW/cooked/atelier-masonry-face-detail-receipt.json" <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          const r=JSON.parse(fs.readFileSync(process.argv[2]));assert.equal(r.added_triangle_cap,16384);assert(r.added_triangles>0&&r.added_triangles<=16384);
+          JS
+          node "$FIX/atelier-masonry-detail-reception-v2.mjs" "$MAT" "$NEW" | tee "$NEW/masonry-source-reception.json"
+          node "$FIX/atelier-masonry-detail-supplement.mjs" "$MAT" "$NEW" "$NEW/masonry-source-reception.json" | tee "$NEW/masonry-source-supplement.json"
+      - name: Render only the admitted native C material masonry wide view
+        if: ${{ !cancelled() && steps.masonry-cook.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          MAT="$OUT/material-control"
+          NEW="$OUT/masonry-control"
+          FIX="$PWD/crates/places/tests/fixtures/atelier"
+          test -s "$NEW/masonry-source-reception.json"
+          test -s "$NEW/masonry-source-supplement.json"
+          test ! -e "$NEW/seen-room-C-masonry"
+          # Deliberately use the ordinary bounded photographic tone, not the HDR-range variant.
+          (cd crates/clusters-gpu && THIS_3D_PHOTOMETRY_WITNESS=1 cargo run --release --locked --example frames -- "$NEW/cooked/scene-room-C-exterior.json" "$NEW/seen-room-C-masonry") | tee "$NEW/render.log"
+          node "$FIX/atelier-masonry-capture-verify.mjs" "$MAT" "$NEW" | tee "$NEW/masonry-capture-receipt.json"
+          node "$FIX/atelier-photometry-oracle.mjs" --capture "$NEW/cooked/scene-room-C-exterior.json" "$NEW/seen-room-C-masonry" | tee "$NEW/photometry-room-C-masonry.json"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -478,6 +551,25 @@ jobs:
             ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.light.bin
             ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.steady.bin
             ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.depth.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-hdr-range/told.json
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-hdr-range/15.rgba
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-hdr-range/31.rgba
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-hdr-range/47.rgba
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-hdr-range/47.seen
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-hdr-range/*.bin
+            ${{ runner.temp }}/atelier-proof/masonry-control/*.json
+            ${{ runner.temp }}/atelier-proof/masonry-control/*.log
+            ${{ runner.temp }}/atelier-proof/masonry-control/source.sha256
+            ${{ runner.temp }}/atelier-proof/masonry-control/cooked/*.json
+            ${{ runner.temp }}/atelier-proof/masonry-control/cooked/*.clus
+            ${{ runner.temp }}/atelier-proof/masonry-control/cooked/*.pics
+            ${{ runner.temp }}/atelier-proof/masonry-control/cooked/*.glb
+            ${{ runner.temp }}/atelier-proof/masonry-control/seen-room-C-masonry/told.json
+            ${{ runner.temp }}/atelier-proof/masonry-control/seen-room-C-masonry/15.rgba
+            ${{ runner.temp }}/atelier-proof/masonry-control/seen-room-C-masonry/31.rgba
+            ${{ runner.temp }}/atelier-proof/masonry-control/seen-room-C-masonry/47.rgba
+            ${{ runner.temp }}/atelier-proof/masonry-control/seen-room-C-masonry/47.seen
+            ${{ runner.temp }}/atelier-proof/masonry-control/seen-room-C-masonry/*.bin
             ${{ runner.temp }}/atelier-proof/cooked/atelier-courtyard-source-receipt.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-*-A-sky.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-*-B-balanced.json

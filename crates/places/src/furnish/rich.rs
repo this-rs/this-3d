@@ -1425,7 +1425,23 @@ mod atelier_materials_still_life {
                 radius: 0.415,
             });
         }
-        let mut c = room.compile().expect("actual measured room/native masonry");
+        // Separate explicit geometry witness; normal material profile and
+        // all measured spaces are unchanged. Cap is shared across room and
+        // exterior, and an insufficient budget refuses this candidate.
+        let masonry_cap = match std::env::var("THIS_ATELIER_MASONRY_FACE_DETAIL") {
+            Err(std::env::VarError::NotPresent) => None,
+            Ok(s) => Some(s.parse::<usize>().expect("masonry extra triangle cap")),
+            _ => panic!("invalid masonry face detail profile"),
+        };
+        let (mut c, room_relief) = if let Some(cap) = masonry_cap {
+            room.compile_with_masonry_face_detail(cap)
+                .expect("native masonry detail budget")
+        } else {
+            (
+                room.compile().expect("actual measured room/native masonry"),
+                Default::default(),
+            )
+        };
         let reservations = vec![
             ("main-table".into(), bbox([600, 0, 1070], [2400, 750, 1970])),
             ("chair".into(), bbox([1410, 0, 2195], [1990, 1000, 2765])),
@@ -1846,7 +1862,16 @@ mod atelier_materials_still_life {
             bbox([-6000, 2350, -1200], [-3500, 2500, 5200]),
             plain(limestone),
         ));
-        let mut exterior = outside.compile().expect("native measured exterior");
+        let (mut exterior, exterior_relief) = if let Some(cap) = masonry_cap {
+            outside
+                .compile_with_masonry_face_detail(cap - room_relief.added_triangles)
+                .expect("native exterior masonry detail budget")
+        } else {
+            (
+                outside.compile().expect("native measured exterior"),
+                Default::default(),
+            )
+        };
         let mut exterior_receipts = Vec::new();
         let barrel = props::barrel(119);
         let (barrel_lo, _) = union(&barrel).expect("native barrel geometry");
@@ -1965,6 +1990,27 @@ mod atelier_materials_still_life {
             serde_json::to_vec_pretty(&report).unwrap(),
         )
         .unwrap();
+        if let Some(cap) = masonry_cap {
+            let r = |q: crate::interior::FaceDetailReceipt| {
+                json!({
+                    "cells":q.cells,"unchanged_cells":q.unchanged_cells,
+                    "added_triangles":q.added_triangles,
+                    "max_displacement_m":q.max_displacement_m,
+                    "max_volume_residual_m3":q.max_volume_residual_m3,
+                    "sum_abs_volume_residual_m3":q.sum_abs_volume_residual_m3
+                })
+            };
+            assert!(room_relief.cells > 0 && exterior_relief.cells > 0);
+            let added = room_relief.added_triangles + exterior_relief.added_triangles;
+            assert!(added <= cap);
+            fs::write(out.join("atelier-masonry-face-detail-receipt.json"),
+                serde_json::to_vec_pretty(&json!({
+                    "kind":"native-atelier-masonry-face-detail-v1",
+                    "added_triangle_cap":cap,"added_triangles":added,
+                    "room":r(room_relief),"exterior":r(exterior_relief),
+                    "scope":"Explicit hypothesis of balanced local macro-face geometry; original envelopes and source mortar boundaries unchanged. Residuals are source f32 volumes, not a measured material simulation or cooked volume conservation."
+                })).unwrap()).unwrap();
+        }
         if stone_side != 512 || organic_wood {
             let census = |ps: &[pictures::Picture]| {
                 ps.iter()
