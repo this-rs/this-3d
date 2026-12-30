@@ -189,7 +189,11 @@ export async function* pressureMeasures(dir,steps=24,extended=false){
     pose({});
     const hands=['Left','Right'].map(s=>track(body,s));
     const actions=Array.from({length:steps+1},(_,i)=>['squeeze',i/steps,{squeeze:i/steps}]);
-    actions.push(['rest',0,{}],['closure',1,{fingers:1}],['pinch',1,{pinch:1}]);
+    actions.push(['rest',0,{}],['closure',1,{fingers:1}]);
+    // The thumb sweeps over the index while the thenar roll is still
+    // moving. Sampling just the uniform squeeze misses this transition.
+    for(const t of [.875,.89])actions.push(['curlToFist',t,{fingers:1,squeeze:t}]);
+    actions.push(['pinch',1,{pinch:1}]);
     if(extended){
       const gestures=[
         ['release',u=>({squeeze:1-u})],

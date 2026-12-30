@@ -25,7 +25,7 @@ function fixture(sign){
     hand.traverse(b=>b.quaternion.identity());
     rotate(a);
   }
-  return {get,pose,angle};
+  return {get,pose,angle,rotate};
 }
 
 test('finger controls override the cascade and preserve segment lengths',()=>{
@@ -106,6 +106,58 @@ test('squeeze folds the IP joints before the thumb pad arrives and releases exac
   for(const key of keys)equal(a.angle(key),0);
 });
 
+test('the fitted fist replaces the incoming walk curl at full load on either hand',()=>{
+  for(const sign of [-1,1]){
+    const {pose,rotate,get}=fixture(sign);
+    const joints=['Index','Middle','Ring','Pinky','Thumb'].flatMap(d=>[1,2,3].map(i=>get(d+i)));
+    pose({squeeze:1});
+    const fitted=joints.map(b=>b.quaternion.clone());
+    pose({fingers:.56});
+    rotate({squeeze:1});
+    for(const [i,b] of joints.entries())ok(b.quaternion.angleTo(fitted[i])<1e-6,b.name);
+  }
+});
+
+test('power grip reproduces the relative PIP half times of the first recorded grasp',()=>{
+  const half={Index:404,Middle:375,Ring:360,Pinky:378};
+  for(const sign of [-1,1]){
+    const {pose,angle}=fixture(sign);
+    for(const [name,time] of Object.entries(half)){
+      pose({squeeze:1});
+      const full=angle(name+'2');
+      let previous=0;
+      for(let ms=0;ms<=830;ms+=10){
+        pose({squeeze:ms/830});
+        const current=angle(name+'2')/full;
+        ok(current>=previous-1e-6,name+' PIP reverses at '+ms);
+        previous=current;
+      }
+      pose({squeeze:time/830});
+      ok(Math.abs(angle(name+'2')/full-.5)<.004,name+' half time');
+    }
+  }
+});
+
+test('the power grip recruits the MCP joints and finishes a curled index without a snap',()=>{
+  for(const sign of [-1,1]){
+    const {pose,get,angle}=fixture(sign);
+    pose({fingers:1});
+    const mcp=angle('Middle1');
+    const history=[1,2,3].map(i=>get('Index'+i).quaternion.clone());
+    for(let i=1;i<=80;i++){
+      pose({fingers:1,squeeze:i/80});
+      history.forEach((previous,j)=>{
+        const next=get('Index'+(j+1)).quaternion;
+        ok(next.angleTo(previous)<.025);
+        previous.copy(next);
+      });
+    }
+    ok(angle('Middle1')>mcp+.15);
+    pose({squeeze:1});
+    history.forEach((q,j)=>ok(get('Index'+(j+1)).quaternion.angleTo(q)<1e-6));
+  }
+});
+
 test('the thumb clears the index once during a continuous transition from relaxed curl to squeeze',()=>{
   for(const sign of [-1,1]){
     const {get,pose}=fixture(sign),thumb=get('Thumb1').quaternion;
@@ -128,7 +180,7 @@ test('the thumb clears the index once during a continuous transition from relaxe
 
 test('all 15 hand-region pairs and joint patches on the calibrated body stay measurable',
   {skip:!dir},async()=>{
-    let fists=0;
+    let fists=0,transfers=0;
     for await(const row of pressureMeasures(dir,6)){
       const message=row.file+' '+row.side+' '+row.name+' '+row.t;
       equal(row.contacts.length,15);
@@ -141,7 +193,11 @@ test('all 15 hand-region pairs and joint patches on the calibrated body stay mea
         equal(c.crossings,0,detail);
         ok(Number.isFinite(c.mm)&&c.mm>=0,detail);
         if(full&&((c.a==='Palm'&&c.b!=='Thumb')||(c.a==='Thumb'&&c.b==='Index')))
-          ok(c.tipMm>.03&&c.tipMm<2.5,detail+' '+c.tipMm+' mm');
+          ok(c.tipMm>.03&&c.tipMm<1.5,detail+' '+c.tipMm+' mm');
+        // Pinching the radial edge can satisfy index contact while
+        // leaving the thumb alongside the fingers instead of across.
+        if(full&&c.a==='Thumb'&&c.b==='Middle')
+          ok(c.mm>.03&&c.mm<10,detail+' '+c.mm+' mm');
       }
       for(const j of row.joints){
         ok(j.faces>0&&Number.isFinite(j.max)&&j.min>0,message);
@@ -153,6 +209,8 @@ test('all 15 hand-region pairs and joint patches on the calibrated body stay mea
         ok(j.angle>=0&&j.angle<110,message);
       }
       if(full)fists++;
+      if(row.name==='curlToFist')transfers++;
     }
     ok(fists>=2);
+    equal(transfers,2*fists);
   });

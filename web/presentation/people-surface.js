@@ -7,7 +7,7 @@ import {lidContact} from './people-lid.js';
 import {dressMouth} from './people-mouth.js';
 import {vascularWeights} from './people-vessels.js';
 import {softTissueGLSL,skinLandmarks} from './people-soft.js';
-import {skinShape,skinFunctions,skinDetail,papillaryShape} from './people-folds.js';
+import {skinShape,skinFunctions,skinDetail,papillaryShape,jointRelief} from './people-folds.js';
 import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector2,Vector3,Vector4} from 'three';
 import {bindKnuckles,palmFrames} from './people-knuckles.js';
 import {fitBlink,refineFace} from './people-face-relief.js';
@@ -372,7 +372,7 @@ export function digitalFrames(mesh,seed=0,hands){
   const {skeleton:s,geometry:{attributes:{skinIndex:j,digitPad:pad,position}}}=mesh;
   if(!s?.boneInverses||!j||!pad)return;
   hands??=palmFrames(mesh);
-  const first=new Vector2(),rows=[],spans=[],tips=[],sample=new Vector3();
+  const first=new Vector2(),rows=[],spans=[],hinges=[],tips=[],sample=new Vector3();
   const point=i=>new Vector3().setFromMatrixPosition(s.boneInverses[i].clone().invert());
   for(const [side,name] of ['Left','Right'].entries()){
     const start=s.bones.findIndex(b=>b.name===name+'HandThumb1');
@@ -383,6 +383,10 @@ export function digitalFrames(mesh,seed=0,hands){
       if([0,1,2].some(k=>s.bones[end-k]?.name!==name+'Hand'+finger+(3-k)))return;
       const origin=point(end),along=origin.clone().sub(point(end-1)).normalize();
       const across=(digit?new Vector3(side?-1:1,0,0):new Vector3(0,0,1)).cross(along).normalize();
+      const base=point(end-2),middle=point(end-1);
+      // Negative first length distinguishes thumb MCP/IP from PIP/DIP.
+      hinges.push(new Vector4((digit?1:-1)*1000*base.distanceTo(middle),
+        1000*middle.distanceTo(origin),1000*across.dot(base.sub(middle)),0));
       const row=v=>new Vector4(1000*v.x,1000*v.y,1000*v.z,-1000*v.dot(origin));
       const key=Math.imul(seed^(1+5*side+digit),0x9e3779b1);
       const phase=((key^(key>>>16))>>>0)/4294967296;
@@ -411,11 +415,8 @@ export function digitalFrames(mesh,seed=0,hands){
     meta.y=Math.min(36,Math.max(7,meta.y));
     meta.z=Math.min(13,Math.max(4,meta.z));
     // Reference ridge spacing in mm, fixed for the lifetime of the mesh.
-    const spacing=.428+.009*(meta.z-7)+.0023*(meta.y-17)+.058*(meta.x-.5);
+    const spacing=.472+.011*(meta.z-7)+.0031*(meta.y-17)+.084*(meta.x-.5);
     meta.w=Math.max(.365,Math.min(.526,spacing));
-    // The branch cut from the delta may only carry an integer number
-    // of half periods. Fit this once, before varying interpolation.
-    const repeat=meta.w/(.60*Math.PI);
     const reach=meta.z*(.546+.172*Math.sin(meta.x*53.47));
     // Fit a sagittal arc tangent to the most distal point on this
     // phalanx. Restrict the fit to the central, volar part of the pad.
@@ -428,7 +429,7 @@ export function digitalFrames(mesh,seed=0,hands){
       num+=d*(z*z+d*d);den+=2*d*d;
     }
     const radius=den?Math.max(.38*meta.z,Math.min(1.16*meta.z,num/den)):0;
-    spans.push(new Vector4(Math.round(reach/repeat)*repeat,
+    spans.push(new Vector4(reach,
       meta.y*(.183+.061*Math.cos(meta.x*32.45)),tip.z,radius));
   }
   const axes=[],scale=new Vector2(1,1),wrists=[new Vector4(0,0,0,0),new Vector4(0,0,0,0)];
@@ -441,7 +442,7 @@ export function digitalFrames(mesh,seed=0,hands){
     // reference MCP span. Preserve physical millimetres for ridge pitch.
     scale.setComponent(side,h.length/.07851);
   }
-  return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans},
+  return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans},digitHinge:{value:hinges},
     palmAxes:{value:axes},palmScale:{value:scale},wristFrame:{value:wrists},
     atlasMM:{value:new Vector2(...atlasSpans(mesh.geometry,hands))}};
 }
@@ -450,15 +451,17 @@ const digitVertex=/* glsl */`
 attribute vec4 digitChart;
 attribute vec4 digitPad;
 varying vec4 palmarChart;
-varying vec4 digitFold;
+varying vec4 digitFold,hingeFrame;
 varying vec4 printFrame;
 varying vec4 printMetrics;
 #ifdef PEOPLE_DIGIT_FRAME
   uniform vec4 digitAxes[30],palmAxes[4];
   uniform vec2 digitStart;
-  uniform vec4 digitSpan[10];
+  uniform vec4 digitSpan[10],digitHinge[10];
 #endif
+${jointRelief}
 void fingerChart(){
+  hingeFrame=vec4(34.,22.,0.,0.);
   digitFold=digitChart;
   palmarChart=vec4(0.);
   printFrame=vec4(digitPad.xy,.5,17.);
@@ -480,6 +483,8 @@ void fingerChart(){
     if(index>=0.&&index<15.){
       int row=3*int(floor(index/3.))+side*15;
       printFrame=vec4(dot(digitAxes[row],pointMM),dot(digitAxes[row+1],pointMM),digitAxes[row+2].xy);
+      hingeFrame=digitHinge[row/3];
+      hingeFrame.z=printFrame.x-hingeFrame.z*clamp(2.-digitChart.x,0.,1.);
       vec4 span=digitSpan[row/3];
       printMetrics=vec4(digitAxes[row+2].zw,span.xy);
       if(span.w>0. && printFrame.y>printFrame.w-span.w){
@@ -519,6 +524,7 @@ export function dressSurface(mesh,lid,field,personal){
     mesh.customDistanceMaterial=new MeshDistanceMaterial();
     for(const pass of [mesh.customDepthMaterial,mesh.customDistanceMaterial]){
       pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false,
+        PEOPLE_DIGIT_FRAME:m.defines.PEOPLE_DIGIT_FRAME??false,
         PEOPLE_ADAPTED:m.defines.PEOPLE_ADAPTED??false,PEOPLE_LIVE:live,PEOPLE_MIDPOINT:m.defines.PEOPLE_MIDPOINT??false,
         PEOPLE_EXTRA_BONES:m.defines.PEOPLE_EXTRA_BONES??false,PEOPLE_DYNAMIC:m.defines.PEOPLE_DYNAMIC??false};
       pass.onBeforeCompile=deform;
@@ -579,18 +585,45 @@ export function dressSurface(mesh,lid,field,personal){
             transformed+=normal*(.001*sculptMM(uv*1024.));
           #endif
           transformed+=moved;`);
-      if(prints&&(raised||shader.vertexShader.includes('#define STANDARD'))){
+      if(prints){
         Object.assign(shader.uniforms,prints);
         const shape=raised?papillaryShape:'';
         shader.vertexShader=digitVertex+shader.vertexShader
           .replace('void main() {',shape+'\nvoid main() {')
-          .replace('#include <begin_vertex>','$&\nfingerChart();');
+          .replace('#include <begin_vertex>',`$&
+            fingerChart();
+            #if defined(PEOPLE_DIGIT_FRAME) && defined(USE_SKINNING)
+              if(digitFold.y>.12&&digitFold.x>1.53&&digitFold.x<3.44){
+                float start=abs(skinIndex.x-digitStart.x-7.)<abs(skinIndex.x-digitStart.y-7.)?digitStart.x:digitStart.y;
+                float idx=skinIndex.x-start;
+                if(idx>=0.&&idx<15.){
+                  float root=3.*floor(idx/3.);
+                  float bone=start+root+step(2.5,digitFold.x);
+                  vec3 along=digitAxes[int(root)+1+(start==digitStart.x?0:15)].xyz*.001;
+                  vec3 proximal=normalize(mat3(getBoneMatrix(bone))*along);
+                  vec3 distal=normalize(mat3(getBoneMatrix(bone+1.))*along);
+                  hingeFrame.w=smoothstep(.10,1.45,length(proximal-distal));
+                  float mm=jointReliefMM(digitFold,hingeFrame,hingeFrame.z,
+                    printFrame.z,printMetrics.x,0.,0.).x;
+                  transformed+=normal*(.001*mm*(1.-palmarChart.w));
+                }
+              }
+            #endif`);
         if(raised)shader.vertexShader=shader.vertexShader.replace('transformed+=moved;',`
           $&
           vec3 reliefShift=raisedPad();
+          #ifdef PEOPLE_DIGIT_TURN
+            // The close patch is rigidly assigned to the terminal bone.
+            // Pull its cage-normal correction back through that bone so
+            // the actual crest moves with the skin even in shadow passes.
+            mat3 boneBasis=mat3(bindMatrixInverse*boneMatX*bindMatrix);
+            vec3 turnAxis=transpose(boneBasis)*fingerTurn;
+            vec3 swing=cross(turnAxis,reliefShift);
+            reliefShift+=2.*(swing+cross(turnAxis,swing))/(1.+dot(turnAxis,turnAxis));
+          #endif
           transformed+=reliefShift;
           #ifdef STANDARD
-            printShift=mat3(modelViewMatrix)*mat3(skinMatrix)*reliefShift*1000.;
+            printShift=vec4(mat3(modelViewMatrix)*mat3(skinMatrix)*reliefShift*1000.,digitPad.y);
           #endif`);
       }
     }

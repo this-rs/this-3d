@@ -1,3 +1,4 @@
+import {bindPadLoad} from './people-pad-load.js';
 import {BufferAttribute,BufferGeometry,DynamicDrawUsage,Matrix4,SkinnedMesh,Vector3} from 'three';
 
 // The solver, the nail and the collision queries retain the original
@@ -10,41 +11,202 @@ const clamp=t=>Math.max(0,Math.min(1,t));
 const ease=t=>clamp(t)**2*(3-2*clamp(t));
 const edge=(a,b)=>a<b?a*budget+b:b*budget+a;
 
-// A fitted arc can fold a sliver back on itself even though its edge
-// lengths are individually sensible. Interpolate between planar (t=0)
-// and fitted positions (t=1). Projected doubled area on the reference
-// face has the form 1 + b*t + c*t². Keep the whole interval safe by
-// bounding both negative coefficients and sharing t across UV twins.
-function preserveOrientation(p,first,size,a,b,faces){
+// A fitted arc can fold a sliver back on itself. Projected doubled
+// area on the reference face has the form 1 + b*t + c*t², where t
+// interpolates the fitted displacement. Bound the negative terms
+// over the entire interval, retaining the original cage as t=0.
+function preserveOrientation(p,first,size,a,b,faces,weld,original,macro,seat){
   const flat=new Float64Array(3*size);
-  flat.set(p.subarray(0,3*first));
+  flat.set(original);
   for(let i=first;i<size;i++)for(let d=0;d<3;d++)
     flat[3*i+d]=.5*(flat[3*a[i]+d]+flat[3*b[i]+d]);
+  // Sag is inherited down the subdivision tree. Bound total travel
+  // under the nail rim, including motion inherited from an unpinned
+  // parent on the far side of the free edge.
+  if(seat){
+    const {center,axis,lateral,up,sides,low,pinch}=seat;
+    // Keep the thumb and index pinned under the plate. Opposition
+    // puts their corners under load and needs a wider transition.
+    const margin=pinch?.35:.18,depth=pinch?.0013:.0008;
+    const blend=pinch?.0011:.00065,lip=pinch?.00008:.00006,fade=pinch?.001:.00073;
+
+    const point=new Vector3();
+    for(let i=0;i<size;i++){
+      point.fromArray(flat,3*i).sub(center);
+      const z=point.dot(up);
+      if(z<low-depth)continue;
+      const x=point.dot(lateral),y=point.dot(axis);
+      let over=0;
+      for(const f of sides)over=Math.max(over,(x-f.x)*f.u+(y-f.y)*f.v-margin*f.margin);
+      if(over>=lip+fade)continue;
+      // Saturate travel continuously instead of flattening the bed.
+      // Moving towards keratin consumes the smaller clearance first.
+      const k=3*i,dx=p[k]-flat[k],dy=p[k+1]-flat[k+1],dz=p[k+2]-flat[k+2];
+      const motion=dx*up.x+dy*up.y+dz*up.z;
+      const clearance=motion<0?.000049:.000023;
+      const attenuation=pinch?1:1-clearance/Math.sqrt(clearance*clearance+dx*dx+dy*dy+dz*dz);
+      const keep=1-attenuation*ease((z-low+depth)/blend)*(1-ease((over-lip)/fade));
+      for(let d=3*i;d<3*i+3;d++)p[d]=flat[d]+keep*(p[d]-flat[d]);
+    }
+  }
   const x=new Vector3(),u=new Vector3(),v=new Vector3(),ref=new Vector3();
   const du=new Vector3(),dv=new Vector3(),temp=new Vector3();
-  let scale=1;
-  for(let f=0;f<faces.length;f+=3){
-    const i=3*faces[f],j=3*faces[f+1],k=3*faces[f+2];
-    x.fromArray(flat,i);
-    u.fromArray(flat,j).sub(x);v.fromArray(flat,k).sub(x);
-    ref.crossVectors(u,v);
-    const area2=ref.lengthSq();
-    if(!area2)continue;
-    x.fromArray(p,i);
-    du.fromArray(p,j).sub(x).sub(u);dv.fromArray(p,k).sub(x).sub(v);
-    const linear=temp.crossVectors(du,v).dot(ref)+temp.crossVectors(u,dv).dot(ref);
-    const quadratic=temp.crossVectors(du,dv).dot(ref);
-    const loss=Math.max(0,-linear)+Math.max(0,-quadratic);
-    if(scale*loss>.75*area2)scale=.75*area2/loss;
+  const c1=new Vector3(),c2=new Vector3(),b1=new Vector3(),b2=new Vector3();
+  const limit=new Float32Array(size),delta=new Float64Array(3*size);
+  for(let attempt=0;attempt<4;attempt++){
+    // The three cage corners can themselves move. Their interpolated
+    // positions define a second, coarser reference for each child.
+    for(let i=0;i<3*first;i++)delta[i]=p[i]-flat[i];
+    for(let i=first;i<size;i++)for(let d=0;d<3;d++)
+      delta[3*i+d]=.5*(delta[3*a[i]+d]+delta[3*b[i]+d]);
+    limit.fill(1);
+    let scale=1;
+    for(let f=0;f<faces.length;f+=3){
+      const i=3*faces[f],j=3*faces[f+1],k=3*faces[f+2];
+      x.fromArray(flat,i);
+      u.fromArray(flat,j).sub(x);v.fromArray(flat,k).sub(x);
+      ref.crossVectors(u,v);
+      const area2=ref.lengthSq();
+      if(!area2)continue;
+      x.fromArray(p,i);
+      du.fromArray(p,j).sub(x).sub(u);dv.fromArray(p,k).sub(x).sub(v);
+      c1.crossVectors(du,v).add(temp.crossVectors(u,dv));
+      c2.crossVectors(du,dv);
+      x.fromArray(delta,i);
+      du.fromArray(delta,j).sub(x);dv.fromArray(delta,k).sub(x);
+      b1.crossVectors(du,v).add(temp.crossVectors(u,dv));
+      b2.crossVectors(du,dv);
+      // Signed area vectors of the coarse and detailed surfaces are
+      // B(t)=ref+b1*t+b2*t² and C(t)=ref+c1*t+c2*t². Keep at least
+      // half the area in both frames: (C-ref/2)·ref and (C-B/2)·B
+      // must stay positive. Their constant term is |ref|²/2.
+      const k1=c1.dot(ref),k2=c2.dot(ref);
+      const k3=k2+c1.dot(b1)-.5*b1.lengthSq();
+      const k4=c2.dot(b1)+c1.dot(b2)-b1.dot(b2);
+      const k5=c2.dot(b2)-.5*b2.lengthSq();
+      const loss=Math.max(0,-k1)+Math.max(0,-k2,
+        Math.max(0,-k3)+Math.max(0,-k4)+Math.max(0,-k5));
+      let weight=loss<=.5*area2?1:.45*area2/loss;
+      if(macro&&attempt===0){
+        // A sliver that flexes across the joint can change its normal
+        // almost completely under load. Limit even the transverse
+        // change in area vector for altitudes below 5% of the span.
+        const span=Math.max(u.lengthSq(),v.lengthSq(),u.distanceToSquared(v));
+        if(area2<.0025*span*span){
+          const drift=c1.length()+c2.length();
+          if(drift>0)weight=Math.min(weight,.3*Math.sqrt(area2)/drift);
+        }
+      }
+      if(weight===1)continue;
+      scale=Math.min(weight,scale);
+      for(let j=f;j<f+3;j++)limit[faces[j]]=Math.min(limit[faces[j]],weight);
+    }
+    if(scale===1)return;
+    // Extend the bound over just the affected cage triangles. Transfer
+    // the same ramp through split texture charts and check its gradient.
+    if(attempt<3){
+      for(let i=size-1;i>=first;i--)if(limit[i]<1){
+        limit[a[i]]=Math.min(limit[a[i]],limit[i]);
+        limit[b[i]]=Math.min(limit[b[i]],limit[i]);
+      }
+      for(let i=0;i<first;i++)limit[weld[i]]=Math.min(limit[weld[i]],limit[i]);
+      for(let i=0;i<first;i++)limit[i]=limit[weld[i]];
+      for(let i=first;i<size;i++)limit[i]=.5*(limit[a[i]]+limit[b[i]]);
+    }else limit.fill(.9*scale);
+    for(let i=0;i<size;i++)if(limit[i]<1)for(let d=i*3;d<i*3+3;d++)
+      p[d]=flat[d]+limit[i]*(p[d]-flat[d]);
   }
-  if(scale<1)for(let i=3*first;i<3*size;i++)p[i]=flat[i]+scale*(p[i]-flat[i]);
 }
 
-export function tessellatePad(g,id,step=.105){
+// For a smooth arc the chord is perpendicular to the sum of its
+// endpoint normals. Use that identity on a physical disc, including
+// samples beyond UV cuts. Triangle area weights compensate for the
+// nonuniform refinement near the fingertip and nail.
+function fairCap(p,n,size,source,faces,joints,mask,cap,palm,weld,a,guard){
+  const area=new Float64Array(source.length);
+  const x=new Vector3(),u=new Vector3(),v=new Vector3();
+  for(let f=0;f<faces.length;f+=3){
+    const i=faces[f],j=faces[f+1],k=faces[f+2];
+    x.fromArray(p,i*3);
+    const s=u.fromArray(p,j*3).sub(x).cross(v.fromArray(p,k*3).sub(x)).length();
+    area[weld[i]]+=s;area[weld[j]]+=s;area[weld[k]]+=s;
+  }
+  const clouds=[];
+  for(let i=0;i<source.length;i++)if(cap[i]>.18&&weld[i]===i){
+    const id=joints.getX(source[i]);
+    (clouds[id]??=[]).push(i);
+  }
+  const root=new Uint32Array(size),delta=new Float64Array(size);
+  const h=.0048; // metres, less than the width of the narrowest pad
+  for(let i=0;i<size;i++){
+    root[i]=i<source.length?i:root[a[i]];
+    // Remain exactly on the solver at the perimeter and under the
+    // nail. Carry the correction over the tip beyond the free edge.
+    const side=ease((palm[i]+.71)/.39),pole=ease((cap[i]-.87)/.09);
+    const free=guard?1-ease((guard[i]-.22)/.46):1;
+    const weight=mask[i]*ease((cap[i]-.33)/.30)*Math.max(side,pole)*free;
+    if(!weight)continue;
+    const list=clouds[joints.getX(source[root[i]])];
+    if(!list)continue;
+    const k=3*i;
+    let s=0,w=0;
+    for(const j of list){
+      const l=j*3;
+      const dx=p[l]-p[k],dy=p[l+1]-p[k+1],dz=p[l+2]-p[k+2];
+      const r=1-(dx*dx+dy*dy+dz*dz)/(h*h);
+      if(r<=0)continue;
+      const g=r*r*r*area[j];
+      s+=g*(dx*(n[k]+n[l])+dy*(n[k+1]+n[l+1])+dz*(n[k+2]+n[l+2]));
+      w+=g;
+    }
+    if(w>1.e-14)delta[i]=weight*Math.max(-.00048,Math.min(.00048,.5*s/w));
+  }
+  for(let i=0;i<size;i++)for(let d=0;d<3;d++)p[3*i+d]+=n[3*i+d]*delta[i];
+}
+
+// A mixed strip joins two adjacent rigid patches. Split only edges
+// crossing that joint, leaving every longitudinal boundary untouched.
+// A moving arc below will use the actual posed endpoint normals.
+function bridgeHinges(faces,strip,ids,bones,p,n,a,b,size){
+  const count=new Map(),edges=new Map(),moves=[];
+  const mixed=(i,j)=>bones.getX(ids[i])!==bones.getX(ids[j]);
+  for(let f=0;f<strip.length;f+=3)for(let k=0;k<3;k++){
+    const u=edge(strip[f+k],strip[f+(k+1)%3]);
+    count.set(u,(count.get(u)??0)+1);
+  }
+  const average=new Vector3(),q=new Vector3();
+  function split(i,j,other){
+    const key=edge(i,j);
+    if(!mixed(i,j)||count.get(key)!==2)return -1;
+    const prev=edges.get(key);
+    if(prev){prev.far=other;return prev.k;}
+    const k=size++;
+    const node={i,j,k,near:other,far:other};
+    edges.set(key,node);moves.push(node);
+    a[k]=i;b[k]=j;
+    average.fromArray(p,3*i).lerp(q.fromArray(p,3*j),.5).toArray(p,3*k);
+    average.fromArray(n,3*i).add(q.fromArray(n,3*j)).normalize().toArray(n,3*k);
+    return k;
+  }
+  for(let f=0;f<strip.length;f+=3){
+    let [i,j,k]=[strip[f],strip[f+1],strip[f+2]];
+    if(!mixed(i,j))[i,j,k]=[k,i,j];
+    if(!mixed(i,k))[i,j,k]=[j,k,i];
+    const u=split(i,j,k),v=split(i,k,j);
+    if(u>=0&&v>=0)faces.push(i,u,v,u,j,k,u,k,v);
+    else if(u>=0)faces.push(i,u,k,u,j,k);
+    else if(v>=0)faces.push(i,j,v,v,j,k);
+    else faces.push(i,j,k);
+  }
+  return moves;
+}
+
+export function tessellatePad(g,id,step=.105,groups){
   const {position,normal,skinIndex,digitChart}=g.attributes;
   const hand=id instanceof Set;
   const source=[],map=new Map(),skip=[],twins=new Map();
   const weld=[],counts=new Map();
+  const strip=[];
   let faces=[];
   function take(i){
     if(map.has(i))return map.get(i);
@@ -58,9 +220,16 @@ export function tessellatePad(g,id,step=.105){
   for(let i=0;i<g.index.count;i+=3){
     const a=g.index.getX(i),b=g.index.getX(i+1),c=g.index.getX(i+2);
     const lead=skinIndex.getX(a);
-    // Keep the mixed hinge strips on the original contact solution.
+    // A macro patch keeps its perimeter on the original solution.
     if(hand ? !id.has(lead) : lead!==id)continue;
-    if(skinIndex.getX(b)!==lead||skinIndex.getX(c)!==lead)continue;
+    const u=skinIndex.getX(b),v=skinIndex.getX(c);
+    if(u!==lead||v!==lead){
+      if(hand&&groups?.[lead]&&groups[u]===groups[lead]&&groups[v]===groups[lead]&&
+        Math.max(lead,u,v)-Math.min(lead,u,v)===1){
+        strip.push(take(a),take(b),take(c));skip.push(i);
+      }
+      continue;
+    }
     const x=take(a),y=take(b),z=take(c);
     skip.push(i);faces.push(x,y,z);
     for(const k of [edge(weld[x],weld[y]),edge(weld[y],weld[z]),edge(weld[z],weld[x])])
@@ -69,7 +238,7 @@ export function tessellatePad(g,id,step=.105){
   if(!faces.length||source.length>(hand?15000:4096))return;
   // A seam can have two UVs. Geometric twins must use the same height
   // and subdivision on both sides. A real open edge is never split.
-  const boundary=new Set();
+  const boundary=new Set(strip.map(k=>weld[k]));
   for(const [k,n] of counts)if(n!==2){
     boundary.add(Math.floor(k/budget));boundary.add(k%budget);
   }
@@ -80,9 +249,14 @@ export function tessellatePad(g,id,step=.105){
   // Palmar coverage alone would make this region as coarse as the
   // nail bed. Measure its position along this particular fingertip.
   const pad=g.attributes.digitPad;
-  let end=0;
-  if(!hand&&pad)for(const i of source)end=Math.max(end,pad.getY(i));
-  const cap=end>1?new Float32Array(budget):null;
+  const ends=[];
+  if(pad)for(const i of source)if(digitChart.getX(i)>3&&pad.getY(i)>1){
+    const bone=skinIndex.getX(i);
+    ends[bone]=Math.max(ends[bone]??0,pad.getY(i));
+  }
+  // Each finger has its own lengths, including the thumb. Keep
+  // the palm-wide patch coarse except where a distal pole turns.
+  const cap=ends.length?new Float32Array(budget):null;
   for(const [k,i] of source.entries()){
     const u=source[weld[k]];
     for(let d=0;d<3;d++){
@@ -91,7 +265,16 @@ export function tessellatePad(g,id,step=.105){
     }
     mask[k]=boundary.has(weld[k])?0:1;
     palm[k]=digitChart.getZ(u);
-    if(cap)cap[k]=pad.getY(u)/end;
+    if(cap&&ends[skinIndex.getX(u)])cap[k]=pad.getY(u)/ends[skinIndex.getX(u)];
+  }
+  // The scanned bed and its folded lip already have a surface. Pin
+  // all copies of the same physical seam, even on a split UV island.
+  const seat=!hand&&g.userData.nailSeats?.[id];
+  const bed=!seat&&g.userData.nailGuard;
+  const guard=bed&&new Float32Array(budget);
+  if(guard){
+    for(const [k,i] of source.entries())guard[weld[k]]=Math.max(guard[weld[k]],bed[i]);
+    for(let i=0;i<source.length;i++)guard[i]=guard[weld[i]];
   }
   let size=source.length;
   const midpoints=new Map();
@@ -106,13 +289,15 @@ export function tessellatePad(g,id,step=.105){
     const coverage=Math.max(ease((v+.16)/.36),.95*dome);
     // Keep dorsal structures and the transition at the distal crease
     // coarser. There is no ridge field beneath the keratin.
-    const spacing=step+(hand?0:(1-coverage)*.47)+(1-w)**2*2.7;
+    const spacing=(hand ? step*(1-.65*ease((axial-.43)/.34)) :
+      step+(1-coverage)*.47)+(1-w)**2*2.7;
     const dx=p[y]-p[x],dy=p[y+1]-p[x+1],dz=p[y+2]-p[x+2];
     const d2=dx*dx+dy*dy+dz*dz;
     if(d2<1e-6*spacing*spacing||size===budget)return -1;
     const k=size++,z=k*3;
     a[k]=i;b[k]=j;mask[k]=w;palm[k]=v;
     if(cap)cap[k]=axial;
+    if(guard)guard[k]=.5*(guard[i]+guard[j]);
     const nx=n[x]+n[y],ny=n[x+1]+n[y+1],nz=n[x+2]+n[y+2];
     const length=Math.sqrt(nx*nx+ny*ny+nz*nz);
     const inv=1/Math.max(1.e-7,length);
@@ -120,16 +305,16 @@ export function tessellatePad(g,id,step=.105){
     // Signed sagitta from the endpoint tangent planes. Fade it under
     // the plate so the contact probes remain valid at the lateral nail.
     const curve=dx*(n[y]-n[x])+dy*(n[y+1]-n[x+1])+dz*(n[y+2]-n[x+2]);
-    // On the hinge the cage already follows flexion. An aggressive
-    // extra bend there can flatten the *whole* tip when the orientation
-    // guard encounters a sliver. Allow larger arcs only at the pole.
+    // The cage already follows flexion at the hinge. Allow larger
+    // arcs only at the pole, including its lateral silhouette.
     const blend=cap ? .26+.74*ease((axial-.43)/.33) : 1;
     const capWeight=Math.max(dome,ease((v+.61)/.67));
     const outside=hand?1:Math.max(ease((v+.57)/.5),ease((axial-.864)/.063));
     const max=Math.min(.00023+dome*.00029,(.076+dome*.054)*Math.sqrt(d2),
       .00004+outside*.00048);
-    const bend=hand ? .86 : blend*capWeight;
-    const sag=pass<(cap?5:4) ? bend*w*Math.max(-max,Math.min(max,curve/8)) : 0;
+    const bend=hand ? .86 : blend*Math.max(capWeight,.89);
+    const free=guard?1-ease((guard[k]-.22)/.46):1;
+    const sag=pass<(cap?5:4) ? bend*w*free*Math.max(-max,Math.min(max,curve/8)) : 0;
     p[z]=.5*(p[x]+p[y])+sag*n[z];
     p[z+1]=.5*(p[x+1]+p[y+1])+sag*n[z+1];
     p[z+2]=.5*(p[x+2]+p[y+2])+sag*n[z+2];
@@ -140,6 +325,7 @@ export function tessellatePad(g,id,step=.105){
     const x=3*i,y=3*j;
     return (p[x]-p[y])**2+(p[x+1]-p[y+1])**2+(p[x+2]-p[y+2])**2;
   }
+  const baseFaces=faces;
   for(let pass=0;pass<8;pass++){
     const next=[],prev=size;
     midpoints.clear();
@@ -162,10 +348,17 @@ export function tessellatePad(g,id,step=.105){
     }
     if(size===prev)break;
     // Coarsen uniformly instead of truncating one side of a UV seam.
-    if(size===budget)return step<.19?tessellatePad(g,id,step*(step<.11?1.09:1.24)):undefined;
+    if(size+strip.length>=budget){
+      const maxStep=hand?1.6:.19;
+      return step>0&&step<maxStep?tessellatePad(g,id,step*(step<.11?1.09:1.24),groups):undefined;
+    }
     faces=next;
   }
-  preserveOrientation(p,source.length,size,a,b,faces);
+  const original=p.slice(0,source.length*3);
+  if(cap)fairCap(p,n,size,source,baseFaces,skinIndex,mask,cap,palm,weld,a,guard);
+  preserveOrientation(p,source.length,size,a,b,faces,weld,original,!hand,seat);
+  const hinges=bridgeHinges(faces,strip,source,skinIndex,p,n,a,b,size);
+  size+=hinges.length;
   const geometry=new BufferGeometry();
   geometry.setIndex(new BufferAttribute(new Uint32Array(faces),1));
   for(const [name,src] of Object.entries(g.attributes)){
@@ -197,7 +390,7 @@ export function tessellatePad(g,id,step=.105){
         dst.setComponent(k,d,.5*(dst.getComponent(a[k],d)+dst.getComponent(b[k],d)));
     }
   }
-  return {geometry,source,skip,a:a.slice(0,size),b:b.slice(0,size),step};
+  return {geometry,source,skip,hinges,a:a.slice(0,size),b:b.slice(0,size),step};
 }
 
 // Never duplicate the CPU joint or tissue solve at ridge resolution.
@@ -214,10 +407,12 @@ function prolong(attr,first,a,b){
   attr.needsUpdate=true;
 }
 
-function follow(mesh,id,{geometry,source,a,b}){
+function follow(mesh,id,part){
+  const {geometry,source,a,b}=part;
+  const updateLoad=bindPadLoad(mesh,id,part);
   const frames=[],sample=new Vector3(),p=new Vector3();
   const indices=new Set(id instanceof Set?id:[id]);
-  const {position,normal,fingerOffset,fingerTurn,skinIndex}=geometry.attributes;
+  const {normal,fingerOffset,fingerTurn,skinIndex}=geometry.attributes;
   const src=mesh.geometry.attributes;
   const {bones,boneInverses}=mesh.skeleton;
   const direction=new Vector3(),dominant=new Vector3(),posed=new Vector3();
@@ -252,17 +447,54 @@ function follow(mesh,id,{geometry,source,a,b}){
     axis.crossVectors(dominant,posed).divideScalar(Math.max(.01,1+dominant.dot(posed)));
     axis.toArray(fingerTurn.array,3*i);
   }
+  const skin=geometry.attributes.position;
+  const from=new Vector3(),to=new Vector3(),start=new Vector3(),end=new Vector3();
+  const chord=new Vector3(),across=new Vector3();
+  function point(i,out){
+    return out.fromBufferAttribute(skin,i).applyMatrix4(frames[skinIndex.getX(i)])
+      .add(sample.fromBufferAttribute(fingerOffset,i));
+  }
+  function unit(i,out){
+    posed.fromBufferAttribute(normal,i).transformDirection(frames[skinIndex.getX(i)]);
+    rotate(fingerTurn,i);
+    return out.copy(posed);
+  }
+  function arc({i,j,k,near,far}){
+    unit(i,from);unit(j,to);
+    point(i,start);point(j,end);
+    chord.subVectors(end,start);
+    posed.addVectors(from,to).normalize();
+    // Bound the offset by the smaller incident altitude, including
+    // when the inside of a knuckle collapses down to a thin sliver.
+    const d=Math.max(1e-10,chord.length());
+    const limit=Math.min(.00062,d*.124,
+      point(near,across).sub(start).cross(chord).length()*.11/d,
+      point(far,across).sub(start).cross(chord).length()*.11/d);
+    const rise=chord.dot(to.sub(from))*.125;
+    const frame=frames[skinIndex.getX(k)];
+    start.lerp(end,.5).addScaledVector(posed,Math.max(-limit,Math.min(limit,rise)))
+      .sub(p.fromBufferAttribute(skin,k).applyMatrix4(frame)).toArray(fingerOffset.array,3*k);
+    if(fingerTurn){
+      dominant.fromBufferAttribute(normal,k).transformDirection(frame);
+      axis.crossVectors(dominant,posed).divideScalar(Math.max(.01,1+dominant.dot(posed)));
+      axis.toArray(fingerTurn.array,3*k);
+    }
+  }
   return ()=>{
     for(const k of indices)frames[k].multiplyMatrices(mesh.bindMatrixInverse,bones[k].matrixWorld)
       .multiply(boneInverses[k]).multiply(mesh.bindMatrix);
     for(let i=0;i<source.length;i++){
       const frame=frames[skinIndex.getX(i)];
-      p.fromBufferAttribute(position,i).applyMatrix4(frame);
+      // Transfer motion relative to the cage point. Subtracting the
+      // faired position would pull every corner back onto its facet.
+      p.fromBufferAttribute(src.position,source[i]).applyMatrix4(frame);
       mesh.getVertexPosition(source[i],sample).sub(p).toArray(fingerOffset.array,3*i);
       if(fingerTurn)orient(i,frame);
     }
+    if(updateLoad)updateLoad(frames[id]);
     prolong(fingerOffset,source.length,a,b);
     if(fingerTurn)prolong(fingerTurn,source.length,a,b);
+    for(const edge of part.hinges)arc(edge);
   };
 }
 
@@ -288,6 +520,7 @@ export function createPapillae(root){
     const length=bone.name.endsWith('Pinky3') ? .011 : .014;
     tips.push({i,bone,local:start.addScaledVector(axis,length).applyMatrix4(s.boneInverses[i])});
   }
+  const groups=s.bones.map(b=>/Hand(Thumb|Index|Middle|Ring|Pinky)[123]$/.test(b.name)?b.name.slice(0,-1):null);
   const hands=[];
   for(const name of ['LeftHand','RightHand']){
     const bone=s.bones.find(b=>b.name===name+'Middle1');
@@ -320,7 +553,7 @@ export function createPapillae(root){
   }
   function show(tip){
     const hand=tip.i instanceof Set;
-    const part=tessellatePad(g,tip.i,hand?1.06:.105);
+    const part=tessellatePad(g,tip.i,hand?1.06:.105,groups);
     if(!part)return;
     mask??=new triangles.constructor(triangles.length);
     mask.set(triangles);
@@ -356,7 +589,7 @@ export function createPapillae(root){
       const pitch=2000*z/(height*camera.projectionMatrix.elements[5]);
       if(pitch>(t===active ? .14 : .112))continue;
       const miss=ray.addScaledVector(direction,-z).length();
-      if(miss>.025+.00038*pitch*height)continue;
+      if(miss>.011+.00014*pitch*height)continue;
       const cost=(miss+.072*z)*(t===active ? .82 : 1);
       if(cost<score){score=cost;winner=t;}
     }

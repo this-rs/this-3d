@@ -161,7 +161,7 @@ function sections(tri,end,thumb){
   return {...best,radius,centerAt:y=>x+slope*(y/end-t)};
 }
 
-function fingertip(body,side,digit,mask,profile){
+function fingertip(body,side,digit,mask,profile,guard){
   const {skeleton:s,geometry:{index,attributes:{position:p,skinIndex:j,uv}}}=body;
   const name=side+'Hand'+names[digit];
   const id=s.bones.findIndex(b=>b.name===name+'3');
@@ -309,20 +309,65 @@ function fingertip(body,side,digit,mask,profile){
     const chord=mix(b.z+b.height,c.z+c.height,ab/(ab+ac));
     a.height=Math.max(.000109,a.height+clamp(.43*(chord-a.z-a.height),-.00009,.00015));
   }
+  // The collision cage seats the plate. A closer render patch must
+  // preserve that surface even when it rounds the rest of the pad.
+  // Intersect the actual nail half-planes, allowing a shoulder outside
+  // lateral and proximal folds. Release the skin just past the cut.
+  const sides=[];
+  function wall(i,j,margin){
+    const a=grid[i],b=grid[j],dx=b.x-a.x,dy=b.y-a.y;
+    const len=Math.hypot(dx,dy);
+    sides.push({x:a.x,y:a.y,u:dy/len,v:-dx/len,margin});
+  }
+  for(let k=0;k<NX;k++){
+    wall(k,k+1,.0011);
+    wall(grid.length-1-k,grid.length-2-k,.00012);
+  }
+  for(let k=0;k<NY;k++){
+    const j=k*(NX+1);
+    wall(j+NX,j+2*NX+1,.00085);
+    wall(j+NX+1,j,.00085);
+  }
   for(const [i,q] of local){
-    const back=clamp((q.z/radius+.42)*2.5,0,1);
-    const distal=clamp((q.y-tip+length+.004)/.003,0,1);
-    // The old nail can wrap around the apex in the reduced UV atlas.
-    // Blend it out across the rounded cap, retaining the palmar pad.
+    const x=q.x-centerAt(tip-length*.5),y=q.y-tip+length*.5;
+    let over=0;
+    for(const f of sides)over=Math.max(over,(x-f.x)*f.u+(y-f.y)*f.v-f.margin);
+    guard[i]=clamp(1-over/.0011,0,1)*clamp((q.z/radius-.20)*4,0,1);
+    // limbs.rs paints the reference hand, before the distal joints
+    // are rolled and resized for this person. Some texels wrap over
+    // the flank of the new section. Carry their replacement far enough
+    // up the sides and across coarse triangles from the DIP, without
+    // wiping the friction skin in the centre of the pulp.
+    const dorsal=clamp((q.z/radius+.65)*2.8,0,1);
+    const flank=clamp((Math.abs(q.x-centerAt(q.y))/radius-.4)*3.1,0,1);
+    const back=Math.max(dorsal,flank);
+    const distal=Math.max(clamp((q.y-tip+length+.004)/.003,0,1),
+      clamp((q.y/end-.12)*4.6,0,1));
     const cap=clamp((q.y/end-.68)*8,0,1);
     mask.setXYZ(i,uv.getX(donor),uv.getY(donor),Math.max(back*distal,cap));
+  }
+  // On rolled fingers a supporting triangle can straddle the dorsal
+  // cutoff. Constrain the interpolated mask at each actual contact,
+  // including the two corners of the free edge. Scale only its remaining
+  // freedom so the projection cannot loosen an earlier constraint.
+  for(const {a,b,c,u,w} of grid){
+    const coverage=guard[a]*(1-u-w)+guard[b]*u+guard[c]*w;
+    if(coverage>=.86)continue;
+    const keep=.14/(1-coverage);
+    for(const i of [a,b,c])guard[i]=1-(1-guard[i])*keep;
   }
   // Keep the entire nail support plus a margin for skin motion. The
   // second phalanx and palmar faces never need per-frame depth samples.
   const floor=Math.min(...grid.map(h=>h.z))-.003;
+  // A refined skin point can lie well outside the plate even though
+  // its coarse triangle touches it. Retain the fitted footprint for
+  // the macro solver, in the unposed finger frame (metres).
+  const center=joint.clone().addScaledVector(axis,tip-length*.5)
+    .addScaledVector(lateral,centerAt(tip-length*.5));
+  const seat={center,axis,lateral,up,sides,low:floor+.003,pinch:digit<2};
   const support=tri.filter(({A,B,C})=>Math.max(A.y,B.y,C.y)>=tip-length-.003&&
     Math.max(A.z,B.z,C.z)>=floor);
-  return {name,id,digit,traits,pressure:0,grid,tri:support,skinUV:[uv.getX(donor),uv.getY(donor)],up,axis,lateral,widthM:2*width,lengthM:length,tipM:end,side};
+  return {name,id,digit,traits,seat,pressure:0,grid,tri:support,skinUV:[uv.getX(donor),uv.getY(donor)],up,axis,lateral,widthM:2*width,lengthM:length,tipM:end,side};
 }
 
 // Grip is a normalized effort, not a pressure in pascals. Opposition
@@ -413,17 +458,30 @@ function contourOf(plate,mid){
     const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;
     return Math.max(.001,Math.tan(.5*Math.atan2(x*v-y*u,x*u+y*v)));
   });
+  // The cut has to be smooth in elevation as well as in plan.
+  // Interpolate the actual supporting heights with the same slope
+  // on either side of a knot. A monotone Hermite tangent prevents a
+  // high point from dipping back through its neighbours on a tight arc.
+  const top=h=>h.z+h.height;
+  const length=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
+  const tilt=outline.map((_,i)=>{
+    const a=at(i-1),b=at(i),c=at(i+1);
+    const u=(top(b)-top(a))/length(a,b),w=(top(c)-top(b))/length(b,c);
+    return u*w<=0?0:2*u*w/(u+w);
+  });
   const result=[];
   for(let i=0;i<n;i++){
     const a=at(i),b=at(i+1);
     const start=slope[i],stop=slope[(i+1)%n];
-    const x=b.x-a.x,y=b.y-a.y;
+    const x=b.x-a.x,y=b.y-a.y,span=length(a,b),rise=top(b)-top(a);
+    const lo=tilt[i]*span-rise,hi=rise-tilt[(i+1)%n]*span;
     result.push(a);
     for(let j=1;j<arcSteps;j++){
       const f=j/arcSteps;
       const d=f*(1-f)*mix(Math.min(start,1.82*stop),Math.min(stop,1.82*start),f);
+      const bend=clamp(f*(1-f)*mix(lo,hi,f),-.000052,.000052);
       result.push({x:a.x+x*f+d*y,y:a.y+y*f-d*x,r:mix(a.r,b.r,f),t:mix(a.t,b.t,f),
-        base:mix(a.z+a.height,b.z+b.height,f)-mid,height:0,extra:true});
+        base:mix(top(a),top(b),f)-mid+bend,height:0,extra:true});
     }
   }
   return result;
@@ -435,12 +493,15 @@ export function createNails(root,profile={}){
   root.traverse(m=>{if(m.isSkinnedMesh&&m.material.name==='body')body=m;});
   if(!body?.geometry.attributes.digitChart)return;
   const mask=new BufferAttribute(new Float32Array(body.geometry.attributes.position.count*3),3);
+  const guard=new Float32Array(mask.count);
   const plates=[];
   for(const side of ['Left','Right'])for(let k=0;k<5;k++){
-    const fit=fingertip(body,side,k,mask,profile);
+    const fit=fingertip(body,side,k,mask,profile,guard);
     if(fit)plates.push(fit);
   }
   if(!plates.length)return;
+  body.geometry.userData.nailGuard=guard;
+  body.geometry.userData.nailSeats=Object.fromEntries(plates.map(p=>[p.id,p.seat]));
   body.geometry.setAttribute('nailSource',mask);
   body.material.defines.PEOPLE_NAILS=1;
   const layer=body.material.userData.nailLayer={value:1};
@@ -738,7 +799,12 @@ export function createNails(root,profile={}){
         rx=clamp(rx-step*(sx/s-tx/t),-.113,.113);
         ry=clamp(ry-step*(sy/s-ty/t),-.113,.113);
       }
-      if(Math.abs(rx)+Math.abs(ry)<.006)break;
+      // Enter the second fit continuously. A hard angle threshold
+      // shifted the free edge by up to 60 micrometres in one frame.
+      const engage=fraction((Math.abs(rx)+Math.abs(ry)-.001)/.005);
+      if(!engage)break;
+      const weight=engage*engage*(3-2*engage);
+      rx*=weight;ry*=weight;
       zAxis.addScaledVector(xAxis,-rx).addScaledVector(yAxis,-ry).normalize();
       yAxis.crossVectors(zAxis,xAxis).normalize();
       xAxis.crossVectors(yAxis,zAxis).normalize();
@@ -914,6 +980,8 @@ export function createNails(root,profile={}){
   }
   return {mesh,plates,update,dispose(){
     mesh.removeFromParent();geometry.dispose();mesh.material.dispose();
+    delete body.geometry.userData.nailGuard;
+    delete body.geometry.userData.nailSeats;
     body.geometry.deleteAttribute('nailSource');delete body.material.defines.PEOPLE_NAILS;delete body.material.userData.nailLayer;
   }};
 }

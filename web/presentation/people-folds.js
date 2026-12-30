@@ -88,34 +88,99 @@ float pleat(float t,float width){
   return furrow((fract(t+.5)-.5)/width);
 }
 `;
+// Rest millimetres along each segment. The two main PIP furrows
+// diverge over the centre and join at the margins. The DIP generally
+// has one dominant furrow. Dorsal lines fan around the bony prominence.
+// x is the broad geometric displacement, y the unresolved shoulders.
+export const jointRelief=/* glsl */`
+float fingerLine(float d,float w){
+  float t=d/w;
+  return .25*exp(-.19*t*t)-1.12*exp(-t*t);
+}
+vec2 jointReliefMM(vec4 chart,vec4 span,float x,float seed,float radius,float noise,float pixel){
+  if(chart.y<.12||chart.x<1.53||chart.x>3.44)return vec2(0.);
+  float ip=step(2.5,chart.x);
+  float thumb=1.-step(0.,span.x);
+  float base=1.-ip;
+  float axis=chart.x-(2.+ip);
+  float axial=axis*(axis<0.&&ip<.5?abs(span.x):span.y);
+  float halfWidth=max(4.,mix(1.19,1.08,ip)*radius);
+  float t=clamp(x/halfWidth,-1.,1.);
+  float t2=t*t;
+  float side=1.-smoothstep(.53,1.,abs(t));
+  float support=smoothstep(.15,.83,chart.y)*side*(1.-smoothstep(.26,.43,abs(axis)));
+  float palm=smoothstep(.12,.72,chart.z);
+  float back=smoothstep(.16,.76,-chart.z);
+  if(support*(palm+back)<.001)return vec2(0.);
+  float a=sin(41.8*seed+1.93*ip),b=cos(17.2*seed+7.13*ip);
+  float v=axial+halfWidth*(.051*a+.106*b*t+.051*t2+.045*a*t*t2);
+  float flex=clamp(span.w,0.,1.);
+  float w=.28+.034*b+pixel;
+  float y=v+.29*noise;
+  float fork=halfWidth*(.245+.056*a+.046*thumb)*(1.-.73*t2);
+  float single=mix(1.,.26,ip);
+  float gap=mix(.13*halfWidth,fork,base);
+  float mainLine=y+base*(gap+.26);
+  float branch=y-gap*(1.12+.18*b*t);
+  float second=single*(.55+.45*smoothstep(-.78,.44,b*.49+t));
+  float fine=fingerLine(mainLine,w)+second*.79*fingerLine(branch,.85*w);
+  float centre=y+.19*b+.47*a*t;
+  fine+=base*.41*fingerLine(centre,w*.65)*smoothstep(.03,.57,t2+.25*b+.27);
+  float groove=fingerLine(mainLine,.86)+second*.82*fingerLine(branch,.79);
+  // A short central arc with nested, tilted satellites on the back.
+  // They open over a flexed joint while the palmar fold deepens.
+  float bow=(.13+.14*base)*halfWidth;
+  float arc=y+.83*bow*(t2-.35);
+  float fan=bow*(1.+.21*a-.38*t2);
+  float ridges=fingerLine(arc,w*.80)+.79*fingerLine(arc-fan,w*.86)
+              +.69*fingerLine(arc+fan+.34*t,w*.83);
+  ridges+=base*.53*(fingerLine(y+1.86*fan,w*.84)+fingerLine(y-1.68*fan,w));
+  // Short secondary lines splay around a convex knuckle. Stagger
+  // their crossings across the two sides rather than encircling it.
+  float crossLine=y+.66*fan+halfWidth*(.38*t+.15*a-.11*t2);
+  ridges+=base*.51*fingerLine(crossLine,.59*w)*smoothstep(-.38,.47,b*t+.11);
+  ridges+=.42*fingerLine(arc+.51*fan-.41*t,.54*w)*smoothstep(-.24,.64,a-t);
+  float closed=palm*(.72+.65*flex);
+  float loose=back*(1.-.69*flex);
+  return support*vec2(.132*closed*groove+.047*loose*fingerLine(arc,1.03),
+                      .128*closed*fine+.143*loose*ridges);
+}
+`;
+
+
 const printFunctions=/* glsl */`
 #ifdef PEOPLE_BODY
-// An elliptic chart with foci at the core and the triradius. For
-// w = acosh(1 + 2*z/span) the imaginary part of span*(sinh(w)+w)/2
-// follows an open loop. A softened derivative spreads the crowded core
-// and keeps the three outgoing branches at the delta. Quantising only
-// the horizontal part of the span to a whole number of half waves makes
-// cos(phase) continuous on both cuts of acosh.
-vec2 printFlow(vec2 z,vec2 span,float pitch){
-  float r=length(z),scale=length(span);
-  z*=1.-.73*exp(-r/(.36*scale));
-  vec2 farEnd=z+span;
-  float t=length(farEnd)/scale;
-  z+=farEnd*(.38*exp(-3.8*t)*pow(t+.008,-.36));
-  vec2 v=vec2(dot(z,span),dot(z,vec2(-span.y,span.x)))*2./dot(span,span);
-  v.x+=1.;
-  // Recover sinh(u) and sin(v) using their product near the real axis.
-  // Subtracting nearly equal focal distances produces visible seams.
-  float diff=dot(v,v)-1.;
-  float major=sqrt(max(1.e-10,.5*(abs(diff)+length(vec2(diff,2.*v.y)))));
-  float sh=diff>=0.?major:abs(v.y)/major;
-  float sn=diff>=0.?v.y/major:(v.y<0.?-major:major);
-  float ch=sqrt(1.+sh*sh),cs=clamp(v.x/ch,-1.,1.);
-  float u=log(ch+sh),angle=atan(sn,cs);
-  float taper=.40*exp(-.21*u*u);
-  vec2 imaginary=vec2(sn*(ch-taper)+.60*angle,
-                      cs*(sh-taper*u)+.60*u);
-  return vec2(3.14159265*dot(span,imaginary)/pitch,.5*scale*v.y);
+// Distances in material millimetres. A common slowly changing spacing
+// is followed by local variations from one crest to the next. Warp
+// distance before adding a turn so the cut still spans exactly 2 pi.
+vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code){
+  float distanceMM,delta=0.,axisDistance=1.;
+  if(family<.1){
+    // Arch. A high tent has a shorter radius at the apex.
+    float w=.56+2.6*code.y;
+    float rise=(.26+.54*code.x)*(length(vec2(z.x,w))-w);
+    distanceMM=z.y+rise;
+  }else if(family<.39){
+    // Whorl. The core is narrower than the surrounding bands.
+    vec2 v=z*vec2(1.,.89+.08*code.x);
+    axisDistance=distanceMM=length(v);
+    delta=distanceMM>.00001?atan(v.y,v.x):0.;
+  }else{
+    // Loop. Unroll towards the lower delta along the digit's own
+    // oblique axis. Match phase and slope where both limbs join.
+    vec2 axis=normalize(span);
+    vec2 local=vec2(dot(z,axis),dot(z,vec2(-axis.y,axis.x)));
+    float tail=min(0.,local.x);
+    float sweep=(.018+.016*code.z)*tail*tail;
+    vec2 arc=vec2(max(0.,local.x),local.y+sweep);
+    distanceMM=length(arc);
+    axisDistance=arc.y;
+  }
+  float k=distanceMM/pitch;
+  float slow=livingNoise(vec2(.247*k+31.7*code.y,35.18*code.x));
+  float fast=livingNoise(vec2(.926*k+16.8*code.z,21.13*code.y));
+  float warp=(1.40*slow+.232*fast)*smoothstep(0.,2.8,abs(k));
+  return vec2(6.2831853*(k+warp)+delta,axisDistance);
 }
 
 // A pair of opposite phase defects starts or forks a ridge and rejoins
@@ -214,17 +279,21 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       // The more transverse flow between flexion folds has a different
       // obliquity on each phalanx. Let it meet the loop continuously.
       float oblique=(1.-tip)*(.42*(code.x-.5)+.19*shift);
-      z.y+=(.014+.025*tip)*z.x*z.x+z.x*(.071*(code.y-.5)+oblique);
+      z.y+=(.014-.007*tip)*z.x*z.x+z.x*(.071*(code.y-.5)+oblique);
       // Warp the material chart, never the number of cycles: spacing
       // changes stay local and the print cannot slide as the hand bends.
-      z+=vec2(.24*shift+.051*tint,.143*tint+.027*small+.17*shift);
+      vec2 wander=vec2(shift,livingNoise(.34*p+offset.yx-.53));
+      vec2 grain=vec2(livingNoise(.82*p+offset+.15*shift),tint);
+      z+=.207*wander+.065*grain+vec2(.015,-.012)*small;
       // Compression of wavelengths close to the core calls for an
       // earlier cutoff. Broad lateral fields keep their resolution.
       float pixel=(footprint/pitch)*(1.+.67*bell(length(z)/(.33*radius)));
       resolved=1.-smoothstep(.15,.43,pixel);
       variance=(1.-resolved)*support;
-      vec2 flow=printFlow(z,metrics.zw,pitch);
-      float wave=ridgeWave(flow,p*.32+offset,resolved);
+      float family=fract(phase*17.73);
+      vec2 flow=printFlow(z,metrics.zw,pitch,family,code);
+      if(family>=.1&&family<.39)resolved*=smoothstep(.05,.46,flow.y/pitch);
+      float wave=ridgeWave(flow,p*.259+offset,resolved);
       sweat=sweatDuct(4.3*offset+p+.033*tint,wave,footprint)*resolved;
       float across=p.y+.021*p.x*p.x+(.33-.47*code.x)*p.x+.18*shift+.051*tint;
       vec2 lines=vec2(.31*p.x,1.14*across)+offset.yx;
@@ -234,17 +303,23 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       // The rounded crown broadens under pressure. Attenuate the
       // second harmonic first, before it reaches its Nyquist limit.
       float harmonic=1.-smoothstep(.085,.213,pixel);
-      crest=(wave+(.146+.089*pressure)*(1.-2.*wave*wave)*harmonic)*resolved;
+      // Asymmetric shoulders and islands of flatter contact follow the
+      // crest. Loading widens its top without translating the valleys.
+      float plateau=clamp(.09+.26*pressure+.76*tint+.57*small+.25*shift,-.34,.49);
+      crest=(wave+plateau*(1.-wave*wave)*harmonic)*resolved;
     }
   }
   float fineLine=fold+.79*palmar*fissure;
   // The flexion creases interrupt the ridges. Keep the highest relief
   // on the central pulp and shallower lines between successive joints.
-  support*=mix(.56,1.,smoothstep(-.05,.35,p.y/extent))*(1.-.79*bend);
+  support*=mix(.37,1.,smoothstep(-.05,.35,p.y/extent))*(1.-.79*bend);
   float ridge=support*((1.+.52*small+.64*fissure+.27*shift)*crest-.83*sweat)*(1.-.56*pressure);
-  float height=(.016+.011*softMaturity)*fineLine+(.020-.004*softMaturity)*ridge;
+  float height=(.016+.011*softMaturity)*fineLine+(.031-.006*softMaturity)*ridge;
   float hue=.075*fineLine+.021*ridge-.038*sweat*support;
-  float rough=-.055*fineLine-.036*ridge+.028*sweat*support;
+  // A discontinuous moisture film catches grazing light on the
+  // exposed crown. The floor of a pore remains sheltered.
+  float wet=smoothstep(-.28,.44,.74*small+.57*tint+.33*shift);
+  float rough=-.055*fineLine-(.044+.104*wet)*ridge+.064*sweat*support;
   return vec4(height,hue,rough*broad,variance);
 }
 #endif
@@ -260,18 +335,19 @@ export const papillaryShape=/* glsl */`
 uniform float softMaturity;
 uniform vec4 skinEffort;
 uniform vec2 skinOrigin;
-varying vec3 printShift;
+varying vec4 printShift;
 ${printFunctions}
 vec3 raisedPad(){
   float weight=digitPad.x;
   float palmar=volarMask(palmarChart.z)*(1.-palmarChart.w);
   float load=position.x>0.?skinEffort.x:skinEffort.y;
-  float squeeze=.54*load*palmar;
+  float local=clamp(digitPad.y,0.,1.);
+  float squeeze=palmar*(local+(1.-local)*.13*load);
   float height=0.;
   if(weight>0. && palmar>0.){
     vec4 cell=fingerprint(printFrame.xy,.059,printFrame.z,
-      max(7.,printFrame.w),printMetrics,palmar,0.,knuckleDistance(digitFold.x),squeeze,0.);
-    height=clamp(cell.x,-.031,.024)*weight*palmar;
+      max(7.,printFrame.w),printMetrics,palmar,0.,knuckleDistance(digitFold.x),squeeze,.22*local);
+    height=clamp(cell.x,-.044,.039)*weight;
   }
   return normalize(normal)*(.001*height);
 }
@@ -492,7 +568,7 @@ varying vec3 skinRest,skinMoved;
   uniform sampler2D neighbourTint,neighbourSheet;
 #endif
 #ifdef PEOPLE_RAISED
-  varying vec3 printShift;
+  varying vec4 printShift;
 #endif
 #ifdef PEOPLE_ADAPTED
   varying vec3 skinBind;
@@ -504,7 +580,7 @@ varying vec3 skinRest,skinMoved;
 #endif
 varying vec4 blood;
 #ifdef PEOPLE_BODY
-  varying vec4 digitFold;
+  varying vec4 digitFold,hingeFrame;
   varying vec4 printFrame;
   varying vec4 printMetrics;
   varying vec4 palmarChart;
@@ -517,6 +593,7 @@ varying vec4 blood;
 ${commonNoise}
 ${printFunctions}
 #ifdef PEOPLE_BODY
+${jointRelief}
 ${epidermisGLSL}
 // The long folds follow the size of the hand. Fine fissures, duct
 // diameters and the ridge pitch stay in physical millimetres. Positive
@@ -662,7 +739,7 @@ vec3 tangentPlane=-vViewPosition*1000.;
 #ifdef PEOPLE_RAISED
   // Subtract the interpolated displacement before measuring material
   // strain. The analytic slope below then shades the full ridge once.
-  tangentPlane-=printShift;
+  tangentPlane-=printShift.xyz;
 #endif
 vec3 dx=dFdx(tangentPlane),dy=dFdy(tangentPlane);
 float mm=max(length(dx),length(dy));
@@ -700,7 +777,50 @@ float visibility=1.-.56*skinTraits.x;
   float handArea=mix(distal,1.,palmarChart.w);
   pad=handArea*smoothstep(.03,.81,palmarChart.z);
   float fingerArea=distal*(1.-palmarChart.w);
+  #ifdef PEOPLE_DIGIT_FRAME
+    // Across the wrist the palm chart fades before the base texture.
+    // Extend its colour into the cuff in the same skeletal frame.
+    int palmSide=leftHand>.5?0:1;
+    vec4 wristPoint=wristFrame[palmSide];
+    vec3 handLocal=(skinBind-wristPoint.xyz)*wristPoint.w;
+    vec3 forward=palmAxes[2*palmSide+1].xyz*.001;
+    vec3 across=palmAxes[2*palmSide].xyz*.001;
+    float along=dot(handLocal,forward);
+    float cuff=step(.0001,wristPoint.w)*(1.-smoothstep(.88,1.26,length(handLocal)))
+      *smoothstep(-.44,.14,along);
+    float reach=max(handArea,cuff);
+    // Retain the sleeve shadow at the wrist but let it fall off over
+    // the heel of the hand, independently of the palm UV border.
+    openness=mix(openness,.82+.15*openness,.90*cuff);
+    if(reach>0.){
+      vec3 state=tissueCloud((skinBind+vec3(skinOrigin,0.))*.115,617u);
+      float depth=dot(handLocal,cross(forward,across))*(leftHand>.5?1.:-1.);
+      float wrist=smoothstep(-.12,.14,depth);
+      float facing=mix(digitFold.z,palmarChart.z,palmarChart.w);
+      float region=smoothstep(-.45,.64,facing+.052*state.z);
+      float volarSide=mix(wrist,region,smoothstep(.02,.58,handArea));
+      float exposure=mix(.56,1.,smoothstep(.20,.57,skinTraits.x));
+      vec3 adjusted=palmarPigment(pigment,skinTraits.x,skinTraits.y,volarSide,state);
+      pigment=mix(pigment,adjusted,exposure*reach);
+    }
+  #endif
   pressure=max(distal*mix(.19,1.,volar),.69*handPalm)*grip*smoothstep(-.04,.34,compressed);
+  #ifdef PEOPLE_RAISED
+    // Same cage closure and charge as the colour and both shadow
+    // vertex passes. Outside the patch keep the area-based estimate.
+    pressure=mix(pressure,supportPalm*(printShift.w+(1.-printShift.w)*.13*grip),
+                 smoothstep(.08,.51,pad));
+  #endif
+  // The atlas encodes contact between fingers in the export pose.
+  // In particular a tucked fingertip can have near-zero visibility on
+  // an otherwise exposed pad. Rebuild broad palmar occlusion from the
+  // live fold and contact fields. Keep the webbing and dorsal cavities.
+  float pulpSide=mix(volar,smoothstep(-.35,.58,palmarChart.z),palmarChart.w);
+  float exposedPad=fingerArea*smoothstep(.35,1.42,digitFold.x);
+  float exposedHand=max(exposedPad,palmarChart.w);
+  float palmarAO=exposedHand*pulpSide;
+  float clearance=.87+.10*exposedPad-.29*pressure-.08*grip*palmarChart.w;
+  openness=mix(openness,clearance+.045*(openness-.80),palmarAO);
   perfusion+=distal*grip*(.32-.23*volar)-.46*pressure;
   perfusion+=.12*pad+.068*fingerArea*(1.-volar)*bell((digitFold.x-3.)/.38);
   #if defined(PEOPLE_VASCULAR) && !defined(PEOPLE_SURFACE_VESSELS)
@@ -856,20 +976,21 @@ if(nearSkin>0.){
       (.28+ageSkin+1.5*max(0.,compressed));
     #endif
     #ifdef PEOPLE_BODY
-      // Flexural lines deepen under load. Stretch fades the palmar creases
-      // and broadens the low ridges over a knuckle. Filter by physical size.
-      float support=smoothstep(.18,.88,digitFold.y)*fineSkin*
-                    (1.-smoothstep(3.31,3.56,digitFold.x))*(1.-palmarChart.w);
-      float back=smoothstep(.07,.67,-digitFold.z);
-      float joint=knuckleDistance(digitFold.x);
-      float path=joint+.019*varied+.011*warp;
-      float pinch=furrow((path+.019)/.056)+.49*furrow((path-.103)/.038);
-      float dorsal=furrow((path+.079)/.043)+.73*furrow((path-.06)/.042);
-      float depth=clamp(.65+.38*softMaturity+1.6*compressed,.16,1.58);
-      // The opposed folds terminate on either side of the joint. A
-      // blend through the fingers' flanks would form a complete ring.
-      relief+=support*depth*(.073*dorsal*back+.126*pinch*supportPalm);
-      oil+=.09*support*back;
+      float support=(1.-palmarChart.w)*fineSkin;
+      if(support*digitFold.y>.001){
+        // Resolve the complete material slope once, including the
+        // broad depression displaced in all three vertex passes.
+        vec2 lines=jointReliefMM(digitFold,hingeFrame,hingeFrame.z,printFrame.z,
+          printMetrics.x,.86*varied+.51*warp,.34*min(.51,mm));
+        float depth=clamp(.83+.31*softMaturity+1.01*compressed,.34,1.43);
+        relief+=support*(lines.x+depth*lines.y);
+        float back=smoothstep(.07,.67,-digitFold.z);
+        oil+=.09*support*digitFold.y*back;
+        // Reduce the underlying rest-pose striations in the joint band.
+        float band=1.-smoothstep(.19,.38,abs(knuckleDistance(digitFold.x)));
+        float weight=support*digitFold.y*band*smoothstep(1.48,1.80,digitFold.x);
+        normal=normalize(mix(normal,nonPerturbedNormal,.62*weight));
+      }
     #endif
     // The crease follows the deltopectoral groove as the arm lifts.
     float fold=loc.y-1370.-1.19*(loc.x-130.)+.88*warp+.53*varied;

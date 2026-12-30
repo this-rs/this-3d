@@ -37,6 +37,7 @@ function hands(t,profile,radius=.007,angle=.18){
   t.after(()=>{
     result.dispose();
     equal(body.geometry.attributes.nailSource,undefined);
+    equal(body.geometry.userData.nailGuard,undefined);
     equal(body.material.userData.nailLayer,undefined);
     body.geometry.dispose();body.material.dispose();body.skeleton.dispose();
     for(const g of pads)g.dispose();
@@ -405,5 +406,81 @@ test('the proximal film follows the fitted surface beneath a distinct living rol
       }
       ok(roots>8);
     }
+  }
+});
+
+test('the dorsal support and both rolled flanks stay covered independently of the pulp',t=>{
+  const nails=hands(t,{seed:517,age:40,skin:.82});
+  const body=nails.mesh.parent,g=body.geometry;
+  const {nailSource,skinIndex,position}=g.attributes;
+  const guard=g.userData.nailGuard;
+  equal(guard.length,position.count);
+  for(const plate of nails.plates){
+    const base=new Vector3().setFromMatrixPosition(body.skeleton.boneInverses[plate.id].clone().invert());
+    let sides=0,pulp=0;
+    for(let i=0;i<position.count;i++){
+      if(skinIndex.getX(i)!==plate.id)continue;
+      const p=new Vector3().fromBufferAttribute(position,i).sub(base);
+      const t=p.dot(plate.axis)/plate.tipM;
+      if(t<.36||t>.66)continue;
+      const x=Math.abs(p.dot(plate.lateral)),z=p.dot(plate.up);
+      if(z<-.001&&x>.61*plate.widthM){
+        ok(nailSource.getZ(i)>.77,'retire the painted side of the plate');
+        sides++;
+      }
+      if(z<-.004&&x<.14*plate.widthM){
+        equal(guard[i],0);
+        ok(nailSource.getZ(i)<.1,'keep the pad pigment');
+        pulp++;
+      }
+    }
+    for(const {a,b,c,u,w} of plate.grid){
+      const coverage=guard[a]*(1-u-w)+guard[b]*u+guard[c]*w;
+      ok(coverage>=.86-1e-6,'protect the nail bed including the corners of the free edge');
+    }
+    ok(sides>1&&pulp>1,'sample the side and central pad');
+  }
+});
+
+test('a tilting pad turns the rigid plate without a discontinuity at engagement',t=>{
+  const nails=hands(t,{seed:684,age:27});
+  const {geometry,parent}=nails.mesh;
+  const p=parent.geometry.attributes.position,rest=p.clone();
+  const plate=nails.plates[0],edge=plate.start+plate.grid.length;
+  const vertex=i=>new Vector3().fromBufferAttribute(geometry.attributes.position,i);
+  const tilt=()=>vertex(edge).sub(vertex(edge+plate.wallCount-1)).normalize();
+  let prev=tilt(),initial=prev;
+  for(let i=1;i<=24;i++){
+    for(let j=0;j<p.count;j++){
+      const q=new Vector3().fromBufferAttribute(rest,j);
+      q.addScaledVector(plate.up,i*.0005*q.dot(plate.axis));
+      p.setXYZ(j,q.x,q.y,q.z);
+    }
+    nails.update(null,i/120);
+    const now=tilt();
+    ok(prev.angleTo(now)<.002,'no rigid tilt pop');
+    prev=now;
+  }
+  ok(initial.angleTo(prev)>.007,'the plate follows the bed');
+});
+
+test('rim elevation eases between cage slopes without overshooting a support',t=>{
+  const nails=hands(t,{seed:124,age:39});
+  for(const {grid,contour,outline} of nails.plates){
+    const cage=outline.map(i=>grid[i]);
+    const height=h=>h.base+h.height;
+    const steps=contour.length/cage.length;
+    for(const [i,h] of contour.entries()){
+      const j=Math.floor(i/steps),a=height(cage[j]),b=height(cage[(j+1)%cage.length]);
+      ok(height(h)>=Math.min(a,b)-1e-8&&height(h)<=Math.max(a,b)+1e-8);
+    }
+    function rms(points){
+      const theta=points.map((a,i)=>{
+        const b=points[(i+1)%points.length];
+        return Math.atan2(height(b)-height(a),Math.hypot(b.x-a.x,b.y-a.y));
+      });
+      return Math.sqrt(theta.reduce((sum,t,i)=>sum+(t-theta.at(i-1))**2,0)/theta.length);
+    }
+    ok(rms(contour)<.55*rms(cage),'reduce abrupt changes in edge slope');
   }
 });

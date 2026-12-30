@@ -234,6 +234,13 @@ const plateOptics=/* glsl */`
   // Air trapped under the unattached edge increases scattering. The bed
   // is still visible through thinner hydrated areas at the side walls.
   float flake=grainNail(vec2(gust*2.9,history*7.7))*coarse;
+  // The buried keratin edge looks through the pigmented side wall.
+  // Fade by its measured distance to the living fold, in millimetres.
+  // The unattached distal margin returns to clear, scattering keratin.
+  float seal=min((1.-abs(x))/perMm.x,y/perMm.y);
+  float tissueEdge=(1.-smoothstep(.0,.32+min(.19,footprint),seal))
+                   *(1.-smoothstep(.69,.94,y))*(1.-freeEdge);
+  living=mix(living,skinTint*vec3(1.09,.92,.89),.62*tissueEdge);
   float air=clamp(.62+.31*edgeDepth+.34*tone-.24*moisture+.12*flute
     +.39*flake+.31*lamellae,.12,1.);
   vec3 margin=mix(living,vec3(.745,.665,.552),min(1.,.34+.85*air));
@@ -250,6 +257,7 @@ const plateOptics=/* glsl */`
   nailTau=depth*nailExtinction*scattering;
   nailBase=nailScatter*(.725+.076*dry+.107*ridges+.19*freeEdge*air)*(1.-.31*flank-.22*border);
   nailBase=mix(nailBase,vec3(.76,.71,.64),clamp(haze+.072*scratches+.049*scales.x*wear,0.,.52));
+  nailBase=mix(nailBase,skinTint,.50*tissueEdge);
   nailReturn=(living-nailBase)*exp(-nailTau/refractedCos);
   nailTransmission=freeEdge*(.19+.37*edgeDepth+.19*moisture);
   float polish=1.04-.37*sheen;
@@ -308,8 +316,11 @@ const optics=/* glsl */`
     float flow=perfusion*(1.-.49*response.x)*roll;
     vec3 foldTint=skinTint*exp(-vec3(-.052,.276,.179)*flow);
     float ivory=.091*flakes+.019*roll*desiccation+film*(.155+.24*desiccation+.091*crack)+.31*loose;
-    nailBase=mix(foldTint,vec3(.785,.716,.645),ivory);
-    nailBase*=1.+.139*dry+.102*mottling+.084*lift-.247*groove+.057*roll;
+    // A translucent cuticle mostly shows the donor skin. Avoid a
+    // chalk-white contour on highly absorbing skin at grazing angles.
+    vec3 scaleTint=mix(sqrt(max(skinTint,vec3(0.))),vec3(.785,.716,.645),.31);
+    nailBase=mix(foldTint,scaleTint,ivory);
+    nailBase*=1.+.139*dry+.102*mottling+.084*lift-.169*groove+.053*roll;
     nailBase=mix(nailBase,skinTint,.86*smoothstep(.71,.97,f));
     nailReturn=vec3(0.);
     nailTau=vec3(0.);
@@ -322,9 +333,11 @@ const optics=/* glsl */`
     diffuseColor.a*=mix(alpha,1.,tissue)*mix(x,1.,smoothstep(.0,.105,s));
     // Only fade the outer lip if there really is a pad underneath it.
     float foot=f+(.027*dry+.046*mottling+.019*flakes);
-    float contact=smoothstep(.72,.97,foot)*smoothstep(.0,.71,response.w);
-    float exposed=gl_FrontFacing?smoothstep(.18,.58,dot(n,eye)):0.;
-    diffuseColor.a*=1.-contact*exposed;
+    // Where the skin actually supports the roll it must meet the
+    // pad also in profile. A view gate at the rim used to expose a
+    // sawtooth along individual shoulder triangles on rotation.
+    float contact=smoothstep(.67,.955,foot)*smoothstep(.12,.87,response.w);
+    diffuseColor.a*=1.-contact;
     microns=3.7*dry+3.8*mottling*coarse+4.4*lift+1.9*crack+6.1*flakes+4.2*loose-5.8*groove*coarse;
     roughnessFactor=clamp(.545+.097*dry+.115*flakes+.075*desiccation-.109*moisture*film,.31,.79);
   }else{

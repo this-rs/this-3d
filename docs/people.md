@@ -466,3 +466,44 @@ are zero outside enamel. The material carries its parameters in
 `extras.this.dentition`. The lead mesh reserves a third of its mouth
 triangle target for the twelve incisors and canines. Other profiles
 keep their own reduction targets.
+
+## Finger joints in close views
+
+The [palm](https://commons.wikimedia.org/wiki/File:Palm%2C_fingers.jpg)
+and [back of the same hand](https://commons.wikimedia.org/wiki/File:Hand%2C_fingers_-_back.jpg)
+show different paths around each joint. On the palm the middle hinge
+often has two diverging grooves, the last hinge one dominant groove.
+The back has several interrupted arcs. These are visual references for
+variation. Counting lines on one subject cannot establish a population rule.
+
+Broad folds follow the joint frame and bend on the moving mesh in
+colour, depth and distance passes. Finer creases contribute to the surface
+gradient. The thumb has its own joint layout. The close mesh rounds the
+strip between adjacent bones using the posed surface normals. The solver
+and the nail support retain their original mesh. The contact signal uses
+the nearby palm and other fingers and measures relative closure. It has
+no pressure units. The close mesh carries the tissue motion to the ridges.
+
+The first closing cycle of [Leap Motion's recording](https://github.com/leapmotion/leapjs-playback/blob/4ff4b5b3730fcf3c99e14129b76d65cac8ce2651/recorder/recordings/grab.json.lz)
+provides relative timing. The two interphalangeal angles in the tracking
+data are coupled. The [Ultraleap fist pose](https://github.com/ultraleap/UnityPlugin/blob/08ea531c78d70364ae13d3a02467bbcb6404d582/Packages/Tracking/Core/Runtime/Prefabs/Pose%20Detection/HandPoses/Fist.asset)
+provides a separate bend reference. [Thumb motion on video](https://commons.wikimedia.org/wiki/File:Finger-counting_in_Dutch.webm)
+shows the thenar contour shifting in projection. These references do
+not measure tissue strain in three dimensions.
+
+To inspect a set of exported People profiles and compare the raw
+WebGL relief with ridge spacing in contact prints, run from the repo root
+
+```sh
+node web/test/people-finger-volume.metrics.mjs /path/to/exports > fingers.csv
+THIS_3D_CHROMIUM=/usr/bin/chromium node web/scripts/people-pulp.mjs /tmp/fields
+python3 web/scripts/people-ridges.py --check
+python3 web/scripts/people-ridges.py --charts /tmp/fields
+python3 web/scripts/people-ridges.py --archive CrossMatch_Sample_DB.zip
+```
+
+Volume is measured from the cut at digit coordinate 1.62 to the tip,
+before GPU displacement. It still decreases on closure. The optional
+[CrossMatch sample](https://www.neurotechnology.com/download/CrossMatch_Sample_DB.zip)
+uses the first impression of each finger at 500 ppi. Compare in-plane
+spacing and orientation only. A contact image cannot validate ridge height.

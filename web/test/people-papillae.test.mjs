@@ -160,6 +160,9 @@ test('all three raised passes evaluate identical grip and digit coordinates',()=
     axes??=shader.uniforms.digitAxes;
     equal(shader.uniforms.digitAxes,axes);
     equal(shader.uniforms.skinEffort,skinEffort);
+    equal(shader.uniforms.digitHinge.value.length,10);
+    ok(shader.vertexShader.includes('hingeFrame.w=smoothstep'));
+    ok(shader.vertexShader.includes('float mm=jointReliefMM'));
     equal(shader.vertexShader.match(/vec3 raisedPad\(\)/g)?.length,1);
     equal(shader.vertexShader.match(/transformed\+=reliefShift/g)?.length,1);
     ok(shader.vertexShader.indexOf('fingerChart();')<shader.vertexShader.indexOf('transformed+=reliefShift'));
@@ -213,4 +216,92 @@ test('the cap is fitted in each oblique distal frame, including the opposed thum
     ok(Math.abs(uv.getZ(at+3)-1)<1e-6);
     ok(Math.abs(uv.getZ(at+4))<1e-6);
   }
+});
+
+// A cap decimated across a longitudinal UV split. A corner survives
+// arbitrary linear subdivision, even with perfectly smooth normals.
+function creasedCap(){
+  const rig=setup(),{g}=rig;
+  const {position:p,digitPad:d}=g.attributes;
+  for(let i=0;i<p.count;i++)d.setY(i,14+p.getY(i)*1000);
+  p.setZ(12,p.getZ(12)+.00028);
+  return rig;
+}
+
+test('the cap rounds a high corner on either patch without moving the open border or nail bed',()=>{
+  const {g}=creasedCap();
+  const split=g.toNonIndexed();
+  const p=split.attributes.position;
+  split.setIndex(Array.from({length:p.count},(_,i)=>i));
+  const guard=split.userData.nailGuard=new Float32Array(p.count);
+  // Mark the nail on only one UV copy. Both must remain seated.
+  guard[g.index.array.indexOf(13)]=1;
+  for(const id of [2,new Set([2])]){
+    const {source,geometry}=tessellatePad(split,id,id===2 ? .105 : 1.06);
+    const q=geometry.attributes.position;
+    const points=new Map();
+    for(let i=0;i<source.length;i++){
+      const j=source[i],k=g.index.getX(j);
+      const ref=new Vector3().fromBufferAttribute(p,j),cur=new Vector3().fromBufferAttribute(q,i);
+      if(k===13||k<5||k>=25||k%5===0||k%5===4)equal(cur.distanceToSquared(ref),0);
+      if(points.has(k))deepEqual(points.get(k),cur);
+      points.set(k,cur);
+    }
+    const turn=f=>f(12).sub(f(11)).angleTo(f(13).sub(f(12)));
+    const before=turn(i=>new Vector3().fromBufferAttribute(g.attributes.position,i));
+    const after=turn(i=>points.get(i).clone());
+    ok(after<.75*before,'turn '+after+' from '+before);
+  }
+});
+
+test('motion transports the faired cap instead of adding the removed corner back',()=>{
+  const {root,g,mesh,bones}=creasedCap();
+  const i=tessellatePad(g,2).source.indexOf(12);
+  const camera=new PerspectiveCamera(15,1,.01,8);
+  camera.position.set(0,0,.097);
+  const pad=createPapillae(root);
+  for(const angle of [0,.9,-.47]){
+    bones[2].rotation.z=angle;
+    root.updateMatrixWorld(true);
+    pad.update(camera,1100);
+    const {position,fingerOffset}=mesh.children[0].geometry.attributes;
+    ok(g.attributes.position.getZ(12)-position.getZ(i)>.00008);
+    ok(new Vector3().fromBufferAttribute(fingerOffset,i).length()<1e-8);
+  }
+  pad.dispose();
+});
+
+test('a hinge follows the posed chord, including its limit at full flexion',()=>{
+  const {root,mesh,g,bones}=setup();
+  const {position,skinIndex,normal}=g.attributes;
+  for(let i=0;i<position.count;i++){
+    skinIndex.setX(i,position.getY(i)>0?2:1);
+    position.setZ(i,0);normal.setXYZ(i,0,0,1);
+  }
+  g.setAttribute('fingerTurn',new BufferAttribute(new Float32Array(3*position.count),3));
+  const groups=bones.map(b=>b.name.slice(0,-1));
+  const plan=tessellatePad(g,new Set([0,1,2]),1.06,groups);
+  ok(plan.hinges.length>4);
+  const lens=new PerspectiveCamera(15,1,.01,8);
+  lens.position.set(0,0,.8);
+  const detail=createPapillae(root);
+  for(const angle of [0,.45,.95,1.53,.67,0]){
+    bones[2].rotation.x=-angle;
+    root.updateMatrixWorld(true);
+    detail.update(lens,1200);
+    equal(detail.active,'LeftHand');
+    const render=mesh.children[0];
+    const {fingerOffset}=render.geometry.attributes;
+    const get=i=>render.getVertexPosition(i,new Vector3()).add(
+      new Vector3().fromBufferAttribute(fingerOffset,i));
+    for(const {i,j,k} of plan.hinges){
+      const p=get(i),q=get(j),mid=p.clone().lerp(q,.5);
+      const displacement=get(k).sub(mid);
+      ok(displacement.length()<=.1241*p.distanceTo(q)+1e-8);
+      if(!angle)ok(displacement.length()<1e-8);
+      else ok(displacement.length()>1e-7);
+    }
+  }
+  detail.dispose();
+  plan.geometry.dispose();
 });

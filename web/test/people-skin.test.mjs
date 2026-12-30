@@ -282,7 +282,7 @@ test('finger millimetres are fitted to each terminal bone and measured pad, inde
   equal(digitalFrames(mesh,817),undefined);
 });
 
-test('ridge pitch follows the measured pad and each core-to-delta chart closes in float precision',()=>{
+test('ridge pitch follows the measured pad and the flow axis varies continuously with its radius',()=>{
   const {mesh,geometry}=handFixture();
   for(const seed of [0,817,0xffffffff,56,233,56897]){
     const {digitAxes,digitSpan}=digitalFrames(mesh,seed);
@@ -292,13 +292,8 @@ test('ridge pitch follows the measured pad and each core-to-delta chart closes i
       ok(pitch>=.365&&pitch<=.526);
       ok(span.y>.12*length&&span.y<.25*length);
       ok(span.x>.32*radius&&span.x<.78*radius);
-      // The elliptic angle changes by 2π past the triradius. Both
-      // limits must yield the same ridge, independent of axial phase.
-      const period=.60*Math.PI*Math.fround(span.x)/Math.fround(pitch);
-      for(const axis of [-4.3,.73,8.2]){
-        const left=Math.cos(axis+period*Math.PI),right=Math.cos(axis-period*Math.PI);
-        ok(Math.abs(left-right)<.00003);
-      }
+      const phase=digitAxes.value[i*3+2].x;
+      ok(Math.abs(span.x/radius-(.546+.172*Math.sin(phase*53.47)))<1e-6);
     }
   }
   const get=()=>digitalFrames(mesh,817).digitAxes.value;

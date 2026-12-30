@@ -2,6 +2,33 @@
 // fingers. Units here are millimetres. No UV, camera frame, bone number
 // or moving position may enter the material coordinates.
 export const epidermisGLSL=/* glsl */`
+// Natural logarithm of the RGB reflectance returned by tissue::colour.
+// Least-squares reduction of 51 melanin x 17 perfusion samples from
+// crates/people/src/tissue.rs. Worst channel error on the grid < 2.3%.
+vec3 epidermalDensity(float m,float b){
+  float t=log(clamp(b,1.,5.)*.4);
+  return vec3(-.95604,-1.58063,-1.87488)
+    +m*(vec3(-.34284,-.43141,-.57573)+m*(vec3(-.16083,-.88188,-1.80451)
+    +m*vec3(-.74797,-.34777,.33629)))
+    +t*(vec3(-.15267,-.34796,-.28891)+m*(vec3(-.01442,-.04385,.02362)
+    +m*vec3(.02477,.13835,.1844))+t*vec3(-.03425,-.03582,-.01385));
+}
+
+// Reconcile the older atlas (a sharp angular cutoff about a canonical
+// bone) with the actual skin. Use a much broader transition for pigment
+// than for friction ridges. Preserve local contrast but bound outliers
+// where the original projection mistook a neighbouring digit for a palm.
+vec3 palmarPigment(vec3 baked,float melanin,float blood,float volar,vec3 tissue){
+  float deep=.25+melanin;
+  float m=melanin+deep*(.16-.21*volar);
+  m*=1.-.49*volar*smoothstep(.12,.55,melanin);
+  m+=deep*.021*tissue.x;
+  vec3 reference=epidermalDensity(clamp(m,0.,1.),blood+1.38+.60*volar+.36*tissue.y)-.07;
+  vec3 contrast=log(max(baked,.002))-reference;
+  vec3 detail=contrast*inversesqrt(1.+112.*contrast*contrast);
+  return exp(reference+detail+.032*tissue.z);
+}
+
 // Three parallel draws from crates/people/src/noise.rs. Keep the uint
 // arithmetic (including negative lattice coordinates) of the native bake.
 vec3 tissueDraw(ivec3 cell,uint seed){

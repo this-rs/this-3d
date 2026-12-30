@@ -90,7 +90,9 @@ function dress(material,texture,normal,contact,fingers,joints,turn,knit){
     if(fingers){
       shader.vertexShader='attribute vec3 fingerOffset;\n'+shader.vertexShader.replace(
         '#include <skinning_vertex>','$&\ntransformed+=fingerOffset;');
-      if(normal)shader.vertexShader='attribute vec3 fingerTurn;\n'+shader.vertexShader.replace(
+      if(normal||shader.defines?.PEOPLE_RAISED)shader.vertexShader=
+        '#define PEOPLE_DIGIT_TURN\nattribute vec3 fingerTurn;\n'+shader.vertexShader;
+      if(normal)shader.vertexShader=shader.vertexShader.replace(
         '#include <skinnormal_vertex>',`$&
         vec3 fingerSwing=cross(fingerTurn,objectNormal);
         objectNormal+=2.*(fingerSwing+cross(fingerTurn,fingerSwing))/(1.+dot(fingerTurn,fingerTurn));`);

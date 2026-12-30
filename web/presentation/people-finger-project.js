@@ -74,7 +74,8 @@ function bind(mesh){
     faces.push(face);
     for(const u of [a,b,c])u.faces.push(face);
   }
-  return {palette,points:points.filter(p=>p.faces.length),faces,first,last};
+  const active=points.filter(p=>p.faces.length);
+  return {palette,points:active,faces,first,last,joints:jointSleeves(mesh,palette,active)};
 }
 
 // Position and linear part of the same blended transform. Hand vertices
@@ -162,6 +163,71 @@ function project({a,b,c,rest,min,max,normal}){
   return true;
 }
 
+// The linear blend of two phalanx rotations narrows the joint. On
+// the plane of flexion its maximum loss is 1 - cos(angle/2). Return
+// part of that lost radius across the joint, spread along the skin
+// instead of following the sharp edge of the rig's vertex weights.
+function jointSleeves(mesh,palette,points){
+  const {digitChart:chart,normal}=mesh.geometry.attributes;
+  if(!chart||!normal)return [];
+  const joints=new Map();
+  for(const t of palette){
+    if(!t.digit||!/[23]$/.test(t.b.name))continue;
+    const prev=palette.find(x=>x.b===t.b.parent);
+    if(!prev?.digit)continue;
+    const start=v().setFromMatrixPosition(prev.inverse.clone().invert());
+    const centre=v().setFromMatrixPosition(t.inverse.clone().invert());
+    const along=centre.clone().sub(start).normalize();
+    joints.set(t.b.name,{along,a:prev.matrix,b:t.matrix,side:t.side,nodes:[]});
+  }
+  for(const u of points){
+    if(!u.digit)continue;
+    const phase=chart.getX(u.i),k=Math.round(phase),joint=joints.get(u.digit+k);
+    if(!joint)continue;
+    const d=Math.abs(phase-k);
+    const falloff=Math.max(0,1-(d/.49)**2)**2;
+    if(falloff<.001)continue;
+    const n=v().fromBufferAttribute(normal,u.i),facing=chart.getZ(u.i);
+    // Keep the mobile dorsal envelope. Limit return between adjacent
+    // fingers and attenuate it in the compressed volar fold.
+    const radius=Math.min(.010,chart.getW(u.i)*.0005);
+    const scale=radius*falloff*(.34+.48*Math.max(0,-facing)-.22*Math.max(0,facing));
+    const ring=new Set();
+    for(const f of u.faces)for(const p of [f.a,f.b,f.c])if(p!==u)ring.add(p);
+    joint.nodes.push({u,n,scale,falloff,ring:[...ring],shift:v()});
+  }
+  return [...joints.values()];
+}
+
+function rotateLocal(out,r,{x,y,z}){
+  return out.set(r[0]*x+r[3]*y+r[6]*z,r[1]*x+r[4]*y+r[7]*z,r[2]*x+r[5]*y+r[8]*z);
+}
+
+function restoreRadius(joints,sides){
+  let changed=false;
+  for(const {a,b,along,side,nodes} of joints){
+    if(!(sides&side))continue;
+    ab.copy(along).transformDirection(a);ac.copy(along).transformDirection(b);
+    const loss=Math.max(0,1-.5*ab.add(ac).length());
+    if(loss<.0002)continue;
+    changed=true;
+    for(const {u,n,scale,shift,ring,falloff} of nodes){
+      rotateLocal(shift,u.r,n).normalize().multiplyScalar(Math.min(.00148,loss*scale));
+      // Smooth the change of curvature in a co-moving frame. Filtering
+      // absolute positions here would erase the rest knuckle and fold.
+      ab.set(0,0,0);ac.set(0,0,0);
+      for(const q of ring){ab.add(q.base);ac.add(q.source);}
+      ab.multiplyScalar(1/ring.length).sub(u.base);
+      ac.multiplyScalar(1/ring.length).sub(u.source);
+      ac.sub(rotateLocal(temp,u.r,ab)).clampLength(0,.00115);
+      shift.addScaledVector(ac,.72*falloff*Math.min(1,loss*10));
+    }
+    for(const {u,shift} of nodes)move(u,shift,1);
+  }
+  return changed;
+}
+
+
 export function bindFingerProjection(mesh,linkDelta){
   if(!mesh?.geometry.index)return;
   const g=mesh.geometry,links=g.attributes.liveLink.array;
@@ -183,10 +249,11 @@ export function bindFingerProjection(mesh,linkDelta){
   }
   let model,dirty=false;
   function solve(values,sides){
-    const {palette,points,faces}=model??=bind(mesh);
+    const {palette,points,faces,joints}=model??=bind(mesh);
     for(const {b,inverse,matrix} of palette)
       matrix.multiplyMatrices(mesh.bindMatrixInverse,b.matrixWorld).multiply(inverse).multiply(mesh.bindMatrix);
     for(const u of points)if(u.side&sides)skin(u,linkDelta(links,u.i,values,0,p).add(u.base));
+    dirty=restoreRadius(joints,sides);
     // Sweep once, then revisit only the one-ring of changed triangles.
     let sweep=faces;
     for(let i=0;i<64&&sweep.length;i++){

@@ -101,10 +101,20 @@ const loose={
 };
 // The last two columns add MCP excursion and adduction only in the
 // power grip. Share the extra bend with the PIP so the tips stay clear.
+// Against Ultraleap's tracked Fist.asset pose the long digits bent
+// too far at the PIP/DIP and too little at the base. Transfer part of
+// the arc to the MCP, then solve the remaining motion against the actual
+// skin. A tracked pose is a reference, not a universal joint limit.
+// https://github.com/ultraleap/UnityPlugin/blob/08ea531c78d70364ae13d3a02467bbcb6404d582/Packages/Tracking/Core/Runtime/Prefabs/Pose%20Detection/HandPoses/Fist.asset
 const power={
-  index:[-.04,.17,.23,.05,.033],middle:[-.465,.445,.40,.12,0],
-  ring:[-.50,.42,.46,.08,-.02],pinky:[-.42,.31,.25,.11,-.09],
+  index:[-.04,.154,.203,.12,.033],middle:[-.465,.4215,.3525,.235,0],
+  ring:[-.50,.394,.389,.24,-.02],pinky:[-.42,.29,.195,.255,-.09],
 };
+// Clearance on the unloaded contact cage, in metres. The index bears
+// on the thenar roll (which moves as the thumb opposes), the middle and
+// ring fingers enter the hollow of the palm, and the little finger rests
+// on the hypothenar rim. These margins precede the live tissue offsets.
+const margin={thumb:.00042,index:.00112,middle:.00074,ring:.00018,pinky:.00047};
 function flexTarget(digit,sign,profile,bias=0){
   const turn=q();
   const adjust=(axis,a)=>turn.setFromAxisAngle(axis,a);
@@ -112,9 +122,9 @@ function flexTarget(digit,sign,profile,bias=0){
   const target=digit.target.map(t=>t.clone());
   if(digit.thumb){
     if(profile===loose)return target;
-    target[0].premultiply(adjust(x,-.48)).premultiply(adjust(z,.02-bias));
-    target[1].premultiply(adjust(x,.29));
-    target[2].premultiply(adjust(y,.10)).premultiply(adjust(x,.17));
+    target[0].premultiply(adjust(x,-.436)).premultiply(adjust(z,.02-bias));
+    target[1].premultiply(adjust(x,.595));
+    target[2].premultiply(adjust(y,.45)).premultiply(adjust(x,.303));
   }else{
     const [base,proximal,distal,inc,aim]=profile[digit.key];
     target[0].premultiply(adjust(z,base));
@@ -159,16 +169,23 @@ function fitFist(root,hand,digits,sign){
       const radius=scale*d.bones[1].position.length();
       return palm.filter(p=>p.distanceToSquared(centre)<radius*radius);
     }
-    let against;
+    let against,shaft,proximal,other;
     if(d.thumb){
       const index=digits.find(u=>u.key==='index');
       if(!index)continue;
       against=index.bones.flatMap(b=>skin.of(b)).map(sample);
+      const middle=digits.find(u=>u.key==='middle');
+      other=middle?.bones.flatMap(b=>skin.of(b)).map(sample);
+      // A correctly seated tip alone cannot exclude a collision of
+      // the proximal thumb with the index, or the tip with the middle.
+      shaft=skin.of(d.bones[1]);
+      proximal=shaft.map(sample);
     }else{
       if(!palm.length)continue;
-      against=patch(.245);
+      // A shorter proximal phalanx must still span the ulnar rim.
+      against=patch(d.key==='pinky' ? .36 : .245);
     }
-    const scope=d.thumb ? .165 : .072;
+    const scope=d.thumb ? .26 : .15;
     function evaluate(delta){
       d.fist=flexTarget(d,sign,power,delta);
       apply(d);
@@ -179,7 +196,13 @@ function fitFist(root,hand,digits,sign){
       for(let i=0;i<8;i++){
         const delta=.5*(lo+hi);
         evaluate(delta);
-        if(padGap(points,against)>(d.thumb ? .00053 : .00041))lo=delta;else hi=delta;
+        let clear=padGap(points,against)>=margin[d.key];
+        if(clear&&shaft?.length){
+          shaft.forEach((id,j)=>skin.sample(id,proximal[j]));
+          clear=padGap(proximal,against)>=.00041;
+        }
+        if(clear&&other?.length)clear=padGap(points,other)>=.00049;
+        if(clear)lo=delta;else hi=delta;
       }
       return hi===scope&&!d.thumb?null:lo;
     }
@@ -203,6 +226,14 @@ function fitFist(root,hand,digits,sign){
 // Phase offsets mimic the cascade of the ulnar digits. DIP flexion
 // follows the PIP through the extensor mechanism. Thumb opposition uses
 // the oblique axes of its CMC, MCP and IP, reflected for the other side.
+// First closing cycle of Leap Motion grab.json.lz, right hand, 374
+// frames. The proximal bend crossed half excursion at 404, 375, 360
+// and 378 ms. On a nominal 830 ms ramp, solve p=(.5-u)/(u*(1-u))
+// for the eased PIP phase u at each crossing. This bounded warp keeps
+// zero endpoint velocity and lets the user choose the actual duration.
+// Leap's coupled PIP/DIP estimates inform timing only.
+// https://github.com/leapmotion/leapjs-playback/blob/4ff4b5b3730fcf3c99e14129b76d65cac8ce2651/recorder/recordings/grab.json.lz
+const closingPhase={index:.107,middle:.271,ring:.305,pinky:.087,thumb:0};
 const limits={
   Index:[.81,1.25,.77,.067,0],
   Middle:[.865,1.12,.76,.041,.045],
@@ -232,7 +263,7 @@ export function createFingers(root,hand,transverse,sign){
   }
   const thumb=digits.find(d=>d.thumb),index=digits.find(d=>d.key==='index');
   const middle=digits.find(d=>d.key==='middle');
-  const rotation=q(),abduction=q(),lateral=v(1);
+  const rotation=q(),abduction=q(),lateral=v(1),wrap=v(0,0,-sign);
   let fitted=false,loaded=false;
   return action=>{
     const squeeze=flex(action.squeeze);
@@ -282,17 +313,35 @@ export function createFingers(root,hand,transverse,sign){
         if(pinch&&d.opposition)rotation.slerp(d.opposition[j],pinch);
         if(squeeze){
           const stage=d.thumb ? .57 : d.delay;
-          const amount=smoothstep(squeeze,stage+.035*j,d.thumb?1:.90);
-          rotation.slerp(d.fist[j],amount);
+          // From a pre-curled grip the thenar roll rises into the
+          // radial pads. Finish the IP joints as the thumb settles.
+          const radial=d===index||d===middle;
+          const end=d.thumb?1:.90+(radial&&j ? .10*lead : 0);
+          const travel=smoothstep(squeeze,stage+.035*j,end);
+          const phase=closingPhase[d.key];
+          const amount=travel+phase*travel*(1-travel);
+          // fitFist calibrates absolute local rotations. Blend from the
+          // incoming walk / animation pose, so an already curled hand
+          // does not add a second bend after reaching its fitted contact.
+          rotation.premultiply(d.bones[j].quaternion).slerp(d.fist[j],amount);
+          if(radial&&j===1&&lead){
+            const roll=smoothstep(squeeze,.62,.82)*(1-smoothstep(squeeze,.9,1));
+            rotation.premultiply(abduction.setFromAxisAngle(wrap,-.033*roll*lead));
+          }
           if(d.thumb&&!j){
             const open=smoothstep(squeeze,.2,.53)*(1-smoothstep(squeeze,.57,.97));
             // The relaxed grip may already have cleared the index.
             // Add only the missing excursion of this same thumb axis.
             const extra=Math.max(0,.46*open-spread);
             rotation.premultiply(abduction.setFromAxisAngle(lateral,-extra));
+            // Sweep outside the middle phalanx before seating the
+            // thumb pad on the index. This arc ends at the fitted pose.
+            const rim=smoothstep(squeeze,.52,.78)*(1-smoothstep(squeeze,.81,.996));
+            rotation.premultiply(abduction.setFromAxisAngle(wrap,.16*rim));
           }
         }
-        d.bones[j].quaternion.multiply(rotation);
+        if(squeeze)d.bones[j].quaternion.copy(rotation);
+        else d.bones[j].quaternion.multiply(rotation);
       }
     }
   };
