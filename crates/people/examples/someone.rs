@@ -5,8 +5,8 @@
 //! - `… --clothes`: only these clothes, with the skin that shows out of them, on this person's joints.
 //! - `someone dress <person.glb> <clothes.glb> <out.glb>`: one puts on the other, in place of theirs.
 //!
-//! Whoever has a fault — skin that opens, cloth that goes through a limb, a head that lost its hair — is not written: it is said where. (`--even-so` writes them.)
-use this_3d_people::{design::Design, glb::Form, inspect::Someone, wardrobe};
+//! Whoever was not told what to wear wears something else when that does not hold as they move. Whoever has a fault all the same — skin that opens, cloth that goes through a limb, a head that lost its hair — is not written: it is said where. (`--even-so` writes them.)
+use this_3d_people::{attire::Attire, design::Design, glb::Form, inspect::Someone, wardrobe};
 
 type Bad = Box<dyn std::error::Error>;
 
@@ -63,7 +63,8 @@ fn main() -> Result<(), Bad> {
         return Err("a sheet (or a seed), then a file to write".into());
     };
     let seed = what.parse::<u64>().ok();
-    let d = if let Some(seed) = seed.filter(|_| wears.is_none() && !only_clothes) {
+    let mut dressed = wears.is_some();
+    let mut d = if let Some(seed) = seed.filter(|_| wears.is_none() && !only_clothes) {
         Design::anyone(seed)
     } else {
         let mut sheet: serde_json::Value = match seed {
@@ -77,11 +78,12 @@ fn main() -> Result<(), Bad> {
                 serde_json::from_str(&text(&w)?)?
             };
         }
+        dressed |= sheet.get("wears").is_some();
         let mut d = Design::from_value(&sheet)?;
         d.wears.apart |= only_clothes;
         d
     };
-    let g = &d.genes;
+    let g = d.genes.clone();
     println!(
         "{} of {:.0}, skin {:.2}, hair {:.2}/{:.2}, grey {:.2}",
         if g.sex > 0.0 { "a man" } else { "a woman" },
@@ -95,7 +97,20 @@ fn main() -> Result<(), Bad> {
     let mut f = d.file()?;
     // (A head alone, or what an engine puts together itself, is not looked at here.)
     if d.finish.body && d.form != Form::Portrait && !even_so {
-        sound(&f)?;
+        // (Whoever did not say what they wear wears something else when that does not hold.)
+        for turn in 1u64.. {
+            match sound(&f) {
+                Ok(()) => break,
+                Err(_) if !dressed && turn < 4 => {
+                    let apart = d.wears.apart;
+                    d.wears = Attire::drawn(g.seed ^ (turn << 24));
+                    d.wears.apart = apart;
+                    println!("what they wore does not hold as they move: something else");
+                    f = d.file()?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
     if only_clothes {
         f = wardrobe::clothes(&f)?;

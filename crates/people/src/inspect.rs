@@ -1152,6 +1152,24 @@ impl Someone {
             > 0.4
     }
 
+    /// Whether a ray meets anything of them before it has gone that far.
+    fn meets(p: &[Vec<Vec3>], list: &[(u8, [u32; 3])], from: Vec3, way: Vec3, far: f32) -> bool {
+        list.iter().any(|(k, t)| {
+            let [a, b, c] = t.map(|i| p[usize::from(*k)][i as usize]);
+            let (u, v) = (b - a, c - a);
+            let h = way.cross(v);
+            let det = u.dot(h);
+            if det.abs() < 1e-14 {
+                return false;
+            }
+            let s = from - a;
+            let x = s.dot(h) / det;
+            let q = s.cross(u);
+            let y = way.dot(q) / det;
+            x >= 0.0 && y >= 0.0 && x + y <= 1.0 && (0.0..far).contains(&(v.dot(q) / det))
+        })
+    }
+
     /// Whether one goes from this triangle to that one over their surface without going far: two centimetres and a half, in the pose of the file.
     fn beside(&self, list: &[(u8, [u32; 3])], (a, b): (u32, u32)) -> bool {
         let ((k, a), (q, b)) = (list[a as usize], list[b as usize]);
@@ -1343,6 +1361,8 @@ impl Someone {
                     (false, 1..=4) => 30.0,
                     // (Under an arm that is up, the skin beside an edge that is drawn tight comes over it: that is what flesh does there.)
                     (false, _) if what.2 == Layer::Close => 200.0,
+                    // (And a loose cloth that is only carried by bones does not give way to an elbow as it would: a fingertip of it is not looked at.)
+                    (false, _) if what.0 == Kind::Through && what.2 == Layer::Top => 130.0,
                     (false, _) => 45.0,
                 };
                 if much < least {
@@ -1365,6 +1385,20 @@ impl Someone {
                         _ => 800.0,
                     };
                     if lines < 3 || much < least {
+                        continue;
+                    }
+                    // (And into one whose mouth is wide one sees its far side, past the near one, and behind that there is nothing. One that turned over has what it is worn on behind it.)
+                    let behind = [1, 3, 5, 7, 9]
+                        .iter()
+                        .filter(|n| {
+                            let k = many[many.len() * **n / 10];
+                            let from = right * ((k % w) as f32 + 0.5 + low.x) * size
+                                + up * ((k / w) as f32 + 0.5 + low.y) * size
+                                + eye * (met[k][1].0 - 0.004);
+                            Self::meets(p, &list, from, -eye, 0.06)
+                        })
+                        .count();
+                    if behind < 3 {
                         continue;
                     }
                 }

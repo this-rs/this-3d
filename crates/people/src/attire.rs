@@ -32,7 +32,7 @@ pub const TOPS: [(&str, Top, Weave); 7] = [
         Top {
             ease: 0.13,
             below: 0.105,
-            sleeve: 0.40,
+            sleeve: 0.375,
             wide: 0.045,
         },
         Weave::Jersey,
@@ -41,8 +41,8 @@ pub const TOPS: [(&str, Top, Weave); 7] = [
         "loose t-shirt",
         Top {
             ease: 0.22,
-            below: 0.13,
-            sleeve: 0.48,
+            below: 0.115,
+            sleeve: 0.42,
             wide: 0.10,
         },
         Weave::Jersey,
@@ -789,12 +789,18 @@ pub fn dress(
     // What is in a garment, further from its ends than one sees into it, is not drawn: nothing of it can come out, whatever moves. (An arm is in its sleeve; a hand that hangs beside
     // a hip is in nothing.) What is near an end shows as soon as one moves, the more so the looser it is there: it is drawn, and goes under the cloth further down.
     for (c, _, _) in &garments {
-        let ends: Vec<Vec3> = c
-            .free
-            .iter()
-            .flatten()
-            .map(|i| c.cloth.places[*i as usize])
-            .collect();
+        // (One sees an arm in the end of its sleeve, and a trunk in a collar and over a hem: not a flank in the sleeve that hangs beside it.)
+        let ends: [Vec<Vec3>; 2] = [false, true].map(|sleeve| {
+            c.free
+                .iter()
+                .filter(|l| {
+                    let x: f32 = l.iter().map(|i| c.cloth.places[*i as usize].x).sum();
+                    c.name != "top" || (x.abs() / l.len().max(1) as f32 > 0.12) == sleeve
+                })
+                .flatten()
+                .map(|i| c.cloth.places[*i as usize])
+                .collect()
+        });
         let within = Within::new(c);
         let deep = each(s.places.len(), |i| {
             let p = s.places[i];
@@ -808,7 +814,11 @@ pub fn dress(
                     .fold(f32::MAX, f32::min)
                     .sqrt()
             };
-            near(&ends) > 0.032 + near(&c.cloth.places).min(0.038)
+            let of = Apart::of(&s.follows[i]);
+            let arm = of[1] + of[2];
+            // (A wide sleeve shows more of its arm.)
+            let (end, most) = if arm > 0.6 { (1, 0.075) } else { (0, 0.038) };
+            near(&ends[end]) > 0.032 + near(&c.cloth.places).min(most)
         });
         for (g, d) in gone.iter_mut().zip(deep) {
             *g |= d;

@@ -85,9 +85,13 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   its limbs are, place by place). A limb takes its own girth, because a calf says nothing of a chest: when the ways of the whole body had to give both, trunks were bent to suit ankles. And a trunk has no dent:
   its outline, tape after tape, may not turn more sharply than that of someone of its sex and weight. On six very unlike bodies, chest, waist, seat, thigh, calf and arm are within
   4.5 % of what was drawn. Fat comes from height and waist (relative fat mass, Woolcott and Bergman 2018) and is spread over the skin (Du Bois).
-- **What is under its skin shows** (`atlas`): seventy muscles, tendons and ends of bones, each from where it holds to where it pulls, told once on the ordinary body. Fat fills the
-  hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered. Those that are sheets and not cords —
-  the chest, the belly, the back — are told by their edges, and how gently each goes down (`Plate`); a breast is neither.
+- **What is under its skin shows** (`anatomy`, `atlas`): how high bones, tendons and muscles stand under each of a hundred thousand points of a skin, how thick the flesh is there, and which
+  muscle is met first. None of it is drawn: it was measured on a man whose every bone and muscle was modelled from what he is made of (BodyParts3D: 296 bones and 402 muscles), brought joint by
+  joint, then skin on skin, into the ordinary body. His great wing was missing from him, and was built between his spine, his hips and his arm. Work makes the flesh higher and thicker, not the
+  bones; fat fills the hollows first, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered. A body is one skin: where one muscle
+  ends and the next begins there is a groove, never an edge.
+- **An arm is as long, and as big around, as people's** (`tailor::ALONG`): its bone between its two joints has 0.163 of a height (de Leva 1996: 0.162; BodyParts3D: 0.161), and it is taped at ten
+  places from its shoulder to its wrist, whose ratios are those of four bodies that are none of ours (the mean of the Momentum Human Rig, the man of BodyParts3D, two men of MakeHuman).
 - **A breast is solved for, not drawn** (`breast`). It is a gland and its fat in a bag of skin, held to the chest all around its foot, with next to no stiffness: its weight gives it its shape. A sheet held at
   its edge that bears a liquid has an exact form on an ellipse, and that form has its tip 61 parts from the top for 39 from the fold; women measure 59 to 41 and 60 to 40, and nobody told it that. How wide its foot is, how
   far its tip stands out, how far apart the two are and how far under the notch of the breastbone are fitted on 156 women who were scanned, against how much there is of them. The chest that was solved for loses what it had of
@@ -291,6 +295,9 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 
 - Its clothes are not right on everyone: a little skin still comes through some collars, trousers swell at the hips and pinch at the knees, and shirts have few folds.
 - Cloth does not move by itself: it follows the joints. Its threads are lit, but no light goes through a cloth from behind.
+- The relief of muscles was measured on one man, and mirrored: a woman has less of it, not another. Under an armpit, and between two legs, nothing was measured: the skin is only smooth there. The
+  bones and the muscles themselves are not in a file yet, only what they do to a skin; nor are vessels, nerves and organs.
+- A loose shirt is carried by bones: with an arm bent back, an elbow may come a fingertip through its sleeve. Someone drawn by lot whose clothes do not hold wears others.
 - What its flesh does was learnt on one ordinary body; muscles are told for the shoulder and the arm alone: hips, knees and backs go as that body did, and fat does not sway.
 - An elbow folds as far as people's do (some 145°), and no further: past it its fold goes through itself.
 - Cloth that is loose is not made again as arms go up: past the horizontal, it shows a little of its lining at the armpits.
