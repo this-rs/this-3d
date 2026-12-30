@@ -64,7 +64,8 @@ impl Print {
         assert!(side >= 2 && off.len() == side * side && reach > 0.0);
         let at = |i: usize| (2.0 * (i as f32 + 0.5) / side as f32 - 1.0) * reach;
         let wood = (off.iter().enumerate())
-            .filter(|(_, d)| **d < -GRAZE)
+            // A shallow sample may be deeper than GRAZE once the tree is scaled.
+            .filter(|(_, d)| **d < 0.0)
             .map(|(c, d)| (Vec2::new(at(c % side), at(c / side)), *d))
             .collect();
         Print {
@@ -517,7 +518,10 @@ impl<'a> Ground<'a> {
         }
         let into = |x: (u32, u8), s: Stem, f: &Form, y: (u32, u8), ry: f32, at_y: Vec2| {
             let turn = Vec2::from_angle(self.angle(x.0, x.1));
-            f.print.wood.iter().any(|(w, _)| {
+            f.print.wood.iter().any(|(w, depth)| {
+                if depth * s.scale >= -GRAZE {
+                    return false;
+                }
                 let p = s.at + turn.rotate(*w * s.scale);
                 p.distance(at_y) < 1.42 * ry && self.off(y.0, y.1, p) < -GRAZE
             })
@@ -587,6 +591,8 @@ impl<'a> Ground<'a> {
         }
         own.sort_unstable();
         self.read(Key::Ways);
+        // The site seed sets the angle of every turn tested by clash.
+        self.read(Key::Site);
         // What stands already near them, from other pieces of land.
         let mut standing = vec![];
         for &id in &own {
@@ -1148,6 +1154,75 @@ mod tests {
         assert!(turned_worth > one_worth && turned > one);
     }
 
+    /// The same two grown beeches, with their distance scaled with them.
+    /// Check every sample of both charts, independently of the wood index.
+    #[test]
+    fn roots_are_allowed_to_graze_by_a_distance_in_world_metres() {
+        let print = &forms()[1].print;
+        let at = |i: usize| (2.0 * (i as f32 + 0.5) / print.side as f32 - 1.0) * print.reach;
+        for (gap, scale, clash) in [
+            (2.97, 1.0, false),
+            (2.97, 1.15, true),
+            (2.87, 1.0, true),
+            (2.87, 0.75, false),
+        ] {
+            let stems = [0.0, gap].map(|x| Stem {
+                at: Vec2::X * x * scale,
+                form: 1,
+                scale,
+                worth: 1,
+            });
+            let g = Ground::new(forms(), stems.to_vec(), site(5));
+            let into = |id: u32| {
+                let turn = Vec2::from_angle(g.angle(id, 0));
+                print.off.iter().enumerate().any(|(i, depth)| {
+                    let local = Vec2::new(at(i % print.side), at(i / print.side));
+                    let p = stems[id as usize].at + turn.rotate(local * scale);
+                    depth * scale < -GRAZE && g.off(1 - id, 0, p) < -GRAZE
+                })
+            };
+            assert_eq!(into(0) || into(1), clash, "scan at {gap}, {scale}");
+            assert_eq!(g.clash((0, 0), (1, 0)), clash, "index at {gap}, {scale}");
+        }
+    }
+
+    /// Two beeches 2.5 m apart. Changing only the seed turns their roots apart.
+    /// The old stand still fits, but now both trees can stand.
+    #[test]
+    fn a_new_seed_can_make_room_for_another_stem() {
+        let beech = Stem {
+            at: Vec2::new(4.0, 4.0),
+            form: 1,
+            scale: 1.0,
+            worth: 2,
+        };
+        let stems = vec![
+            beech,
+            Stem {
+                at: beech.at + Vec2::X * 2.5,
+                worth: 1,
+                ..beech
+            },
+        ];
+        let mut kept = Ground::new(forms(), stems.clone(), site(5));
+        kept.ways = 1;
+        kept.pass(limits()).unwrap();
+        assert_eq!(kept.standing(), [(0, 0)]);
+
+        kept.set_site(site(2));
+        let after = kept.pass(limits()).unwrap();
+        let mut fresh = Ground::new(forms(), stems, site(2));
+        fresh.ways = 1;
+        fresh.pass(limits()).unwrap();
+        assert_eq!(fresh.standing(), [(0, 0), (1, 0)]);
+        assert_eq!(kept.standing(), fresh.standing());
+        for id in 0..2 {
+            assert_eq!(kept.things(id), fresh.things(id));
+        }
+        assert_eq!(after.again, 0);
+        assert_eq!(kept.pass(limits()).unwrap().again, after.asked);
+    }
+
     /// After every change, what is given back from receipts and what is asked again is the very ground that asking all of it again gives; and what is not
     /// near the change is given back.
     #[test]
@@ -1267,6 +1342,7 @@ mod tests {
             let b = bin_of(g.stem(id).unwrap().at);
             let land = Part::Land(b.0.div_euclid(LAND), b.1.div_euclid(LAND));
             let seen = &g.receipt(land).unwrap().seen;
+            assert!(seen.contains_key(&Key::Site));
             assert!(seen.contains_key(&Key::Ways) && seen.contains_key(&Key::Bin(b.0, b.1)));
         }
     }
