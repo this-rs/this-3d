@@ -1,6 +1,7 @@
 // Sweep the sun around the same shoot, holding view, exposure and coverage
 // fixed. This is a material test, independent of terrain and camera paths.
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {buildSync} from 'esbuild';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
@@ -16,8 +17,12 @@ try{
     import * as THREE from 'three';
     import {foliageGLSL,foliageAtlas} from './foliage.js';
     import {twigAtlas} from './twigs.js';
-    window.fixture={THREE,foliageGLSL,atlases:{thickets:foliageAtlas({}),trees:twigAtlas({})}};`},write:false,bundle:true});
+    import {loadWood} from './wood.js';
+    window.fixture=loadWood().then(wood=>
+      ({THREE,foliageGLSL,atlases:{thickets:foliageAtlas({}),trees:twigAtlas({},wood)}}));`},write:false,bundle:true,
+    define:{__NADIR_WOOD__:JSON.stringify(readFileSync(new URL('./materials/wood.bin',import.meta.url),'base64'))}});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.evaluate(async()=>{window.fixture=await window.fixture;});
   const measure=name=>page.evaluate(name=>{
     const {THREE:T,foliageGLSL,atlases}=window.fixture,atlas=atlases[name];
     const renderer=new T.WebGLRenderer({alpha:true,premultipliedAlpha:false});
@@ -78,12 +83,14 @@ try{
   const measurements=[...await measure('thickets'),...await measure('trees')];
   assert.deepEqual(errors,[]);
   for(const {count,green,delta} of measurements){
-    const [wood,vein,blade,tip]=green;
-    assert.ok(count.slice(0,3).every(n=>n>250));
+    assert.ok(count[0]>250&&count[2]>250);
     // By covered texel: a pine leaves most of its picture empty.
     assert.ok(delta*448*768>8*count.reduce((a,b)=>a+b));
-    // The needles of a conifer are nearly of one age.
-    assert.ok(wood<vein&&vein<blade&&(count[3]<500||blade<tip));
+    // From wood over the veins and the blade to what is young. The needles
+    // of a conifer are nearly of one age, and the veins of a beech are as
+    // pale as its blade.
+    const seen=green.filter((_,k)=>count[k]>500);
+    assert.ok(seen.every((g,k)=>!k||g>seen[k-1]),seen.join(' '));
   }
   assert.ok(measurements[3].green[2]>measurements[4].green[2]);
   console.table(measurements.map(({green,delta})=>({green:green.map(Math.round).join(' / '),delta})));

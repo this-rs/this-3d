@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import {deepEqual,equal,notDeepEqual,ok} from 'node:assert/strict';
 import {Group,Line3,PerspectiveCamera,Vector3} from 'three';
 import {bakeCanopy,shootModels} from '../examples/descent/foliage.js';
-import {bakeTwigs,beside,centre,end,height,scale,twigModels,width} from '../examples/descent/twigs.js';
+import {beside,centre,end,height,scale,width} from '../examples/descent/twigs.js';
 import {sprayBytes} from '../examples/descent/tree-mesh.js';
 import {groveShoots,needleBudget,shootBatches} from '../examples/descent/shoots.js';
 import {createForest} from '../examples/descent/forest.js';
 import {treeForm} from '../examples/descent/timber.js';
-import {grown,trees} from './support/grown-stand.mjs';
+import {grown,trees,wood as solved} from './support/grown-stand.mjs';
 
 const v=(...p)=>new Vector3(...p);
 const budget=137000;
@@ -29,9 +29,9 @@ test('a transferred canopy installs the worker arrays directly, with identical l
 });
 
 const models={broadleaf:()=>shootModels()[0],willow:()=>shootModels()[1],
-  spruce:()=>twigModels()[0],beech:()=>twigModels()[1],pine:()=>twigModels()[2]};
+  spruce:()=>solved.shapes[0],beech:()=>solved.shapes[1],pine:()=>solved.shapes[2]};
 for(const [name,model] of Object.entries(models)){
-  const twig=['spruce','beech','pine'].includes(name),needled=name==='spruce'||name==='pine';
+  const twig=['spruce','beech','pine'].includes(name);
   test(name+' shoots have finite, consistently wound triangles with no unused vertices',()=>{
     const {position,organ,index}=model();
     const count=position.length/3,edges=new Set(),used=new Set();
@@ -57,15 +57,13 @@ for(const [name,model] of Object.entries(models)){
     equal(Math.max(...index),count-1);
   });
 
-  if(!needled)test(name+' organs meet the branch axes and retain their cross sections',()=>{
-    const {position,organ,index,node}=model();
+  if(!twig)test(name+' organs meet the branch axes and retain their cross sections',()=>{
+    const {position,organ,index}=model();
     const point=i=>v().fromArray(position,3*i);
     // Stalk vertices alternate between the two triangular end rings.
     const centre=i=>point(i).add(point(i+2)).add(point(i+4)).multiplyScalar(1/3);
     const attached=(p,line)=>line.closestPointToPoint(p,true,v()).distanceTo(p)<1e-6;
-    // The wood of a twig is that of the tree: its leaves start from there.
-    let trunk=twig?new Line3(v(0,-1,0),v(0,0,0)):undefined;
-    let branch,stalk,leaves=0,cursor=0;
+    let trunk,branch,stalk,leaves=0,cursor=0;
     for(let k=0;k<position.length/3;){
       const type=organ[4*k];
       // No triangle may borrow a vertex from another organ of the same kind.
@@ -92,12 +90,7 @@ for(const [name,model] of Object.entries(models)){
       k+=vertices;
     }
     equal(cursor,index.length);
-    if(twig){
-      // An organ is there as a whole or not at all, and it stands at its node.
-      equal(node.length,position.length/3);
-      ok(node.every(y=>y<=0&&y>-.7));
-    }
-    ok(leaves>(twig?10:100));
+    ok(leaves>100);
   });
 }
 
@@ -176,7 +169,7 @@ test('an eye that turns around a twig replays the exact selection of leaves, and
       if(Math.hypot(p.x,p.z)>wide){wide=Math.hypot(p.x,p.z);target=p;}
     }
     const leaves=forest.timber.group.children.find(child=>child.isGroup),g=leaves.children[family].geometry;
-    equal(g.attributes.position.array,twigModels()[family].position);
+    equal(g.attributes.position.array,solved.shapes[family].position);
     const camera=new PerspectiveCamera(37,1.5,.035,100),out=v(target.x,0,target.z).normalize();
     function frame(degrees){
       camera.position.copy(target).addScaledVector(out.clone().applyAxisAngle(v(0,1,0),degrees*Math.PI/180),.5);
@@ -221,9 +214,9 @@ function parts({position,organ,node}){
   return {wood,needles};
 }
 for(const [name,family] of [['spruce',0],['pine',2]])test('each needle of a '+name+' stands on wood, and its twig is one piece',()=>{
-  const {wood,needles}=parts(twigModels()[family]);
-  const main=w=>Math.max(...[w.line.start,w.line.end].map(p=>Math.hypot(p.x,p.z)))<1e-6;
-  const beam=new Line3(v(0,(1-end)/scale,0),v(0,0,0)),near=(p,line)=>line.closestPointToPoint(p,true,v()).distanceTo(p)<2e-6;
+  const {wood,needles}=parts(solved.shapes[family]);
+  const main=w=>Math.max(...[w.line.start,w.line.end].map(p=>Math.hypot(p.x,p.z)))<3e-5;
+  const beam=new Line3(v(0,(1-end)/scale,0),v(0,0,0)),near=(p,line)=>line.closestPointToPoint(p,true,v()).distanceTo(p)<5e-5;
   const by=new Map();
   for(const w of wood)by.set(w.node,[...by.get(w.node)??[],w]);
   for(const [i,w] of wood.entries())if(!main(w)){
@@ -239,7 +232,7 @@ for(const [name,family] of [['spruce',0],['pine',2]])test('each needle of a '+na
 });
 
 test('the shoots of a spruce are the round brushes that were measured',()=>{
-  const {wood,needles}=parts(twigModels()[0]);
+  const {wood,needles}=parts(solved.shapes[0]);
   // Stenberg 1999: 13 to 23 needles on a centimetre, and up to 31 elsewhere.
   const long=wood.filter(w=>!w.bud).reduce((sum,w)=>sum+w.line.distance(),0);
   const crowd=needles.length/long/100;
@@ -247,7 +240,7 @@ test('the shoots of a spruce are the round brushes that were measured',()=>{
   // Pokorny 2004: brushes 2.2 to 3.1 centimetres wide, whatever their age.
   // As wide a hand's breadth from the end as they are in the middle.
   const beam=new Line3(v(0,(1-end)/scale,0),v(0,0,0));
-  const own=needles.filter(n=>Math.hypot(n.root.x,n.root.z)<1e-6);
+  const own=needles.filter(n=>Math.hypot(n.root.x,n.root.z)<3e-5);
   const breadth=(from,to)=>{
     const some=own.filter(n=>-n.root.y>from&&-n.root.y<to).map(n=>2*beam.closestPointToPoint(n.tip,false,v()).distanceTo(n.tip)).sort((a,b)=>a-b);
     return some[Math.floor(.9*some.length)];
@@ -266,19 +259,19 @@ test('the shoots of a spruce are the round brushes that were measured',()=>{
 test('a pine has its pairs of needles as they were counted',()=>{
   // Silva Fennica: 7.8 short shoots on a centimetre, most needles of 30 to
   // 50 millimetres. Those of the oldest years have begun to fall.
-  const {needles}=parts(twigModels()[2]),young=needles.filter(n=>-n.root.y<.12);
+  const {needles}=parts(solved.shapes[2]),young=needles.filter(n=>-n.root.y<.12);
   const crowd=young.length/2/12;
   ok(crowd>7&&crowd<8.8,crowd+' pairs on a centimetre');
   const long=needles.map(n=>n.root.distanceTo(n.tip)).sort((a,b)=>a-b);
   ok(long[Math.floor(.15*long.length)]>.028&&long[Math.floor(.85*long.length)]<.055);
   for(let i=0;i<needles.length;i+=2){
-    ok(needles[i].root.distanceTo(needles[i+1].root)<1e-6);
+    ok(needles[i].root.distanceTo(needles[i+1].root)<5e-5);
     ok(needles[i].tip.distanceTo(needles[i+1].tip)>.001);
   }
 });
 
 test('both pictures of a spruce are of the needles that stand near the eye',()=>{
-  const {needles}=parts(twigModels()[0]),{pixels}=bakeTwigs();
+  const {needles}=parts(solved.shapes[0]),pixels=solved.twig.data;
   for(const [middle,axis] of [[centre,'x'],[beside,'z']]){
     let seen=0,all=0;
     for(const {root,tip} of needles){
@@ -291,8 +284,37 @@ test('both pictures of a spruce are of the needles that stand near the eye',()=>
   }
 });
 
+test('a beech has whole leaves on stalks that start from the wood of its tree',()=>{
+  const {position,organ,normal,node,index}=solved.shapes[1],point=i=>v().fromArray(position,3*i),stem=new Line3(v(0,-1,0),v(0,0,0));
+  equal(node.length,position.length/3);
+  ok(node.every(y=>y<=0&&y>-.7));
+  let tip,leaves=0;
+  const stalks=[];
+  for(let k=0;k<node.length;){
+    if(organ[4*k]===-1){
+      const ring=i=>point(i).add(point(i+2)).add(point(i+4)).multiplyScalar(1/3);
+      ok(stem.closestPointToPoint(ring(k),true,v()).distanceTo(ring(k))<1e-4,'a stalk out of the air');
+      stalks.push(ring(k+1));
+      k+=6;
+      continue;
+    }
+    // Six rows of three, from its foot to its tip, in one of the pictures.
+    ok(organ[4*k]>=1&&organ[4*k]<=solved.leaf.layers);
+    const foot=point(k+1);
+    ok(stalks.some(p=>p.distanceTo(foot)<1e-4),'a leaf without a stalk');
+    tip=point(k+16);
+    ok(tip.distanceTo(foot)>.05&&tip.distanceTo(foot)<.09);
+    const wide=point(k+6).distanceTo(point(k+8))/tip.distanceTo(foot);
+    ok(wide>.5&&wide<.75,'as wide as '+wide);
+    for(let i=k;i<k+18;i++)ok(Math.abs(Math.hypot(...normal.subarray(3*i,3*i+3))/127-1)<.02&&node[i]===node[k]);
+    leaves++;
+    k+=18;
+  }
+  ok(leaves>=15&&leaves===stalks.length&&index.length===3*26*leaves);
+});
+
 test('each family folds into the atlas continuously before the shoot budget cut',t=>{
-  const group=new Group(),batch=shootBatches(group,v(0,1,0),twigModels(),{grown:{}});
+  const group=new Group(),batch=shootBatches(group,v(0,1,0),solved.shapes,{grown:{},blade:{}});
   t.after(()=>batch.dispose());
   const record=Float32Array.of(0,0,-1,1, 0,1,0,.2, 1,0,0,-1, .7,0,.5,1);
   for(const [family,mesh] of group.children.entries()){

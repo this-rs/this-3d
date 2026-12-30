@@ -23,5 +23,6 @@ in the scanned surface. The renderer generates clean crystal slopes,
 height and roughness in `snowTexels()` instead. Wind shapes the larger
 drifts, and only ground contacts add footprints.
 
-`trees.bin` is not a scan. `crates/flora` grows it from this repository alone
-([how](../../../../docs/trees.md)), and its tests compare the two.
+`trees.bin` and `wood.bin` are not scans. `crates/flora` works them out from this
+repository alone ([how](../../../../docs/trees.md)), and its tests compare the two:
+`cargo run --release -p this-3d-flora --example pack -- web/examples/descent`.

@@ -64,6 +64,7 @@ pub struct Species {
     pub turns: f32,
     /// How much of what its joints ask for it gives way to: see [`Tree::settle`].
     pub joints: f32,
+    pub roots: crate::root::Habit,
 }
 
 /// What stands around: what others leave of the sky.

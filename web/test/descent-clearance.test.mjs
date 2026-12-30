@@ -31,7 +31,7 @@ test('branch masks match the unpruned filter on a crowded tilted stand',()=>{
     mask?.forEach((word,i)=>words.writeUInt32LE(word,4+4*i));
     hash.update(words);
   }
-  equal(hash.digest('hex'),'3fed6ce58412dc2e19d76dad963e416cbdc58fa6f16de50847a0ea4cc90b188c');
+  equal(hash.digest('hex'),'a88165a41afb4610e5689fea127022b7d462cf4f664bb4982e62dfe29271bd3b');
   // Reusing a shorter scratch list after a dense one must not leak rods.
   for(let j=count-1;j>=0;j--)deepEqual(cut(stand,16*j,form(16*j)),masks[j]);
 });

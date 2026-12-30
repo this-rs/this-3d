@@ -112,10 +112,10 @@ export function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak})
   }
   // How far a place is from their bark, as `gap` of a ground plan.
   function gap(x,z,least=1,into){
-    visit(x,z,2+least,k=>{
+    visit(x,z,3.5+least,k=>{
       const dx=x-all[k],dz=z-all[k+2],d=Math.hypot(dx,dz);
-      if(d>2+least)return;
-      const foot=footOf(records.get(k)??stem(k)),free=d-foot.side(dx,dz);
+      if(d>3.5+least)return;
+      const foot=footOf(records.get(k)??stem(k)),free=foot.off(dx,dz);
       if(free<least){least=free;if(into)into.solid=foot;}
     });
     return least;

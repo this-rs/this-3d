@@ -1,5 +1,7 @@
 import {scale,width,height,centre,beside,end,rise,hang,spread} from './twigs.js';
-import {flare,lobe} from './ground-plan.js';
+import {plans} from './ground-plan.js';
+import {girth,loadWood} from './wood.js';
+import {stem} from './trunk.js';
 import * as THREE from 'three';
 
 // The trees that crates/flora has grown (its `pack` example writes
@@ -37,7 +39,13 @@ export async function loadTrees(){
   const bytes=embedded
     ? Uint8Array.from(atob(embedded),c=>c.charCodeAt(0)).buffer
     : await (await fetch('./materials/trees.bin')).arrayBuffer();
-  return grown=readTrees(bytes);
+  return grown=dress(readTrees(bytes),await loadWood());
+}
+// Each tree with its foot.
+export function dress(trees,wood){
+  const {feet}=wood;
+  trees.forEach((tree,k)=>Object.assign(tree,{form:k,foot:feet[k]}));
+  return Object.assign(trees,{wood});
 }
 
 // A tree's box, how tall it is, how far under the ground its places
@@ -69,7 +77,7 @@ class Builder{
     }
     this.room=room;
   }
-  vertex(foot,rank,x,y,z,kind,u,v,thickness,light,at){
+  vertex(foot,rank,x,y,z,kind,u,v,light,at){
     if(this.count===this.room)this.grow(2*this.room);
     const i=4*this.count,{local,leaf}=this;
     this.part[2*this.count++]=this.axis;
@@ -79,7 +87,9 @@ class Builder{
     // Along the wood, metres from a metre under the ground on, in two bytes.
     // Along a twig, a share of its drawing.
     const run=Math.round(Math.min(1,Math.max(0,kind?(v+1)/40:v))*65535);
-    leaf[i]=255*u;leaf[i+1]=run>>8;leaf[i+2]=thickness;leaf[i+3]=run&255;
+    // So is how far around it is.
+    const wide=Math.round(Math.min(1,Math.max(0,u))*65535);
+    leaf[i]=wide>>8;leaf[i+1]=run>>8;leaf[i+2]=wide&255;leaf[i+3]=run&255;
     for(let k=0;k<4;k++){this.beam[i+k]=light[at+k];this.glow[i+k]=light[at+4+k];}
   }
   faces(...corners){
@@ -121,7 +131,7 @@ export function restoreTree(data){
 
 // A branch has no corners. Two more rings between those of each shoot,
 // on the curve through all of them.
-function curve(rings,first){
+export function curve(rings,first){
   const out=rings.slice(0,first);
   for(let i=first;i<rings.length;i++){
     const b=rings[i],c=rings[i+1];
@@ -166,7 +176,9 @@ export function places(tree){
 function off(p,a,b){
   const x=b.p.x-a.p.x,y=b.p.y-a.p.y,z=b.p.z-a.p.z;
   const t=Math.min(1,Math.max(0,((p.x-a.p.x)*x+(p.y-a.p.y)*y+(p.z-a.p.z)*z)/Math.max(1e-9,x*x+y*y+z*z)));
-  return Math.hypot(p.x-a.p.x-t*x,p.y-a.p.y-t*y,p.z-a.p.z-t*z)-a.r-t*(b.r-a.r);
+  const u=p.x-a.p.x-t*x,v=p.y-a.p.y-t*y,w=p.z-a.p.z-t*z,r=a.r+t*(b.r-a.r);
+  // A stem is not as thick on every side.
+  return Math.hypot(u,v,w)-(a.tree?r*girth(a.tree,Math.atan2(-w,u),p.y):r);
 }
 const outside=(p,line)=>{
   let d=Infinity;
@@ -263,7 +275,7 @@ function join(line,bearer){
     };
     ring.run=run;
     // There the bark is still that of the bearer, and goes with it.
-    if(wide>1.5)ring.bark=(p,girth,from)=>{
+    if(wide>1.5)ring.bark=(p,from)=>{
       let a=host[0],b=host[1],best=Infinity;
       for(let i=1;i<host.length;i++){
         const d=off(p,host[i-1],host[i]);
@@ -272,7 +284,10 @@ function join(line,bearer){
       const x=q.subVectors(b.p,a.p),t=Math.min(1,Math.max(0,from.subVectors(p,a.p).dot(x)/Math.max(1e-9,x.lengthSq())));
       from.addScaledVector(x,-t);
       const round=2*Math.PI,more=(turn(from,a)-middle)/round;
-      return [(1+middle/round+more-Math.round(more))*girth/16,a.run+t*(b.run-a.run)];
+      const share=1+middle/round+more-Math.round(more),y=a.run+t*(b.run-a.run);
+      if(!a.tree)return [share*bearer.girth/16,y*bearer.scale];
+      const [u,v]=stem(a.tree).at(share,p.y);
+      return [u/16,v];
     };
     return ring;
   });
@@ -286,6 +301,28 @@ function square(d,side){
   if(side.lengthSq()<1e-6)side.set(1,0,0);
   return side.normalize();
 }
+
+// The rings of a trunk from its foot on, for a tree that is far away: its
+// own surface, that one sees from nearer by, is made in trunk.js. The wind
+// asks for more wood at a foot, all around: crates/flora says the same.
+export const flares=(y,thick)=>1+.22*Math.exp(-Math.max(0,y)/(1.2*thick));
+function footing(rings,tree){
+  const {thick}=tree.foot;
+  const at=y=>{
+    let i=1;
+    while(i<rings.length-1&&rings[i].p.y<y)i++;
+    const a=rings[i-1],b=rings[i],t=(y-a.p.y)/Math.max(1e-3,b.p.y-a.p.y);
+    return {p:a.p.clone().lerp(b.p,t),r:(a.r+(b.r-a.r)*Math.max(0,t))*flares(y,thick),o:rings[0].o,d:a.d.clone(),run:y,
+      flare:Math.exp(-Math.max(0,y)/(.55*thick))};
+  };
+  const first=[-.95*under*tree.size,-.12,.02,.5*thick,1.2*thick,2.4*thick].map(at);
+  const from=first.at(-1).p.y+.3*thick;
+  return [...first,...rings.filter(ring=>ring.p.y>from).map(ring=>({...ring,r:ring.r*flares(ring.p.y,thick),run:ring.p.y}))];
+}
+const rim=(tree,a)=>{
+  const {rim,thick}=plans[tree.form],k=(1-a/(2*Math.PI))*rim.length,i=Math.floor(k),t=k-i;
+  return (rim[i%rim.length]*(1-t)+rim[(i+1)%rim.length]*t)/thick;
+};
 
 // The wood and the leaves of a tree, as they are drawn at one of the
 // `levels`. It can be made a little at a time.
@@ -315,12 +352,10 @@ function* build(tree,{share,fold,least,round,smooth}){
       const {p,r,o}=line[i];
       if(i<many-1)dir.subVectors(line[i+1].p,p).normalize();
       if(i)run+=p.distanceTo(line[i-1].p);
-      // The foot of a trunk opens into its roots.
-      if(trunk&&i===0)for(const y of [-.95*under*tree.size,-.12,.02,.16,.34,.62])
-        rings.push({p:p.clone().addScaledVector(dir,y),r,o,d:dir.clone(),run:y,flare:flare(y,r)});
-      else rings.push({p:p.clone(),r,o,d:dir.clone(),run,flare:0});
+      rings.push({p:p.clone(),r,o,d:dir.clone(),run,flare:0});
     }
-    if(smooth&&many>2)curve(rings,trunk?5:0);
+    if(smooth&&many>2)curve(rings,0);
+    if(trunk)rings=footing(rings,tree).map(ring=>({...ring,tree}));
     drawn[axis]=rings;
     for(const ring of rings)ring.side=square(ring.d,side).clone();
     const joint=!trunk&&fold&&base>(smooth?.009:.03)&&bearer?.length>1?join(rings,bearer):null;
@@ -330,21 +365,28 @@ function* build(tree,{share,fold,least,round,smooth}){
     if(last.r>.01&&many>1)for(const t of [.55,.9,1])
       rings.push({...last,p:last.p.clone().addScaledVector(dir,t*last.r),r:last.r*Math.sqrt(Math.max(.0025,1-t*t)),run:last.run+t*last.r});
     const around=Math.max(1,Math.round(base*2*Math.PI/.55));
-    drawn[axis].girth=around;
-    for(const ring of rings){
+    // The bark of a thin branch is as much finer. That of a trunk is as
+    // it was solved.
+    const scale=trunk?1:Math.min(4,around*.55/(base*2*Math.PI));
+    Object.assign(drawn[axis],{girth:around,scale});
+    // Where the bark of the bearer ends and its own begins there are two
+    // rings in one place, one of each.
+    const twice=rings.flatMap((ring,k)=>ring.bark&&!rings[k+1]?.bark?[[ring,ring.bark],[ring,null,true]]:[[ring,ring.bark]]);
+    for(const [ring,bark,apart] of twice){
+      if(apart)previous=-1;
       up.crossVectors(ring.d,square(ring.d,side.copy(ring.side)));
       const k=b.count,share=v=>[(v.x/tree.size+.5)*65535,(v.y/tree.size+under)*65535,(v.z/tree.size+.5)*65535];
       const foot=share(ring.p);
       for(let i=0;i<=sides;i++){
         const a=2*Math.PI*i/sides,c=Math.cos(a),s=Math.sin(a);
-        const r=ring.r*(1+ring.flare*lobe(a,tree.height)),kind=trunk?2:1,u=i/sides*around/16,thickness=255*Math.min(1,ring.r/.25);
+        const r=ring.r*(ring.flare?1+ring.flare*(rim(tree,a)-1):1),kind=trunk?2:1,u=i/sides*around/16;
         n.copy(side).multiplyScalar(c).addScaledVector(up,s);
         if(ring.on){
           p.copy(ring.p).addScaledVector(n,r*ring.wide);
           ring.on(p,n);
-          const [x,y]=ring.bark?.(p,bearer.girth,from)??[u,ring.run];
-          b.vertex(share(p.addScaledVector(n,-r)),0,n.x*r,n.y*r,n.z*r,kind,x,y,thickness,tree.point,ring.o+8);
-        }else b.vertex(foot,0,n.x*r,n.y*r,n.z*r,kind,u,ring.run,thickness,tree.point,ring.o+8);
+          const [x,y]=bark?bark(p,from):[u,ring.run*scale];
+          b.vertex(share(p.addScaledVector(n,-r)),0,n.x*r,n.y*r,n.z*r,kind,x,y,tree.point,ring.o+8);
+        }else b.vertex(foot,0,n.x*r,n.y*r,n.z*r,kind,u,ring.run*scale,tree.point,ring.o+8);
         if(previous>=0&&i<sides)b.faces(previous+i,previous+i+1,k+i,previous+i+1,k+i+1,k+i);
       }
       previous=k;
@@ -376,7 +418,7 @@ function* build(tree,{share,fold,least,round,smooth}){
     for(const [t,r] of [[0,.0017],[1,beyond?.0015:.0007]])for(let i=0;i<=around;i++){
       const a=2*Math.PI*i/(around>1?3:2),c=Math.cos(a)*r,n=Math.sin(a)*r;
       b.vertex(foot,0,dir.x*l*t+side.x*c+up.x*n,dir.y*l*t+side.y*c+up.y*n,dir.z*l*t+side.z*c+up.z*n,
-        1,i/48,l*t,3,tree.spray,o+16);
+        1,i/48,l*t,tree.spray,o+16);
     }
     for(let i=0,m=around+1;i<around;i++)b.faces(k+i,k+i+1,k+i+m,k+i+1,k+i+m+1,k+i+m);
   });
@@ -392,7 +434,7 @@ function* build(tree,{share,fold,least,round,smooth}){
         const step=flank?0:rise[family]*w*Math.abs(u)*(fold?1:.6);
         const t=far?beyond?l+step:l+ahead:from+step,radial=wide*u,drop=flank?0:-hang[family]*Math.abs(radial);
         b.vertex(foot,rank,dir.x*t+across.x*radial+off.x*drop,dir.y*t+across.y*radial+off.y*drop,dir.z*t+across.z*radial+off.z*drop,
-          0,((flank?beside:centre)+radial*scale)/width,(end-(beyond+l-t)*scale)/height,0,tree.spray,o+16);
+          0,((flank?beside:centre)+radial*scale)/width,(end-(beyond+l-t)*scale)/height,tree.spray,o+16);
       }
       if(bent)b.faces(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);
       else b.faces(k,k+1,k+2,k+1,k+3,k+2);

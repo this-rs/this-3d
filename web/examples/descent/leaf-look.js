@@ -30,11 +30,29 @@ export const tonesGLSL=/* glsl */`
   float needleDepth(float family,float tissue,float wood){
     return isBeech(family)?1.:mix(mix(.42,1.20,smoothstep(.17,.47,tissue)),1.,wood);
   }
-  // A pine sheds the bark of its upper stem, and is orange there.
-  void woodTones(float family,float up,out vec3 dark,out vec3 pale){
-    dark=isBeech(family)?vec3(.030,.032,.024):vec3(.042,.032,.025);
-    pale=isBeech(family)?vec3(.112,.107,.090):vec3(.118,.092,.070);
-    if(family>1.5)pale=mix(pale,vec3(.27,.135,.066),smoothstep(.30,.62,up));
+  // Bark that has just come to light, and what the weather and lichens
+  // have made of the old. A pine sheds that of its upper stem, and is
+  // orange there.
+  void woodTones(float family,float up,out vec3 fresh,out vec3 old){
+    fresh=isBeech(family)?vec3(.050,.053,.042):vec3(.105,.056,.034);
+    old=isBeech(family)?vec3(.126,.129,.111):vec3(.135,.118,.100);
+    if(family>1.5){
+      float high=smoothstep(.26,.58,up);
+      fresh=mix(vec3(.205,.092,.044),vec3(.30,.135,.055),high);
+      old=mix(vec3(.128,.102,.084),vec3(.235,.125,.062),high);
+    }
+  }
+`;
+
+// What has come down from the trees, for its tone: wet and dark, then
+// copper, then dry and pale; and moss, `kind` 2. The same as in crates/flora/src/litter.rs.
+export const fallenGLSL=/* glsl */`
+  vec3 fallenColour(float kind,float tone){
+    if(kind>1.5)return tone<.5?mix(vec3(.014,.017,.007),vec3(.062,.088,.018),2.*tone):mix(vec3(.062,.088,.018),vec3(.175,.205,.045),2.*tone-1.);
+    vec3 wet=mix(vec3(.040,.030,.022),vec3(.038,.028,.021),kind);
+    vec3 copper=mix(vec3(.180,.112,.062),vec3(.165,.100,.058),kind);
+    vec3 dry=mix(vec3(.375,.278,.180),vec3(.300,.205,.125),kind);
+    return tone<.5?mix(wet,copper,2.*tone):mix(copper,dry,2.*tone-1.);
   }
 `;
 
