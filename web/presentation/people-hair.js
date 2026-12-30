@@ -136,20 +136,19 @@ void main(){
     vec4 knot=readKnot(k);
     vec4 p=sampleCurve(k,knot);
     vec4 before=sampleCurve(k-1,readKnot(k-1)),after=sampleCurve(k+1,readKnot(k+1));
+    // Sample one cubic B-spline at knots and half-knots. Reflect missing
+    // controls for interpolating endpoints. A shifted derivative at the
+    // half-knots makes the specular streak zigzag on an otherwise smooth curl.
+    if(k==0)before.xyz=2.*p.xyz-after.xyz;
+    if(k==nodes-1)after.xyz=2.*p.xyz-before.xyz;
     vec3 d=after.xyz-before.xyz;
-    // Reuse the tangent samples to soften polygonal bends on loose lengths.
-    // Never move the follicle or the end, or pull tight curls into the scalp.
-    exposure=dot(vec3(before.w,p.w,after.w),vec3(.18,.64,.18));
-    // The thin veil uses a fixed cubic spline at knots and half-knots.
-    // Preserve the follicle and the tip.
     if(gl_VertexID%4>=2){
       vec4 next=sampleCurve(k+2,readKnot(k+2));
-      d=next.xyz-before.xyz+5.*d;
+      if(k==nodes-2)next.xyz=2.*after.xyz-p.xyz;
+      d=next.xyz-before.xyz+5.*(after.xyz-p.xyz);
       p=(before+23.*(p+after)+next)/48.;
-      exposure=p.w;
-    }else if(k>0&&k<nodes-1){
-      p.xyz+=(before.xyz+after.xyz-2.*p.xyz)/6.;
-    }
+    }else p=(before+4.*p+after)/6.;
+    exposure=p.w;
   #else
     // The authored guide can span 20 mm per edge. A piecewise linear
     // strip makes an isolated strand read as wire. Sample the *draped*
@@ -193,8 +192,11 @@ void main(){
   vec2 seed=fract((float(HAIR_ID)+.5)*vec2(.618034,.414214));
   float weight=1.;
   #if !defined(PEOPLE_HAIR_DEPTH) && !defined(PEOPLE_WISP) && !defined(PEOPLE_CORE)
-    float share=split*(1.-smoothstep(1.7,4.,curve));
-    weight=1.-share;
+    // The two fibres rejoin at different distances. Redistribute the
+    // projected width along the guide so the ends leave no bright band.
+    vec2 reach=2.65+1.35*seed;
+    vec2 share=.5*split*(1.-smoothstep(.42*reach,reach,vec2(curve)));
+    weight=1.-share.x-share.y;
     if(lane!=0){
       float hand=lane==1?-1.:1.;
       seed=fract(seed+hand*vec2(.3703,.2871));
@@ -204,14 +206,23 @@ void main(){
       vec3 n=p.xyz-skull;
       vec3 across=cross(n,tangent);
       across*=inversesqrt(max(1.e-12,dot(across,across)));
-      float arc=curve*(1.-.25*curve),slope=arc*(2.-curve);
-      float speed=.48+1.50*seed.x,phase=(curve-2.)*speed+3.1*(seed.y-.5);
-      float turn=.33+.76*cos(phase),rate=-.76*speed*sin(phase);
+      // Elliptical sweep in the transverse plane. A small outwards lift
+      // lets one fibre cross another without both following the same arc
+      // on the surface of the skull. Use its slope for the fibre light.
+      vec3 lift=cross(tangent,across);
+      float reachScale=.25*(lane==1?reach.x:reach.y);
+      float run=min(4.,curve/reachScale);
+      float arc=run*(1.-.25*run),slope=arc*(2.-run);
+      float speed=.56+1.17*seed.x,phase=(run-2.)*speed+6.283185*seed.y;
+      float co=cos(phase),si=sin(phase);
+      vec3 turn=hand*across*(.34+.78*co)+lift*(.29+.26*si);
+      vec3 rate=speed*(lift*(.26*co)-hand*across*(.78*si));
       float lengthM=max(.001,length(d));
-      float rise=smoothstep(.0008,.012,lengthM)*(.00084+.00134*seed.y);
-      p.xyz+=hand*across*(rise*arc*arc*turn);
-      tangent=normalize(tangent+hand*across*(rise*(slope*turn+arc*arc*rate)/lengthM));
-      weight=share*.5;
+      float rise=smoothstep(.0008,.012,lengthM)*(.00096+.00168*seed.y);
+      p.xyz+=rise*reachScale*arc*arc*turn;
+      tangent+=rise*(slope*turn+arc*arc*rate)/lengthM;
+      tangent*=inversesqrt(max(1.e-14,dot(tangent,tangent)));
+      weight=lane==1?share.x:share.y;
     }
   #endif
   float loose=smoothstep(.04,.52,exposure);
@@ -401,6 +412,14 @@ function clearJaw(texels,set,skull,count){
   return redirected;
 }
 
+// Use the original packed follicle (unchanged by the shape passes).
+// Reordering or splitting the same groom must not change its waves.
+function follicleSeed(texels,root){
+  const seed=Math.imul(texels[root],73856093)^Math.imul(texels[root+1],19349663)^
+    Math.imul(texels[root+2],83492791);
+  return Math.imul(seed^(seed>>>16),0x45d9f3b);
+}
+
 // Spend more of each exposed guide's twenty samples where it turns
 // over the crown. A cubic B-spline rounds the wire-like corners without
 // increasing the draw count or changing the endpoints of the fibre.
@@ -424,7 +443,7 @@ function roundCrown(texels,set,skull,count){
     // reflection follows the same wave in motion and in a shadow.
     const x=set.de[0]+step*guide[0]-skull.x,z=set.de[2]+step*guide[2]-skull.z;
     const phase=x*164+z*79+Math.sin(z*115);
-    const eccentric=Math.sin(root*.371);
+    const eccentric=follicleSeed(texels,root)/2147483648;
     for(let k=1;k<19;k++){
       const t=k*(.55+.45*k/19),i=Math.floor(t),u=t-i,v=1-u;
       const a=v*v*v,b=4-6*u*u+3*u*u*u,c=4-6*v*v+3*v*v*v,d=u*u*u;
@@ -454,7 +473,7 @@ function sweepTemples(texels,set,skull,count,redirected){
   const ramp=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
   for(let root=0;root<count*80;root+=80){
     if(redirected[root/80])continue;
-    const seed=Math.sin(.371*root);
+    const seed=follicleSeed(texels,root)/2147483648;
     for(let i=root+4;i<root+76;i+=4){
       const py=(texels[i+1]-y)*step;
       if(py<-.069)continue;
@@ -495,7 +514,7 @@ function relaxLocks(texels,set,skull,count,redirected){
     const temple=ramp((Math.abs(px)-.035)/.031)*ramp((pz+.087)/.070);
     const front=ramp((pz+.045)/.085);
     const phase=2.2*side+97*pz+41*Math.abs(px);
-    const stray=Math.sin(root*.371);
+    const stray=follicleSeed(texels,root)/2147483648;
     for(let i=root+4;i<root+80;i+=4){
       const depth=(y-texels[i+1])*step;
       if(depth<-.092||depth>.175)continue;
@@ -521,12 +540,10 @@ function relaxLocks(texels,set,skull,count,redirected){
 // Adjacent follicles share a slow turn, then slip within the clump with
 // independent phase and pitch. Work in metres of *arc length* so the
 // pattern follows a lock through animation and different portrait LODs.
-function settleFibres(texels,set,skull,count){
+function settleFibres(texels,set,skull,count,redirected){
   const step=set.grand/65535,inv=1/step;
   const x=(skull.x-set.de[0])*inv,y=(skull.y-set.de[1])*inv,z=(skull.z-set.de[2])*inv;
-  const stride=4*set.noeuds,delta=new Float64Array(36);
-  // Only the crown needs this correction. Keep the lower lengths on
-  // the existing contact path, taper smoothly before the eighth knot.
+  const stride=4*set.noeuds,delta=new Float64Array(stride);
   for(let root=0;root<count*stride;root+=stride){
     const px=texels[root],py=texels[root+1],pz=texels[root+2];
     const dx=(px-x)*step,dy=(py-y)*step,dz=(pz-z)*step;
@@ -534,26 +551,37 @@ function settleFibres(texels,set,skull,count){
     const local=155*dx+229*dy-193*dz;
     const drift=208*dx-91*dy+244*dz;
     // Derive the individual wave from the packed root, not draw order.
-    let seed=Math.imul(px,73856093)^Math.imul(py,19349663)^Math.imul(pz,83492791);
-    seed=Math.imul(seed^(seed>>>16),0x45d9f3b);
+    const seed=follicleSeed(texels,root);
     const phase=(seed&65535)*(2*Math.PI/65536),pitch=64+(seed>>>16)*.00114;
     let distance=0,bound=.055;
-    for(let j=4;j<=32;j+=4){
+    for(let j=4;j<stride;j+=4){
       const i=root+j;
       const vx=texels[i]-texels[i-4],vy=texels[i+1]-texels[i-3],vz=texels[i+2]-texels[i-2];
       const length2=vx*vx+vy*vy+vz*vz,metres=Math.sqrt(length2)*step;
       distance+=metres;
-      if(j<32){
+      if(j<stride-4){
         // Displace perpendicular to both the radial and the local
         // chord. Fine or tightly curled hairs have less room to slip.
         const rx=texels[i]-x,ry=texels[i+1]-y,rz=texels[i+2]-z;
         const a=texels[i+4]-texels[i-4],b=texels[i+5]-texels[i-3],c=texels[i+6]-texels[i-2];
         const tx=ry*c-rz*b,ty=rz*a-rx*c,tz=rx*b-ry*a;
-        const shared=.00135*Math.sin(local+49*distance)+.00085*Math.sin(drift-71*distance);
-        const own=.00152*Math.sin(phase+pitch*distance);
-        const width=MathUtils.smoothstep(metres,.002,.013)*(1-MathUtils.smoothstep(j,16,32))*
-          MathUtils.smoothstep(ry*step,.026,.067);
-        const shift=(shared+own)*width*inv/Math.sqrt(1+tx*tx+ty*ty+tz*tz+(.04*inv)**2*length2);
+        // Feed the same phase into the hanging lengths below the ear.
+        // Fade before neck and sleeve contact and leave jaw redirects
+        // alone. Do not imprint a common seam at a particular knot.
+        const height=ry*step;
+        const crown=(1-MathUtils.smoothstep(j,16,32))*MathUtils.smoothstep(height,.026,.067);
+        const free=redirected[root/stride]?0:MathUtils.smoothstep(height,-.088,-.042)*
+          (1-MathUtils.smoothstep(height,.019,.070))*MathUtils.smoothstep(stride-4-j,0,12);
+        let shift=0;
+        if((crown||free)&&metres>.002){
+          const width=MathUtils.smoothstep(metres,.002,.013);
+          const shared=.00135*Math.sin(local+49*distance)+.00085*Math.sin(drift-71*distance);
+          // Longer segments cannot resolve a short ripple. Band-limit
+          // the residual instead of alternating left and right at each knot.
+          const own=.00152*Math.sin(phase+pitch*distance)*(1-MathUtils.smoothstep(pitch*metres,1.8,Math.PI));
+          const slip=shared*(crown+.35*free)+own*(crown+.94*free);
+          shift=slip*width*inv/Math.sqrt(1+tx*tx+ty*ty+tz*tz+(.04*inv)**2*length2);
+        }
         delta[j]=shift*tx;delta[j+1]=shift*ty;delta[j+2]=shift*tz;
       }
       // |v + s*d|² − |v|² = 2s v·d + s² |d|². Limit the whole
@@ -563,7 +591,7 @@ function settleFibres(texels,set,skull,count){
       bound=Math.max(bound,change/Math.max(1,length2));
     }
     const gain=.055/bound*MathUtils.smoothstep(dy,.055,.075);
-    for(let j=4;j<32;j+=4)for(let k=j;k<j+3;k++){
+    for(let j=4;j<stride-4;j+=4)for(let k=j;k<j+3;k++){
       texels[root+k]=Math.round(MathUtils.clamp(texels[root+k]+gain*delta[k],0,65535));
     }
   }
@@ -619,7 +647,7 @@ function makeSet(set,points,teintes,pose,fine=false){
     const redirected=clearJaw(texels,set,pose.skull.value,count);
     sweepTemples(texels,set,pose.skull.value,count,redirected);
     relaxLocks(texels,set,pose.skull.value,count,redirected);
-    settleFibres(texels,set,pose.skull.value,count);
+    settleFibres(texels,set,pose.skull.value,count,redirected);
   }
   const texture=new DataTexture(texels,1024,rows,RGBAIntegerFormat,UnsignedShortType);
   texture.needsUpdate=true;

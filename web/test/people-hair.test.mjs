@@ -486,3 +486,37 @@ test('neighbouring straight guides can slip independently without moving the sca
   }
   groom.dispose();
 });
+
+test('nape fibres diverge gradually below knot eight and keep the same path under a different draw ID',async()=>{
+  const {head,gltf,attrs}=setup(),source=attrs[0].array;
+  const step=.6/65535,count=64;
+  // Straight 10 mm edges on the back of the head, spaced by 190 µm.
+  // The earlier crown correction ends above the section being measured.
+  for(let id=0;id<count;id++)for(let k=0;k<20;k++){
+    const xyz=[.194+.00019*id,.415-.010*k,.101];
+    source.set([...xyz.map(x=>Math.round(x/step)),1000],80*id+4*k);
+  }
+  source.copyWithin(80*count,0,80);
+  const groom=createPeopleHair(gltf);
+  await groom.ready;
+  const data=head.getObjectByName('People strands 20').material.uniforms.curves.value.image.data;
+  for(let i=0;i<80;i++)equal(data[i],data[80*count+i]);
+  const offset=i=>(data[i]-source[i])*step;
+  const slope=i=>(offset(i)-offset(i-4))/.010;
+  const edge=(a,i)=>Math.hypot(a[i]-a[i-4],a[i+1]-a[i-3],a[i+2]-a[i-2]);
+  let divergence=0,slip=0,samples=0;
+  for(let id=1;id<count;id++)for(let k=8;k<17;k++){
+    const i=80*id+4*k;
+    equal(data[i+3],source[i+3]);
+    ok(Math.abs(edge(data,i)/edge(source,i)-1)<.03);
+    ok(Math.abs(slope(i)-slope(i-4))<.25);
+    divergence+=Math.abs(slope(i)-slope(i-80));
+    slip+=Math.abs(offset(i)-offset(i-80));
+    samples++;
+  }
+  // Keep the shared fall of the lock. A fixed sideways offset for
+  // each strand would pass the spacing check but leave parallel lines.
+  ok(slip/samples>.00045&&slip/samples<.0015);
+  ok(divergence/samples>.04&&divergence/samples<.14);
+  groom.dispose();
+});

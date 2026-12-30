@@ -457,6 +457,17 @@ export function createNails(root,profile={}){
     plate.wallCount=wallCount;
     plate.lip=[];
     const {phase,moon,edge,hue,roughness,age}=plate.traits;
+    // Measure along the contour in the same tangent plane as bedMetric.
+    // The texture seam belongs in the open distal arc, where there are no
+    // fold triangles. A seam at index zero would cross the proximal lip.
+    const arcMm=new Float32Array(contour.length);
+    const gap=contour.findIndex((h,i)=>h.t===1&&contour[i+1]?.t===1);
+    let distance=0;
+    for(let i=1;i<contour.length;i++){
+      const j=(gap+1+i)%contour.length,a=contour[(j+contour.length-1)%contour.length],b=contour[j];
+      distance+=1000*Math.hypot(b.x-a.x,b.y-a.y);
+      arcMm[j]=distance;
+    }
     for(let i=0;i<contour.length;i++){
       const h=contour[i],next=contour[(i+1)%contour.length];
       const prev=contour[(i+contour.length-1)%contour.length];
@@ -470,7 +481,11 @@ export function createNails(root,profile={}){
       // Scalloping of the *inner* eponychial lip. Vary its extension
       // along the rim without pinching the order of the cross-section.
       const scallop=Math.sin(3.9*mmx+5.1*mmy+phase)+.61*Math.sin(8.7*mmx-4.3*mmy-phase);
-      const reach=clamp(.84+.19*roll+.16*wave+.33*root+.18*scallop*root,.42,1.58);
+      // The adherent film thins out before the living side wall drops
+      // below the plate. Cutting both at once notches the distal corners.
+      const span=clamp((.811-.64*edge-h.t)/.208,0,1);
+      const cover=span*span*(3-2*span);
+      const reach=clamp(.84+.19*roll+.16*wave+.33*root+.18*scallop*root,.42,1.58)*(.21+.79*cover);
       // Terminate the lateral roll at the hyponychium. A wide strip
       // laid across the distal arc can project outside the fingertip.
       const taper=Math.max(.000425/((.00123+.00034*reach)*width),.44+.56*free);
@@ -489,7 +504,7 @@ export function createNails(root,profile={}){
       }
       plate.lip.push({radii,crest,film,x:dx/len,y:dy/len,strength:free,samples:Array.from({length:rimCount},()=>({}))});
       for(let j=0;j<rimCount;j++){
-        uv.push(free*(j===0?0:j===1 ? .59 : 1),2+j/(rimCount-1));rgb.push(1,1,1);
+        uv.push(cover,2+j/(rimCount-1));rgb.push(1,1,1);
         if(h.t===1&&next.t===1)continue;
         if(j<rimCount-1)indices.push(a+j,a+j+1,b+j,b+j,a+j+1,b+j+1);
       }
@@ -498,13 +513,18 @@ export function createNails(root,profile={}){
     const metricPoint=(h,x=0,y=0)=>metric.push(1000*(h.x+x),1000*(h.y+y),1000*plate.traits.depth);
     for(const h of plate.grid)metricPoint(h);
     for(const h of contour)for(let j=0;j<wallCount;j++)metricPoint(h);
+    while(shape.length<plate.fold*4)shape.push(phase,moon,edge,hue);
+    // The living fold has no lunula or free edge. Reuse those three
+    // channels for signed distance, arc length and overlap in mm.
     for(let i=0;i<contour.length;i++){
       const {x,y,radii}=plate.lip[i];
-      for(const r of radii)metricPoint(contour[i],x*r,y*r);
+      for(const r of radii){
+        metricPoint(contour[i],x*r,y*r);
+        shape.push(phase,1000*r,arcMm[i],-1000*radii[0]);
+      }
     }
     while(donor.length<uv.length){
       donor.push(...plate.skinUV);
-      shape.push(phase,moon,edge,hue);
       response.push(0,age,roughness,0);
     }
   }
@@ -702,9 +722,11 @@ export function createNails(root,profile={}){
           }
           let z;
           if(k<3)z=film[k]+(k===0 ? .000013 : k===1 ? .000023 : .000036)*crest;
-          else if(k===3)z=.000011*crest;
-          else if(k===4)z=.000124*crest;
-          else if(k===5)z=.000134*crest+.19*base;
+          // Ease the change in slope between the adherent film and the
+          // soft roll. A high triangular crest here draws a dark outline.
+          else if(k===3)z=.000028*crest;
+          else if(k===4)z=.000091*crest;
+          else if(k===5)z=.000127*crest+.16*base;
           else if(k===6)z=.000085*crest+.58*base;
           else z=base-.000029;
           if(strength<1)z=mix(base-.000065,z,strength);

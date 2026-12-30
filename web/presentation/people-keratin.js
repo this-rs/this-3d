@@ -80,19 +80,7 @@ const incident=/* glsl */`
   #define RE_Direct nailDirect
 `;
 
-const optics=/* glsl */`
-  float x=plate.x,y=plate.y,phase=bed.x;
-  float moisture=matrixState.x,perfusion=matrixState.y;
-  float fluting=matrixState.z,fan=matrixState.w;
-  vec3 skinTint=texture2D(pigment,donor).rgb;
-  float fold=step(1.5,y),f=clamp(y-2.,0.,1.);
-  vec2 mm=plateMm.xy+vec2(17.,31.)*phase;
-  float footprint=max(length(dFdx(mm)),length(dFdy(mm)));
-  float fine=1.-smoothstep(.012,.053,footprint);
-  float micro=1.-smoothstep(.004,.016,footprint);
-  float coarse=1.-smoothstep(.06,.27,footprint);
-  float mottling=grainNail(mm*.48)+.48*grainNail(mm*1.6);
-  float dry=grainNail(mm*5.2)*coarse+.60*grainNail(mm*19.)*fine+.32*grainNail(mm*63.)*micro;
+const plateOptics=/* glsl */`
   float lateral=smoothstep(.62,1.,abs(x));
   float root=1.-smoothstep(.01,.19,y);
   float edgeDepth=clamp(wallMm/max(.18,plateMm.z),0.,1.);
@@ -124,9 +112,6 @@ const optics=/* glsl */`
   float depth=plateMm.z*(.74+.30*smoothstep(.01,.65,y)-.17*lateral
     +.124*longWave+.064*mottling+.048*fluting*flute-.038*channel);
   depth*=1.-.53*edgeDepth;
-  vec3 eye=normalize(vViewPosition);
-  vec3 n=normal;
-  vec3 across=nailTangent(n);
   vec3 along=cross(n,across);
   float refractedCos=nailCosine(dot(n,eye));
   // Offset of the sampled vascular bed, in the local tangent plane.
@@ -144,8 +129,8 @@ const optics=/* glsl */`
   // edge detaches. Its two limits wander together at different scales.
   float edge=yb+(.028+.027*sin(phase))*xb*xb+bed.z-1.+.037*irregular+.021*xb*sin(phase)
     +(.023*tone+.012*flute+.007*bundles)*(1.-smoothstep(.79,1.,abs(xb)));
-  float blur=(.075+.28*depth/refractedCos)*perMm.y+.5*fwidth(y);
-  float freeEdge=smoothstep(-blur,blur,edge);
+  float blur=(.075+.28*depth/refractedCos)*perMm.y+pixelY;
+  freeEdge=smoothstep(-blur,blur,edge);
   float band=nailLobe((edge+.023+.008*tone)/(.016+blur));
   float border=max(lateral*(1.-smoothstep(.73,.97,y)),root);
   float flank=max(1.-smoothstep(.0,.068,y),smoothstep(.89,1.,abs(x))*(1.-freeEdge));
@@ -173,47 +158,79 @@ const optics=/* glsl */`
   vec3 margin=mix(skinTint,vec3(.707,.624,.514),air);
   margin*=.91+.14*mottling+.081*dry+.103*ridges+.14*layers;
   living=mix(living,margin,freeEdge*(.52+.36*air));
-  // A thin eponychial film breaks into dry, partially transparent
-  // islands. The recessed channel and its crest are separate features.
-  // The cuticle is a partly detached translucent film. Its seams break
-  // up into scales, with a rounded roll of living skin behind them.
-  float edgeRag=.012*dry+.025*irregular+.016*flute+.012*mottling;
-  float film=1.-smoothstep(.001,.043,y-edgeRag);
-  float seam=f+.046*dry+.073*mottling;
-  float groove=.987-.162*nailLobe((seam-.36)/.126)+.052*nailLobe((seam-.62)/.18);
-  float scaleField=grainNail(mm*vec2(8.,19.))+.38*dry+.37*mottling;
-  float flakes=smoothstep(.13,.41,scaleField)*fine*(1.16-.74*moisture);
-  float membrane=(1.-smoothstep(.16,.52,f))*fold;
-  vec3 cuticle=mix(skinTint,vec3(.662,.416,.302),.14*(1.-f)+.065*dry+.13*flakes);
-  float veil=mix(film*(.31+.14*dry+.25*flakes),1.,fold);
-  // Keep the optical depth positive even inside the deepest grooves.
+  // Light from the bed passes through the thin keratin once here and
+  // once in nailLayer. The overlapping film is shaded by its own mesh.
   nailTau=depth*nailExtinction*max(.28,1.19-.53*moisture+.17*ridges+.19*layers+.096*mottling+.78*freeEdge);
-  vec3 scatter=nailScatter*(.837+.068*dry+.085*ridges+.19*freeEdge*air);
-  scatter*=1.-.31*flank-.22*border;
-  nailBase=mix(scatter,cuticle*mix(1.19,groove*(1.+.107*dry+.103*mottling),fold),veil);
-  nailReturn=(living-scatter)*exp(-nailTau/refractedCos)*(1.-veil);
-  nailTransmission=(1.-fold)*freeEdge*(.19+.37*edgeDepth+.19*moisture);
-  float lifted=clamp(.19*dry+.22*flakes+.14*mottling,-.22,.32);
-  float cover=x*(.77+.23*smoothstep(.11,.53,f)-membrane*(.32*moisture-.34*flakes-lifted));
-  // The cuticle film overlaps the plate. The tissue behind it is
-  // continuous and opaque, including on the silhouette. Alpha fading
-  // that return exposes the background through the folded side wall.
-  vec3 rollSkin=cuticle*groove*(1.+.107*dry+.103*mottling);
-  float tissue=smoothstep(.22,.40,f);
-  float sides=fold*tissue*smoothstep(.54,.91,f);
-  nailBase=mix(nailBase,mix(rollSkin,skinTint,.86),sides);
+  nailBase=nailScatter*(.837+.068*dry+.085*ridges+.19*freeEdge*air)*(1.-.31*flank-.22*border);
+  nailReturn=(living-nailBase)*exp(-nailTau/refractedCos);
+  nailTransmission=freeEdge*(.19+.37*edgeDepth+.19*moisture);
+  microns=(6.1*flute+2.3*bundles+8.5*longWave*coarse+.75*fibres+1.6*layers-3.1*channel+5.4*wave)*(.45+.82*fluting)
+    +dry*(.65+1.6*freeEdge)+4.8*mottling*coarse;
+  roughnessFactor=clamp(response.z+.021-.131*moisture+.093*flute+.069*mottling+.035*wave+.053*bundles+.049*channel+
+    .135*freeEdge+.084*flank+.023*band+.035*(1.-fine),.154,.79);
+`;
+
+const optics=/* glsl */`
+  float x=plate.x,y=plate.y,phase=bed.x;
+  float moisture=matrixState.x,perfusion=matrixState.y;
+  float fluting=matrixState.z,fan=matrixState.w;
+  vec3 skinTint=texture2D(pigment,donor).rgb;
+  float fold=step(1.5,y),f=clamp(y-2.,0.,1.);
+  vec2 mm=plateMm.xy+vec2(17.,31.)*phase;
+  float footprint=max(length(dFdx(mm)),length(dFdy(mm)));
+  float fine=1.-smoothstep(.012,.053,footprint);
+  float micro=1.-smoothstep(.004,.016,footprint);
+  float coarse=1.-smoothstep(.06,.27,footprint);
+  float mottling=grainNail(mm*.48)+.48*grainNail(mm*1.6);
+  float dry=grainNail(mm*5.2)*coarse+.60*grainNail(mm*19.)*fine+.32*grainNail(mm*63.)*micro;
+  vec3 eye=normalize(vViewPosition);
+  vec3 n=normal;
+  vec3 across=nailTangent(n);
+  float freeEdge=0.,microns;
+  float pixelY=.5*fwidth(y);
+  if(fold>.5){
+    // The thin film and raised fold have their own material coordinates.
+    // Rotate the scales along the measured arc even on the lateral walls.
+    // Keep all derivatives outside this branch, including pixelY above.
+    float s=bed.y,arc=bed.z+phase,reach=max(.01,bed.w);
+    float crack=grainNail(vec2((arc+.046*mottling+.012*dry)*9.7,
+      (s+.034*mottling+.018*dry)*23.))*fine;
+    float lift=grainNail(vec2(arc*2.7+phase,s*4.1))*coarse;
+    float desiccation=clamp(.97-.81*moisture+.22*response.y+.43*lift,.1,1.);
+    float flakes=smoothstep(.15,.55,crack+.32*dry+.22*lift)*desiccation*fine;
+    float tip=clamp(1.+s/reach,0.,1.);
+    float tissue=smoothstep(-min(.14,.66*reach),.0,s);
+    float seam=s+.021*dry+.046*lift+.014*flakes;
+    float groove=nailLobe((seam-.033)/(.065+.042*moisture));
+    float roll=nailLobe((seam-.26)/.26);
+    float film=1.-tissue;
+    // A perfused roll blends into the same local epidermis as the pad.
+    // Only thin, lifted keratin scatters towards a neutral ivory.
+    float flow=perfusion*(1.-.69*response.x)*roll;
+    vec3 foldTint=skinTint*(1.-vec3(.014,.141,.096)*flow);
+    float ivory=.18*flakes+.04*roll*desiccation+film*(.21+.28*desiccation+.081*crack);
+    nailBase=mix(foldTint,vec3(.77,.675,.566),ivory);
+    nailBase*=1.+.105*dry+.093*mottling+.072*lift-.123*groove+.026*roll;
+    nailBase=mix(nailBase,skinTint,.86*smoothstep(.54,.91,f));
+    nailReturn=vec3(0.);
+    nailTau=vec3(0.);
+    nailTransmission=0.;
+    // Attenuate the already drawn bed once, with a longer path in
+    // oblique views. Do not cut through the living part of the fold.
+    float thin=smoothstep(.0,.91,tip+(.081*dry+.15*crack+.083*lift)*tip);
+    float alpha=1.-exp(-thin*(.31+.51*desiccation+.79*flakes)/nailCosine(dot(n,eye)));
+    diffuseColor.a*=mix(alpha,1.,tissue)*mix(x,1.,smoothstep(.0,.105,s));
+    // Only fade the outer lip if there really is a pad underneath it.
+    float foot=f+(.027*dry+.046*mottling+.019*flakes);
+    float contact=smoothstep(.53,.925,foot)*smoothstep(.0,.71,response.w);
+    float exposed=gl_FrontFacing?smoothstep(.18,.58,dot(n,eye)):0.;
+    diffuseColor.a*=1.-contact*exposed;
+    microns=3.7*dry+3.8*mottling*coarse+4.4*lift+1.9*crack+6.1*flakes-5.8*groove*coarse;
+    roughnessFactor=clamp(.545+.097*dry+.115*flakes+.075*desiccation-.109*moisture*film,.31,.79);
+  }else{
+    ${plateOptics}
+  }
   diffuseColor.rgb=nailLayer(.65);
-  diffuseColor.a*=mix(1.,mix(clamp(cover,0.,1.),1.,tissue),fold);
-  // The cuticle does not end at a circular paint boundary. The outer
-  // roll merges into the pad as separation falls away. Keep the opaque
-  // return at grazing angles, on back faces and at unsupported edges.
-  float foot=f+(.027*dry+.046*mottling+.019*flakes);
-  float contact=smoothstep(.53,.925,foot)*smoothstep(.0,.71,response.w);
-  float exposed=gl_FrontFacing?smoothstep(.18,.58,dot(n,eye)):0.;
-  diffuseColor.a*=1.-fold*contact*exposed;
-  float crest=(1.-fold)*(.45+.82*fluting);
-  float microns=(6.1*flute+2.3*bundles+8.5*longWave*coarse+.75*fibres+1.6*layers-3.1*channel+5.4*wave)*crest
-    +dry*(.65+1.6*freeEdge+2.7*fold)+4.8*mottling*coarse+4.1*film*flakes+3.1*fold*flakes;
 `;
 
 export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Array(20),matrixTraits=new Float32Array(40)){
@@ -238,8 +255,6 @@ export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Ar
       .replace('#include <lights_physical_pars_fragment>',relief+'\n$&\n'+incident)
       .replace('#include <normal_fragment_begin>',`$&
         ${optics}
-        roughnessFactor=clamp(mix(response.z+.021-.131*moisture+.093*flute+.069*mottling+.035*wave+.053*bundles+.049*channel+
-          .135*freeEdge+.084*flank+.023*band+.035*(1.-fine)+.056*film,.58+.119*dry-.068*membrane,fold),.154,.79);
       `).replace('#include <normal_fragment_maps>',`$&
         normal=nailNormal(normal,-vViewPosition,microns*1.e-6);
         #ifdef USE_ANISOTROPY

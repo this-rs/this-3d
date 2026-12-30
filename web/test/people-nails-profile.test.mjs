@@ -153,6 +153,44 @@ test('keratin detail stays in millimetres on each digit and covers the fold with
   }
 });
 
+test('cuticle scales follow the curved rim in millimetres and never wrap across a drawn triangle',t=>{
+  for(const [seed,radius] of [[48,.006],[71,.009]]){
+    const nails=hands(t,{seed,age:52},radius);
+    const {bedShape:shape,bedMetric:metric,uv}=nails.mesh.geometry.attributes;
+    const before=shape.array.slice();
+    for(const {start,fold,rimCount,contour,lip,traits} of nails.plates){
+      equal(shape.getY(start),Math.fround(traits.moon));
+      equal(shape.getZ(start),Math.fround(traits.edge));
+      equal(shape.getW(start),Math.fround(traits.hue));
+      let seams=0;
+      for(const [i,h] of contour.entries()){
+        const k=(i+1)%contour.length,next=contour[k];
+        const a=fold+i*rimCount,b=fold+k*rimCount;
+        const ds=shape.getZ(b)-shape.getZ(a);
+        if(ds<0){
+          seams++;
+          ok(h.t===1&&next.t===1,'wrapping occurs in the open free edge');
+        }else ok(Math.abs(ds-1000*Math.hypot(next.x-h.x,next.y-h.y))<1e-5);
+        equal(shape.getY(a),-shape.getW(a));
+        if(h.t<.5)equal(uv.getX(a),1);
+        if(lip[i].strength<1)ok(uv.getX(a)<.05,'film ends before the lateral fold drops');
+        for(let j=0;j<rimCount;j++){
+          equal(uv.getX(a+j),uv.getX(a));
+          const d=shape.getY(a+j);
+          const fromEdge=Math.hypot(metric.getX(a+j)-h.x*1000,metric.getY(a+j)-h.y*1000);
+          ok(Math.abs(Math.abs(d)-fromEdge)<1e-5);
+          equal(d,Math.fround(lip[i].radii[j]*1000));
+          equal(shape.getZ(a+j),shape.getZ(a));
+          equal(shape.getW(a+j),shape.getW(a));
+        }
+      }
+      equal(seams,1);
+    }
+    nails.update(null,.09,undefined,{squeeze:1});
+    deepEqual(shape.array,before,'material coordinates stay attached under pressure');
+  }
+});
+
 test('the refined top segments close the original grid and remain separate from the bevel',t=>{
   const nails=hands(t,{seed:85,age:71});
   const g=nails.mesh.geometry;
