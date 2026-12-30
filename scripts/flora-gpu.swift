@@ -79,7 +79,9 @@ guard let device = MTLCreateSystemDefaultDevice(),
       !["software", "swiftshader", "llvmpipe"].contains(where: { device.name.lowercased().contains($0) })
 else { fail("an Apple Metal GPU is required") }
 
-let width = 1536, height = 1024, repetitions = 16, warmupPairs = 4, pairs = 30
+// portrait_gpu.rs projects each specimen into one square of a 6 by 3 grid.
+let tile = 256
+let width = 6 * tile, height = 3 * tile, repetitions = 16, warmupPairs = 4, pairs = 30
 let shaders = try device.makeLibrary(source: """
     #include <metal_stdlib>
     using namespace metal;
@@ -144,15 +146,13 @@ func draw(_ scene: Scene) -> Double {
     return ms
 }
 
-func coveredPixels() -> Int {
+func readMask() -> [UInt8] {
     var bytes = [UInt8](repeating: 0, count: width * height)
     bytes.withUnsafeMutableBytes { raw in
         color.getBytes(raw.baseAddress!, bytesPerRow: width,
                        from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
     }
-    let pixels = bytes.filter { $0 != 0 }.count
-    guard pixels > 0, pixels < bytes.count else { fail("empty or full mask") }
-    return pixels
+    return bytes
 }
 
 func median(_ values: [Double]) -> Double {
@@ -164,11 +164,20 @@ func measure(_ input: inout Input) -> [String: Any] {
     let level = input.word(), angle = Float(bitPattern: UInt32(input.word()))
     let scenes = [Scene(&input, device), Scene(&input, device)]
     var times = [[Double](), [Double]()], pixels = [0, 0]
+    var masks = [[UInt8](), [UInt8]()]
     for i in -warmupPairs..<pairs {
         for j in [i & 1, 1 - (i & 1)] {
             let time = autoreleasepool { draw(scenes[j]) }
-            if i == -1 { pixels[j] = coveredPixels() }
+            if i == -1 { masks[j] = readMask() }
             if i >= 0 { times[j].append(time) }
+        }
+    }
+    if angle == 0 && masks[0] != masks[1] { fail("the identical zero-degree inputs rendered differently") }
+    for j in 0..<2 {
+        pixels[j] = masks[j].filter { $0 != 0 }.count
+        // On this fixed stand, wood alone covers less than one percent.
+        guard pixels[j] > masks[j].count / 100, pixels[j] < masks[j].count else {
+            fail("unexpected stand coverage at LOD \(level), \(angle) degrees, variant \(j): \(pixels[j]) pixels")
         }
     }
     func result(_ j: Int) -> [String: Any] {

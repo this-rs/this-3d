@@ -107,11 +107,20 @@ swiftc -O scripts/flora-gpu.swift -o "$out/flora-gpu"
 "$out/flora-gpu" "$out/scenes.bin" > "$out/metal.json"
 ```
 
-The 1536 × 1024 target contains 18 trees in a single indexed draw, with 18 alpha layers. Each timed command buffer
+The 1536 × 768 target fits the projection's six columns and three rows. Each tree gets a 256 × 256 square so a
+metre has the same scale along both axes. One indexed draw covers all 18 trees with 18 alpha layers. Each timed command buffer
 holds 16 independently cleared passes. The report uses completed Metal GPU timestamps, four warm-up pairs then
 30 alternating pairs. It excludes baking, uploads, CPU submission time, shading and presentation. The 0° pair
 uses identical inputs as a noise control. The 30°, 45° and 135° pairs compare the cardinal bake with the selected
 one. The figures describe this pass only, not the frame cost of a lit forest.
+
+The two masks at 0° must match pixel for pixel. Each mask must cover more than 1% of the target and leave some
+background visible. This check is specific to the fixed stand and catches a missing canopy even if the wood still
+draws. A CPU check of the 16 inputs at this resolution found 0.35–0.59% coverage for wood alone and 2.88–3.21%
+with foliage. The renderer reads the masks during warm-up, outside the timed samples.
+
+For the historical four-angle comparison on `f0517cb5`, use the same `qualify_lod.rs` from `942a7f19` on both
+revisions. The twenty-angle example requires the newer `PortraitAxes` API.
 
 ## Checked against
 
