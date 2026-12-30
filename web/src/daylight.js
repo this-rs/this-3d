@@ -11,7 +11,11 @@ import {lunarGLSL} from './lunar-shader.js';
 export const daylightAirGLSL=/* glsl */`
 uniform vec3 sun;
 uniform vec3 moonDirection;
+uniform vec3 lunarTint,solarTint,skyTint;
 uniform float moonlight,solarEclipse;
+vec3 dayLunarTint(){
+  return lunarTint.x>0.?lunarTint:vec3(1.,.97,.91);
+}
 // Sky light persists during totality, but direct sunlight disappears.
 float dayScatter(){return 1.-.965*solarEclipse;}
 // Air mass through a spherical atmosphere, expressed relative to the
@@ -25,12 +29,16 @@ vec3 daySolar(float elevation){
 // Local extinction of the incident beam below a weather system.
 // The unobstructed sun still lights the cloud tops via daySolar().
 uniform float dayObscuration;
-#define dayBeam (daySolar(sun.y)*(1.-dayObscuration)*(1.-solarEclipse))
+vec3 dayLocalSun(){
+  vec3 beam=daySolar(sun.y);
+  return solarTint.x>0.?beam.r*solarTint:beam;
+}
+#define dayBeam (dayLocalSun()*(1.-dayObscuration)*(1.-solarEclipse))
 vec3 dayFill(float elevation){
   float twilight=smoothstep(-.212,.055,elevation);
   float daylight=smoothstep(-.04,.36,elevation);
   return dayScatter()*(mix(vec3(.020,.035,.069),vec3(.33,.46,.64),twilight)
-        +daylight*vec3(.67,.54,.36))+moonlight*vec3(.024,.037,.060);
+        +daylight*vec3(.67,.54,.36))+moonlight*vec3(.024,.037,.060)*sqrt(dayLunarTint());
 }
 vec3 dayHorizonAt(vec3 ray,float elevation){
   float mu=clamp(dot(ray,sun),-1.,1.);
@@ -57,7 +65,7 @@ vec3 dayAmbient(vec3 n,vec3 vis) {
   vec3 sky=mix(vec3(.067,.064,.053),vec3(.195,.29,.45),.5+.5*n.y);
   // Night-adapted display gain. The terrain sky view limits moonlight,
   // since the baked solar shadow map points in a different direction.
-  vec3 reflected=vec3(.048,.061,.084)*moonlight*max(0.,dot(n,moonDirection));
+  vec3 reflected=vec3(.048,.073,.12)*dayLunarTint()*moonlight*max(0.,dot(n,moonDirection));
   return (sky*dayFill(sun.y)+reflected)*vis.g+dayBeam*vec3(.205,.172,.12)*vis.b;
 }
 `;
@@ -81,6 +89,7 @@ vec3 daySky(vec3 ray,float resolvedDisc) {
   float y=max(0.,ray.y);
   float sky=smoothstep(-.188,.255,sun.y);
   vec3 zenith=mix(vec3(.0012,.0038,.011),vec3(.012,.098,.276),sky);
+  if(skyTint.b>0.)zenith=mix(zenith,skyTint*.235,.28*sky);
   vec3 c=mix(zenith*dayScatter(),dayHorizon(ray),exp(-y*5.58));
   // A small disc and a separate forward lobe. Keep the two in linear
   // radiance until after attenuation through clouds and water.
@@ -88,10 +97,10 @@ vec3 daySky(vec3 ray,float resolvedDisc) {
   if(moonRadius<=0.)return c+dayBeam*(16.*smoothstep(.999976,.999996,a)*resolvedDisc);
   // The unresolved solar beam has already been attenuated for a local
   // eclipse. The uncovered part of the resolved Sun keeps its radiance.
-  vec3 direct=daySolar(sun.y)*(16.*resolvedDisc*(1.-dayObscuration));
+  vec3 direct=dayLocalSun()*(16.*resolvedDisc*(1.-dayObscuration));
   float moon=mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
   c+=resolvedDisc*solarCorona(ray,sun,moonDirection,sunRadius,moonRadius,solarEclipse);
-  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon,moonPositionKm);
+  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon,moonPositionKm,dayLunarTint());
 }
 vec3 daySky(vec3 ray) {return daySky(ray,1.);}
 float dayFresnel(float cosine,float normal) {
@@ -222,6 +231,7 @@ export function createDaylight({height,sun={x:.748,y:.36,z:-.567},centerX=0,cent
   const uniforms={sun:{value:direction},axis:{value:axis},dayCenter:{value:new Vector2(centerX,centerZ)},
     moonDirection:{value:new Vector3()},moonPositionKm:{value:new Vector3()},moonRadius:{value:0},sunRadius:{value:0},
     moonlight:{value:0},solarEclipse:{value:0},lunarEclipse:{value:0},
+    solarTint:{value:new Vector3()},lunarTint:{value:new Vector3()},skyTint:{value:new Vector3()},
     lightMap:{value:map},dayExposure:{value:exposure},albedo:{value:new Color(albedo)},roughness:{value:roughness}};
   const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,name:'Terrain daylight',toneMapped:false});
   return {uniforms,material,dispose(){map?.dispose();material.dispose();}};

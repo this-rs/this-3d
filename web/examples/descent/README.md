@@ -679,7 +679,7 @@ drift fields break up the surface at walking scale. Inspect both
 At altitude, two oblique material projections break the square repeat
 without changing the geographical climate samples used to site trees.
 
-The sun button opens **Soleil et Lune**, with a local clock, seasonal
+The sun button opens **Ciel et mer**, with a local clock, seasonal
 shortcuts and a day counter. The clock uses apparent solar time.
 For example,
 `?heure=17.45&jour=80#sentier` starts at the lake at 17:27 on the
@@ -699,8 +699,11 @@ local geometric horizon, selecting its peak to the nearest minute. It
 skips the current eclipse. The search ignores terrain and weather.
 **Appliquer** commits the selected instant.
 
-On the ground, **Observer la Lune à la lunette (16×)**
-aims the first-person camera when the Moon is above the horizon. Turn,
+**Astre** lists the Moon, seven planets and 26 guide stars. Read
+their local altitude in degrees. For planets and stars, the panel
+also gives the apparent magnitude and, at night, the azimuth clockwise
+from north. On the ground, **Viser à la lunette (16×)** aims the
+first-person camera when the selected object is above the horizon. Turn,
 walk or choose **16× ✕** to restore the usual field of view.
 Terrain, clouds or trees can still block the view. Try these links by
 appending the query and fragment to the player's URL. The software
@@ -708,11 +711,34 @@ renderer also accepts these links and offers **Lune** at ground level.
 
 | Observation | URL suffix |
 | --- | --- |
+| Reflected moonlight | `?heure=5.25&jour=1&mer=calme&meteo=41200#sol=-50,-75` |
+| Sirius over the southern ocean | `?heure=5.25&jour=16&mer=houle&meteo=41200&viser=sirius#sol=-50,-75` |
+| Jupiter | `?heure=21&jour=30&meteo=1800&viser=jupiter#horizon` |
+| Storm waves | `?heure=16&jour=1&mer=tempete&meteo=0#sol=-50,-75` |
 | Evening crescent | `?heure=19&jour=19&meteo=0&viser=lune#horizon` |
 | Near full Moon | `?heure=21&jour=30&meteo=1800&viser=lune#horizon` |
 | Partial lunar eclipse | `?heure=4.9&jour=89&meteo=0&viser=lune#sol=-4,-89` |
 | Total lunar eclipse | `?heure=5.9&jour=89&meteo=0&viser=lune#sol=-4,-89` |
 | Total solar eclipse | `?heure=13.7&jour=251&meteo=0&viser=lune#sol=61,34` |
+
+At a **Pleine mer** site, **État de la mer** changes the deep-water
+spectrum. Pass `seaState` to `createDescent` or `view.travel` for the
+same control. `auto` defaults to swell offshore. The selection only
+applies in sufficiently deep water away from nearby banks.
+
+| State | URL | Significant wave height | Peak period |
+| --- | --- | ---: | ---: |
+| `calm` | `mer=calme` | 0.11 m | 3.8 s |
+| `swell` | `mer=houle` | 1.65 m | 7.6 s |
+| `storm` | `mer=tempete` | 6.4 m | 8.9 s |
+
+Significant height is four times the standard deviation of surface
+elevation. Individual waves can be taller. Twelve directional components
+obey deep-water dispersion. Second harmonics sharpen the crests.
+The swimmer and displaced surface sample the same field. The surface
+slopes spread the Moon's reflection into a moving trail. The software
+renderer simplifies the water. The sea setting leaves the weather
+unchanged and does not simulate coastal breaking or storm surge.
 
 These are [model dates](../../../docs/explorer.md#the-moon-light-and-water).
 The chosen instant stays fixed in the explorer. A game can continuously
@@ -2014,3 +2040,20 @@ The report separates the climb, road entrance and avenue. WebGL fences
 confirm completed draws. P95 measures the gaps between confirmations.
 Keep the tab visible at a fixed size. A software context cannot certify
 the hardware target.
+
+### Sharing Nadir with a playable level
+
+The companion game builds from this checkout. `game-landscape.js` reuses
+`buildRings`, the planet height field and ground mixture around the level.
+An authored stage can keep a recessed centre under its edges. A tiled world
+keeps the centre open for the engine's terrain mesh and collisions. The
+meadow probes those exact triangles. It skips missing tiles and measures
+plant habitat relative to local sea level. The distant trees are three
+filtered projections of each of the 18 growth models. The build obtains them
+by passing `materials/trees.bin` to `packGrowth` in `game-growth.js`.
+
+`groundScanGLSL` and `mineralScanGLSL` share the explorer's sampling frames,
+gradients and scale filters with the game's standalone scans. `game-sky.js`
+caches atmospheric radiance and transmission for the eye and the water,
+refreshing within five simulation seconds or on a large change in lighting.
+The discs and star catalogue are evaluated at display resolution.

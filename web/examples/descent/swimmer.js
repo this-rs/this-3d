@@ -10,6 +10,24 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
   const body=createSwimmerPhysics(),rig=createSwimmerLoads();
   let input,state,loads,clock,nearShore=false;
   const surface=(x,z)=>shore?.sample?.(x,z)??lake.sample(x,z);
+  const stations=[];
+  function skinLoads(points,water){
+    if(water.heave===undefined)return rig.sample({...state,points},surface);
+    // Skin drag belongs in the same moving frame as buoyancy. Preserve
+    // the real world pose for rendering, wake emission and spray.
+    const {heave,heaveSpeed}=water;
+    for(let i=0;i<points.length;i++){
+      const local=stations[i]??={};
+      Object.assign(local,points[i]);
+      local.y-=heave;
+    }
+    return rig.sample({...state,points:stations},(x,z)=>{
+      const fluid=surface(x,z);
+      fluid.wave-=heave;
+      fluid.vertical-=heaveSpeed;
+      return fluid;
+    });
+  }
   function updateCloth(){
     state.hydro.carried=runoff.carried;
     state.hydro.wetness=runoff.wetness;
@@ -20,7 +38,14 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     if(!Number.isFinite(floor))throw new RangeError('Outside the terrain chart');
     lake.time=time;
     const water=surface(x,z);
-    const solved=body.update({carried:runoff.carried,elapsed,floor,speed,distance,dive,yaw:heading,loads,...water,wave:water.waterDepth===0?floor:water.wave});
+    // Follow the bulk displacement of the water column. Applying the
+    // lake's thin surface drag alone would strand a floating swimmer
+    // metres below each passing crest, even in a long rolling swell.
+    const heave=water.heave??0;
+    const solved=body.update({carried:runoff.carried,elapsed,floor:floor-heave,speed,distance,dive,yaw:heading,
+      loads,...water,wave:(water.waterDepth===0?floor:water.wave)-heave});
+    solved.base+=heave;
+    solved.velocity+=water.heaveSpeed??0;
     state={x,z,exertion:avatar.exertion,yaw:heading,thrust:dive,elapsed,distance,speed,wetsuit,close:close(solved),...solved};
     // Let joints yield to the previous tick's pressure before the next
     // sample overwrites the station buffer. The body already took the impulse.
@@ -30,7 +55,7 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     // Do not lose the approach velocity of the leading foot just
     // because the pelvis is still above dry sand.
     const entering=nearShore&&floor<.48;
-    loads=state.wet||entering?rig.sample({...state,points},surface):undefined;
+    loads=state.wet||entering?skinLoads(points,water):undefined;
     if(!loads)rig.reset();
     state.hydro={wave:water.waterDepth===0?undefined:water.wave,support:state.support,waterFraction:state.displacedVolume/.0825,
       propulsion:loads?.propulsion??0,dragArea:loads?.dragArea??0};

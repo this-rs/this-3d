@@ -14,6 +14,7 @@ import {fallenGLSL} from './leaf-look.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
 import {daylightGLSL} from '../../src/daylight.js';
+import {nightGLSL} from '../../src/night-sky.js';
 import {landscapeAirGLSL,landscapeLightGLSL,landscapeTransportGLSL} from './landscape-light.js';
 
 // The direct eye and the reflected eye share a single radiance model.
@@ -61,20 +62,15 @@ void main(){
   gl_FragColor=cloudLayer(normalize(sight),60000000.);
 }`;
 
-export const skyFragment=air+/* glsl */`
+export const skyFragment=air+nightGLSL+/* glsl */`
 uniform vec2 size;
+uniform bool mirrorEye;
 varying vec3 sight;
-float hash(vec2 p){
-  vec3 a=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));
-  a+=dot(a,a.yzx+33.33);
-  return fract((a.x+a.y)*a.z);
-}
 void main() {
   vec3 ray=normalize(sight);
-  float h=cameraPosition.y;
   // The virtual eye sees through the clipped bank. Write the invalid
   // strip even on a reused mirror, without tracing an invisible column.
-  float coverage=h<0.?smoothstep(.017,.027,ray.y):1.;
+  float coverage=mirrorEye?smoothstep(.017,.027,ray.y):1.;
   if(!projectedClouds && coverage==0.){
     gl_FragColor=vec4(0.);
     return;
@@ -87,9 +83,10 @@ void main() {
   #endif
   vec3 c=vec3(0.);
   if(clearance<130000.){
-    c=clouds.rgb+clouds.a*daySky(ray);
+    vec3 points=nightRadiance(ray,sun,moonDirection,sunRadius,moonRadius,moonlight,solarEclipse,0.);
+    c=clouds.rgb+clouds.a*(daySky(ray)+points);
     c=mix(c,showerLight(ray,dayHorizon(ray)),showerPath(ray,16000.));
-    if(h>=0.)c=dayDisplay(c);
+    if(!mirrorEye)c=dayDisplay(c);
   }
   if(clearance>7000.) {
     // The camera is off the chart axis during an aerial grab. Measure
@@ -100,9 +97,7 @@ void main() {
     float altitude=length(outward)-R;
     float rim=exp(-max(0.,altitude)/20500.)*step(along,0.);
     float light=smoothstep(-.19,.25,dot(sun,outward*inversesqrt(max(1.e-16,dot(outward,outward)))));
-    vec2 uv=ray.xy/(abs(ray.z)+1.)*886.;
-    float star=smoothstep(.9976,1.,hash(floor(uv)))*exp(-17.*dot(fract(uv)-.5,fract(uv)-.5));
-    vec3 space=vec3(.004,.008,.021)+star*vec3(.82,.88,1.);
+    vec3 space=vec3(.004,.008,.021);
     if(moonRadius>0.){
       // The planet hides stars and discs through the same depth test.
       // Outside the atmosphere there is no local horizon cutoff.
@@ -112,8 +107,8 @@ void main() {
       float radius=1737.4/range;
       float cover=length(ray-lunar)-radius;
       space*=smoothstep(-.0005,.0005,cover);
-      space+=dayDisplay(lunarDiscs(ray,sun,lunar,radius,sunRadius,
-                                  lunarEclipse,vec3(32.),1.75,moonPositionKm));
+      space+=dayDisplay(nightRadiance(ray,sun,lunar,sunRadius,radius,0.,0.,1.)+
+        lunarDiscs(ray,sun,lunar,radius,sunRadius,lunarEclipse,vec3(32.),1.75,moonPositionKm));
     }
     space+=rim*mix(vec3(.024,.09,.19),vec3(.25,.65,1.),light);
     // The day sky has zero weight in orbit. Empty space also has no
@@ -574,6 +569,22 @@ ${lakeOptics}
 // it before branching on the shoreline so a dry lane has valid gradients.
 vec2 seaState=vec2(1.,0.);
 float integratedSea=0.;
+uniform float moonTransmission;
+// The resolved disc lives in the mirror. Integrate the unresolved
+// glitter path over the slopes inside the pixel using a GGX distribution
+// with Smith masking. At low elevations the half-vector naturally makes
+// a long, narrow trail towards the eye.
+float moonGlitter(vec3 n,vec3 ray,float facing,float roughness){
+  float nl=max(0.,dot(n,moonDirection));
+  vec3 halfVector=moonDirection-ray;
+  halfVector*=inversesqrt(max(.000001,dot(halfVector,halfVector)));
+  float nh=sat(dot(n,halfVector)),a2=roughness*roughness;
+  float d=nh*nh*(a2-1.)+1.;
+  float masking=.5/max(.001,nl*sqrt(facing*facing*(1.-a2)+a2)
+                              +facing*sqrt(nl*nl*(1.-a2)+a2));
+  float f=dayFresnel(dot(halfVector,moonDirection),.0204);
+  return smoothstep(0.,.04,facing)*min(1.65,.0026*nl*f*a2*masking/(d*d));
+}
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
 #endif
@@ -734,6 +745,12 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   // including the solar disc that was removed from the sky sample.
   glint=mix(glint,.33*seaState.y,integratedSea);
   c+=dayBeam*glint*vis.r;
+  if(moonlight>0. && moonDirection.y>0.){
+    float wind=oceanParams.x>0.?oceanParams.w:1.;
+    float span=sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1])));
+    float rough=.012+wind*(.018+.046*smoothstep(.03,2.4,span))+.042*broken;
+    c+=dayLunarTint()*(moonlight*moonTransmission*vis.g*moonGlitter(n,ray,facing,rough));
+  }
   // Only short, fast, shallow flows can whiten along the sand.
   float foam=0.;
   #if defined(LITTORAL) && !defined(WIND_ONLY)
@@ -759,7 +776,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   #endif
   // Virtual-eye radiance already travelled the *whole* optical path.
   // Apply the foreground air to the remaining light just once.
-  bankLight=vec4(bank,1.)*(planar*fresnel*(1.-foam));
+  bankLight=vec4(bank,1.)*(planar*fresnel*(1.-foam)*(1.-min(.91,crest)));
   return mix(c,vec3(.78,.854,.82),foam);
 }
 #endif
@@ -838,6 +855,8 @@ void main(){
     vec4 bankLight=vec4(0.);
     #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
       c=shore(n,p,-ray);
+    #elif defined(OCEAN_SURFACE)
+      c=inlet(site.xz,ray,vec4(0.),0.,vec3(0.),bankLight);
     #elif defined(LAKE)
       float surfaceDistance=clamp(cameraPosition.y/max(.00001,-ray.y),0.,d);
       vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;

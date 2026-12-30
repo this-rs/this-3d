@@ -276,8 +276,12 @@ function water(spec, {shared}) {
   const [w, d] = spec.size ?? [20, 20], segments = spec.segments ?? 64, g = new PlaneGeometry(w, d, segments, segments).rotateX(-Math.PI / 2), time = {value: 0}, waves = wavesOf(spec), handle = new Object3D();
   const sky = spec.skyColor === undefined ? shared.sky.zenith : lightOf(spec.skyColor);
   const horizon = spec.horizonColor === undefined ? shared.sky.horizon : lightOf(spec.horizonColor);
+  const wind = (spec.windDirection ?? 0) * Math.PI / 180;
   const uniforms = {uTime: time, uWaves: {value: waves.map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uAbyss: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: sky}, uHorizon: {value: horizon},
-    uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2}};
+    uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2},
+    uWaterWind: {value: new Vector4(Math.cos(wind), Math.sin(wind), 2 * Math.PI / (spec.waveLength ?? 4), spec.waveSpeed ?? 1)},
+    uWaterOverrides: {value: new Vector2(Number(spec.skyColor !== undefined), Number(spec.horizonColor !== undefined))},
+    ...shared.waterLight};
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
   // Physics may take several steps per frame, with many contacts at each
   // step. Keep a single set of scratch phases separate from the uniforms.
@@ -286,15 +290,36 @@ function water(spec, {shared}) {
     for (let k = 0; k < waves.length; k++) target[k].w = (waves[k][3] + t * rates[k]) % (2 * Math.PI);
   }
   const vertex = `uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
+    #ifdef FX_WATER_LIGHT
+      uniform vec4 uWaterWind;
+      varying vec3 vWaterField, vWaterWind;
+    #endif
     void main() {
       vHigh = 0.; vec2 slope = vec2(0.);
-      for (int k = 0; k < ${waves.length}; k++) { vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w; vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy; }
+      #ifdef FX_WATER_LIGHT
+        // Keep short crests attached to the local water chart. The
+        // compression is the first-order convergence of orbital motion.
+        vWaterField = vec3(dot(position.xz, uWaterWind.xy), dot(position.xz, vec2(-uWaterWind.y, uWaterWind.x)), 0.);
+        vWaterWind = mat3(modelMatrix) * vec3(uWaterWind.x, 0., uWaterWind.y);
+      #endif
+      for (int k = 0; k < ${waves.length}; k++) {
+        vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w;
+        vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy;
+        #ifdef FX_WATER_LIGHT
+          vWaterField.z += length(q.xy) * q.z * sin(turn);
+        #endif
+      }
       vUp = normalize(mat3(modelMatrix) * vec3(-slope.x, 1., -slope.y));
       vWorld = (modelMatrix * vec4(position.x, position.y + vHigh, position.z, 1.)).xyz;
       gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
     }`;
   const drawn = veiled => material(shared, vertex, `uniform vec3 uColor, uAbyss, uSky, uHorizon; uniform float uDepth, uOpacity, uFoam, uTall, uTime; varying vec3 vUp, vWorld; varying float vHigh;
-    void main() { ${veiled ? 'if (uWet && gl_FragCoord.z > texelFetch(uWaterDeep, ivec2(gl_FragCoord.xy), 0).r + 1e-6) discard; ' : ''}sent = fxSea(FxSea(uColor, uAbyss, uSky, uHorizon, uDepth, uOpacity, uFoam, uTall, uTime), normalize(vUp), isOrthographic ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(cameraPosition - vWorld), vWorld, vHigh); }`, {uniforms, veiled});
+    void main() {
+      // Short-wave filtering needs derivatives across adjacent fragments before any discard.
+      sent = fxSea(FxSea(uColor, uAbyss, uSky, uHorizon, uDepth, uOpacity, uFoam, uTall, uTime), normalize(vUp),
+        isOrthographic ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(cameraPosition - vWorld), vWorld, vHigh);
+      ${veiled ? 'if (uWet && gl_FragCoord.z > texelFetch(uWaterDeep, ivec2(gl_FragCoord.xy), 0).r + 1e-6) discard;' : ''}
+    }`, {uniforms, veiled, defines: {FX_WATER_LIGHT: 1}});
   // One sees the nearest side of it and no wave behind that: what is nearest is told before anything is drawn, here or, where
   // something may be behind it, apart.
   const first = new ShaderMaterial({transparent: true, colorWrite: false, vertexShader: vertex, fragmentShader: 'void main() { gl_FragColor = vec4(0.); }', uniforms}), over = drawn(true), alone = drawn(false);
@@ -436,6 +461,8 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
     };
   }};
   if (shared.wet) shared.sky = sky ? reflectedSky(sky) : {zenith: lightOf('#8fb8e8'), horizon: lightOf('#dbe9f5')};
+  if (shared.wet) shared.waterLight = {uWaterDirection: {value: new Vector3()}, uWaterLight: {value: new Vector4(0, 0, 0, -1)},
+    uWaterEnvironment: {value: null}, uWaterHasEnvironment: {value: false}};
   root.name = 'effects'; root.add(drawn); scene.add(root);
   const items = [], byId = new Map(); let disposed = false, moment = 0, seen = null;
   for (const spec of effects) {
@@ -495,6 +522,27 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
       shared.sky.zenith.fromArray(zenith);
       shared.sky.horizon.fromArray(horizon);
     },
+    setWaterEnvironment(texture) {
+      if (!shared.waterLight || disposed) return;
+      if (texture !== null && (!texture?.isTexture || texture.isCubeTexture || texture.isData3DTexture || texture.isDataArrayTexture || texture.isDepthTexture))
+        throw new TypeError('Expected a 2D water environment texture or null');
+      shared.waterLight.uWaterEnvironment.value = texture;
+      shared.waterLight.uWaterHasEnvironment.value = texture !== null;
+    },
+    setWaterLight(direction, radiance, diffuse = 1) {
+      if (!shared.waterLight || disposed) return;
+      const {uWaterDirection, uWaterLight} = shared.waterLight;
+      if (direction === null) {
+        uWaterLight.value.set(0, 0, 0, -1);
+        return;
+      }
+      if (direction?.length !== 3 || radiance?.length !== 3 ||
+          ![0, 1, 2].every(i => Number.isFinite(direction[i]) && Number.isFinite(radiance[i]) && radiance[i] >= 0) ||
+          Math.abs(Math.hypot(...direction) - 1) > 1e-6 || !Number.isFinite(diffuse) || diffuse < 0)
+        throw new TypeError('Expected unit water light direction, linear RGB and nonnegative diffuse gain');
+      uWaterDirection.value.fromArray(direction);
+      uWaterLight.value.set(...radiance, diffuse);
+    },
     sampleWaterAt(id, x, z, seconds) {
       const item = waterById.get(id);
       return item && Number.isFinite(seconds) && shown(item.handle) ? item.sample(x, z, seconds) : null;
@@ -546,6 +594,7 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
     },
     dispose() {
       if (disposed) return; disposed = true;
+      if (shared.waterLight) shared.waterLight.uWaterEnvironment.value = null;
       for (const {handle, geometries = [], materials = [], textures = []} of items) { handle.removeFromParent(); for (const one of [...geometries, ...materials, ...textures]) one.dispose(); }
       squares?.dispose(); pool?.dispose(); glance.dispose(); noise?.dispose(); root.removeFromParent(); items.length = 0; byId.clear(); waterById.clear();
     }};

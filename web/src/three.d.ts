@@ -55,6 +55,7 @@ export function createDaylight(options?:DaylightOptions): {
     moonDirection:{value:import('three').Vector3}; moonPositionKm:{value:import('three').Vector3};
     moonRadius:{value:number}; sunRadius:{value:number};
     moonlight:{value:number}; solarEclipse:{value:number}; lunarEclipse:{value:number};
+    solarTint:{value:import('three').Vector3}; lunarTint:{value:import('three').Vector3}; skyTint:{value:import('three').Vector3};
     dayCenter:{value:import('three').Vector2}; lightMap:{value:import('three').DataTexture|null};
     dayExposure:{value:number}; albedo:{value:import('three').Color}; roughness:{value:number};
   };

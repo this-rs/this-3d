@@ -402,7 +402,7 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
 #weather-controls{padding:0;gap:0;border-radius:24px}
 #sun-control{width:41px;border-radius:0 22px 22px 0;border-left:1px solid #fff3;color:var(--accent);padding:0}
 #sun-control svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round}
-#solar-panel{width:min(420px,95vw);max-height:94dvh;background:#0a1a29fa;color:#f5fbff;
+#solar-panel{width:min(440px,95vw);max-height:94dvh;background:#0a1a29fa;color:#f5fbff;
   padding:clamp(14px,4vw,22px);border:1px solid #ffffff36;border-radius:22px;box-shadow:0 14px 40px #0005;font-variant-numeric:tabular-nums}
 #solar-panel::backdrop{background:#04131e40}
 #solar-panel h2{font-size:19px;margin:0}
@@ -440,6 +440,13 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
 #solar-panel #moon-aim{width:17px;height:17px;min-height:0;margin:0;accent-color:var(--accent)}
 #solar-panel label:has(#moon-aim){display:flex;align-items:center;gap:9px;font-size:13px;margin:15px 0 3px}
 #solar-panel label:has(#moon-aim)[hidden]{display:none}
+.sky-targets{display:flex;align-items:end;gap:8px;margin-top:12px}
+.sky-targets label{display:grid;flex:1;min-width:0;font-size:12px;gap:4px;color:#b5cada}
+.sky-targets label[hidden]{display:none}
+#solar-panel .sky-targets select{width:100%;font-size:13px;padding:4px}
+#solar-panel #object-position{margin:5px 0 0;color:#f8d490;line-height:1.45}
+#solar-panel #object-position:empty{display:none}
+#solar-panel .observe label:has(#moon-aim){margin:9px 0 0}
 @media(max-width:440px){
  .solar-date label{flex-direction:column;align-items:start;gap:4px}
  .solar-date label:last-child{flex:1}
@@ -454,10 +461,23 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
  #lunar-timeline svg{height:60px}
  #solar-panel .solar-actions{margin-top:9px;padding-top:8px}
 }
-@media(max-height:520px) and (min-width:680px){
- #solar-panel{width:min(680px,95vw);padding:14px 18px}
+@media(max-width:679px) and (max-height:620px){
+ #solar-panel{padding:9px 12px}
+ #solar-panel .solar-actions,.sky-targets,.solar-date,.solar-jumps,#lunar-readout{margin-top:5px}
+ #lunar-forecast{padding-block:5px}
+ #lunar-timeline svg{height:42px}
+ #lunar-readout{padding-block:4px}
+ #solar-panel .observe label:has(#moon-aim){margin-top:4px}
+}
+@media(min-width:680px){
+ #solar-panel{width:min(740px,95vw);padding:14px 18px}
  #solar-panel fieldset{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin-top:12px}
  #lunar-forecast{grid-column:2;grid-row:1/4}
+ .sky-targets{margin:0;align-items:center}
+ .sky-targets label{gap:2px}
+ #solar-panel .observe{align-self:center}
+ #solar-panel .observe label:has(#moon-aim){margin:4px 0 0}
+ #solar-panel #object-position{margin:0}
  .solar-date,.solar-jumps,#lunar-readout,#solar-panel label:has(#moon-aim){margin:0}
  #lunar-readout{padding:3px 0;border:none}
  #lunar-readout svg{width:54px;height:54px}
@@ -468,6 +488,10 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
  #solar-panel #solar-number{width:68px;padding-inline:4px}
  #lunar-timeline svg{height:78px}
  #solar-panel .solar-actions{padding-top:6px;margin-top:8px}
+}
+@media(min-width:680px) and (max-height:400px){
+ #solar-panel{padding-block:7px}
+ #solar-panel fieldset{margin-top:5px;row-gap:5px}
 }
 @media(max-width:390px){#weather-controls{left:6px}#sun-control{width:36px}#through-cloud{padding:0 6px}}
 #weather-controls .perception{border:0;background:transparent}
@@ -666,6 +690,10 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
    <span>Sites</span>
    <select id="forest-site" aria-label="Explorer les sites" title="Explorer les paysages, les forêts et le bourg">
     <option value="" selected disabled>Explorer</option>
+    <optgroup label="Océans">
+     <option value="-50,-75">Pleine mer · Ouest</option>
+     <option value="-45,105">Pleine mer · Est</option>
+    </optgroup>
     <optgroup label="Lumière et paysages">
      <option value="#contrejour">Vallée à contre-jour</option>
      <option value="#pins">Pins du soir</option>
@@ -697,14 +725,14 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
    </select>
    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
   </label>
-  <button id="sun-control" title="Soleil et Lune · Heure locale et date" aria-label="Régler le Soleil et la Lune" aria-haspopup="dialog">
+  <button id="sun-control" title="Ciel et mer · Soleil, Lune, étoiles et planètes" aria-label="Régler le ciel, l’heure locale et la mer" aria-haspopup="dialog">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
   </button>
  </div>
  <dialog id="solar-panel" aria-labelledby="solar-title">
   <form>
    <div class="solar-heading">
-    <div><h2 id="solar-title">Soleil et Lune</h2><p id="solar-site"></p></div>
+    <div><h2 id="solar-title">Ciel et mer</h2><p id="solar-site"></p></div>
     <label>Heure locale<input id="solar-hour" type="time" aria-label="Heure solaire locale" required></label>
    </div>
    <fieldset id="solar-fields">
@@ -753,7 +781,21 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
      <button type="button" id="next-full" title="Chercher la prochaine nuit de pleine lune ici">Pleine lune</button>
      <button type="button" id="next-eclipse" title="Chercher une éclipse visible ici dans les 365 prochains jours">Prochaine éclipse</button>
     </div>
-    <label hidden><input id="moon-aim" type="checkbox">Observer la Lune à la lunette (16×)</label>
+    <div class="sky-targets">
+     <label>Astre<select id="sky-target"><option value="lune">Lune</option>
+      <optgroup label="Planètes"></optgroup><optgroup label="Étoiles repères"></optgroup>
+     </select></label>
+     <label hidden title="Hauteur significative des vagues au large">État de la mer<select id="ocean-state">
+      <option value="auto">Auto · houle</option>
+      <option value="calm">Calme · 11 cm</option>
+      <option value="swell">Houle · 1,65 m</option>
+      <option value="storm">Tempête · 6,4 m</option>
+     </select></label>
+    </div>
+    <div class="observe">
+     <p id="object-position" aria-live="polite"></p>
+     <label hidden><input id="moon-aim" type="checkbox">Viser à la lunette (16×)</label>
+    </div>
    </fieldset>
    <div id="solar-state" role="status"></div>
    <div class="solar-actions"><button type="button" id="solar-cancel">Annuler</button><button id="solar-apply" type="submit">Appliquer</button></div>

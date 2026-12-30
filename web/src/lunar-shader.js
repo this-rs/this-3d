@@ -44,7 +44,7 @@ float lunarShadow(vec3 pointKm,vec3 toSun,float sunAngle){
   return clamp(area/(3.14159265*r*r),0.,1.);
 }
 vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,
-                float shadow,vec3 solarRadiance,float lunarRadiance,vec3 moonKm){
+                float shadow,vec3 solarRadiance,float lunarRadiance,vec3 moonKm,vec3 tintMoon){
   // Distances between unit vectors retain precision for a half-degree
   // disc. One pixel softens the limb, including a subpixel crescent.
   float width=clamp(.65*max(length(dFdx(ray)),length(dFdy(ray))),.000001,.004);
@@ -74,8 +74,16 @@ vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,
   // red light filtered through Earth's atmosphere reaches the surface.
   if(dot(moonKm,moonKm)>0.&&sunAngle>0.)
     shadow=lunarShadow(moonKm+1737.4*normal,toSun,sunAngle);
-  vec3 tint=mix(vec3(1.,.97,.91),vec3(.11,.022,.008),shadow);
-  return direct+tint*(2.12*reflected*lunarRadiance*limb);
+  vec3 tint=mix(tintMoon,vec3(.11,.022,.008),shadow);
+  // Twice reflected sunlight reveals the dark limb on crescent nights.
+  // Fade out during conjunction so a solar eclipse keeps a dark silhouette.
+  float phase=clamp(.5-.5*dot(toMoon,toSun),0.,1.);
+  float earthshine=.009*(1.-phase)*(1.-phase)*smoothstep(.001,.065,phase)*(1.-smoothstep(.2,.48,phase));
+  return direct+tint*((2.12*reflected+earthshine*facing)*lunarRadiance*limb);
+}
+vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,
+                float shadow,vec3 solarRadiance,float lunarRadiance,vec3 moonKm){
+  return lunarDiscs(ray,toSun,toMoon,moonAngle,sunAngle,shadow,solarRadiance,lunarRadiance,moonKm,vec3(1.,.97,.91));
 }
 // Older consumers only provide an integrated umbral fraction.
 vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,

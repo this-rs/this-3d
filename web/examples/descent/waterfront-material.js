@@ -5,6 +5,7 @@ import {DataArrayTexture,RepeatWrapping,LinearFilter,LinearMipmapLinearFilter} f
 // joinery. The two wooden layers share a cut but only the deck has seams.
 export const timber=0,tile=1,lime=2,masonry=3,deck=4,gravel=5,glass=6,lettering=7,display=8;
 const spans=[[2.4,1.6],[2.16,2.4],[3.6,3.6],[2.85,2.1],[2.4,1.6],[1.35,1.35]];
+export {spans as waterfrontSpans};
 const size=256,area=size*size;
 const fract=x=>x-Math.floor(x);
 const edge=x=>Math.abs(fract(x+.5)-.5);

@@ -1,6 +1,7 @@
 import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {DataTexture, CubeTexture} from 'three';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {wavesOf} from '../src/scene-water.js';
 
@@ -86,6 +87,61 @@ test('an initially uniform sky can acquire a different horizon at dusk', t => {
   const {sky, horizon} = waterData(effects);
   deepEqual(sky, [.01, .02, .06]);
   deepEqual(horizon, [.22, .08, .03]);
+});
+
+test('the optional glint tracks a unit light direction and leaves waves and authored sky intact', t => {
+  const {effects, camera, dispose} = scene({id: 'lake', kind: 'water', horizonColor: '#884421'});
+  t.after(dispose);
+  effects.update(2, camera);
+  const before = waterData(effects), point = effects.sampleWater('lake', 1, 0);
+  let uniforms;
+  effects.object.traverse(child => {
+    if (child.material?.defines?.FX_WATER_LIGHT) uniforms = child.material.uniforms;
+  });
+  equal(uniforms.uWaterLight.value.w, -1);
+  effects.setWaterLight([.6, .8, 0], [.35, .22, .10], .18);
+  deepEqual(uniforms.uWaterDirection.value.toArray(), [.6, .8, 0]);
+  deepEqual(uniforms.uWaterLight.value.toArray(), [.35, .22, .10, .18]);
+  throws(() => effects.setWaterLight([2, 0, 0], [1, 1, 1]), TypeError);
+  throws(() => effects.setWaterLight([1, 0, 0], [1, NaN, 1]), TypeError);
+  throws(() => effects.setWaterLight([1, 0, 0], [1, 1, 1], -1), TypeError);
+  deepEqual(uniforms.uWaterLight.value.toArray(), [.35, .22, .10, .18]);
+  deepEqual(waterData(effects), before);
+  deepEqual(effects.sampleWater('lake', 1, 0), point);
+  effects.setWaterLight(null);
+  equal(uniforms.uWaterLight.value.w, -1);
+});
+
+test('moving water uses a borrowed upper-hemisphere texture and per-sheet colour overrides', t => {
+  const {effects, camera, dispose} = scene({id: 'lake', kind: 'water', horizonColor: '#884421', windDirection: 90});
+  const env = new DataTexture(new Uint8Array([0, 0, 255, 255]), 1, 1);
+  let released = 0, uniforms;
+  env.addEventListener('dispose', () => released++);
+  t.after(() => { dispose(); env.dispose(); });
+  effects.object.traverse(child => {
+    if (child.material?.defines?.FX_WATER_LIGHT) uniforms = child.material.uniforms;
+  });
+  effects.update(2, camera);
+  const before = waterData(effects), point = effects.sampleWater('lake', 1, 0);
+  equal(uniforms.uWaterHasEnvironment.value, false);
+  deepEqual(uniforms.uWaterOverrides.value.toArray(), [0, 1]);
+  ok(Math.abs(uniforms.uWaterWind.value.x) < 1e-8);
+  equal(uniforms.uWaterWind.value.y, 1);
+  effects.setWaterLight([0, 1, 0], [.35, .22, .10]);
+  effects.setWaterEnvironment(env);
+  equal(uniforms.uWaterHasEnvironment.value, true);
+  throws(() => effects.setWaterEnvironment(new CubeTexture()), TypeError);
+  throws(() => effects.setWaterEnvironment({}), TypeError);
+  equal(uniforms.uWaterEnvironment.value, env);
+  deepEqual(waterData(effects), before);
+  deepEqual(effects.sampleWater('lake', 1, 0), point);
+  effects.setWaterEnvironment(null);
+  equal(uniforms.uWaterHasEnvironment.value, false);
+  equal(uniforms.uWaterEnvironment.value, null);
+  effects.setWaterEnvironment(env);
+  dispose();
+  equal(uniforms.uWaterEnvironment.value, null);
+  equal(released, 0);
 });
 
 test('water follows the scene sky and takes independent overrides in linear light', () => {

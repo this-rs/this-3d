@@ -20,7 +20,7 @@ export function packCanopies(forest,trees){
 // Each anatomical probe covers its adjacent cross-section. Include both
 // the true position and its projection up to the mean plane, so that
 // the flat refraction of every submerged point remains inside the box.
-export function swimmerRect(camera,points,w,h,out){
+export function swimmerRect(camera,points,w,h,out,datum=0){
   camera.updateMatrixWorld();
   const m=camera.matrixWorldInverse.elements,f=camera.projectionMatrix.elements;
   let left=w,right=0,low=h,high=0;
@@ -28,7 +28,7 @@ export function swimmerRect(camera,points,w,h,out){
     const r=.245;
     const u=m[0]*x+m[8]*z+m[12],v=m[1]*x+m[9]*z+m[13],d=-m[2]*x-m[10]*z-m[14];
     for(let i=0;i<2;i++){
-      const level=i?y:0,depth=d-m[6]*level;
+      const level=i?y:datum,depth=d-m[6]*level;
       if(depth<r+camera.near)return out.set(0,0,w,h);
       const a=u+m[4]*level,b=v+m[5]*level;
       // Extrema over a camera-space cube enclosing the sphere.
@@ -55,11 +55,11 @@ export function createTransmission(){
   function begin(){
     enabled.value=false;
   }
-  function capture(renderer,camera,mesh,points,width,height,cull){
+  function capture(renderer,camera,mesh,points,width,height,cull,datum=0){
     if(!target)target=new WebGLRenderTarget(width,height,{type:HalfFloatType});
     target.setSize(width,height);
     const rect=target.scissor;
-    if(cull)swimmerRect(camera,points,width,height,rect);
+    if(cull)swimmerRect(camera,points,width,height,rect,datum);
     else rect.set(0,0,width,height);
     target.scissorTest=cull;
     // Never filter across a scissor edge into a previous frame.
@@ -92,9 +92,8 @@ uniform vec4 swimmerBounds;
 bool onLayer(vec2 uv){
   return all(greaterThanEqual(uv,swimmerBounds.xy))&&all(lessThanEqual(uv,swimmerBounds.zw));
 }
-// The reference layer is projected through a flat interface at y=0.
-// Alpha stores 0.25 m minus body altitude, including points above the
-// mean plane covered by a crest. The empty background has alpha zero.
+// The flat reference plane follows the local swell under the swimmer.
+// Bias signed depth to distinguish crests from the empty background.
 vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wake,vec3 waterLight,out float coverage){
   coverage=0.;
   vec2 referenceSlope=ray.xz*inversesqrt(.777+ray.y*ray.y);
@@ -104,14 +103,16 @@ vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wak
   vec3 v=mat3(viewMatrix)*ray;
   vec3 shift=mat3(viewMatrix)*vec3(delta.x,0.,delta.y);
   // When the exit moves vertically by eta the refracted column grows
-  // by eta, while the reference eye is still looking at y=0.
-  vec3 lift=mat3(viewMatrix)*vec3(tangent.x,-1.,tangent.y)*wake.z;
+  // by eta, relative to the reference interface.
+  float eta=wake.z-oceanDatum;
+  vec3 lift=mat3(viewMatrix)*vec3(tangent.x,-1.,tangent.y)*eta;
   float range=max(.3,distance(cameraPosition,vec3(p.x,wake.z,p.y)));
   vec2 uv=gl_FragCoord.xy/size;
   vec2 focal=.5*vec2(projectionMatrix[0][0],projectionMatrix[1][1]);
   vec2 raySlope=v.xy/max(.01,-v.z);
   float first=onLayer(uv)?textureLod(swimmerLayer,uv,0.).a:0.;
-  float reference=first>.10?first-.25:.115;
+  float bias=oceanParams.x>0.?1.2:.25;
+  float reference=first>.10?first-bias:.115;
   vec4 hit;
   for(int i=0;i<2;i++){
     vec3 diff=lift+shift*reference;
@@ -120,9 +121,9 @@ vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wak
     if(!onLayer(sampleUV))return water;
     hit=textureLod(swimmerLayer,sampleUV,0.);
     if(hit.a<.065)return water;
-    reference=hit.a-.25;
+    reference=hit.a-bias;
   }
-  float depth=max(0.,reference+wake.z);
+  float depth=max(0.,reference+eta);
   // The suit is already lit in the capture pass. Shadow only the light
   // scattered in the water, using the same incident light as the bed.
   vec3 transmitted=daySubmerged(hit.rgb,waterLight*vec3(.0046,.075,.088),vec3(.36,.096,.112),depth,facing);

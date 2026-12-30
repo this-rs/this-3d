@@ -1,3 +1,5 @@
+import {oceanGLSL} from '../../src/ocean.js';
+
 // Short-crested gravity waves in metres. Nearby wave numbers interfere
 // to form groups. Their envelopes move with the group velocity, half
 // the phase speed in deep water. All directions are in lake coordinates.
@@ -18,10 +20,11 @@ const waves=[
 // Include a millimetre of headroom for float rounding in the shore test.
 export const windHeightBound=waves.reduce((sum,w)=>sum+Math.abs(w.a),.001);
 
-export function createLake(wake){
+export function createLake(wake,spectrum){
   let seconds=0;
   function sample(x,z){
     const water=wake.sample(x,z);
+    if(spectrum)return spectrum.sample(x,z,seconds,water);
     let vertical=water.vertical??0;
     for(const {a,kx,kz,phase,omega} of waves){
       const carrier=kx*x+kz*z,travel=omega*seconds;
@@ -51,6 +54,8 @@ export const lakeSurface=/* glsl */`
 uniform sampler2D wakeSurface;
 uniform vec3 wakeChart;
 uniform float seconds;
+uniform bool mirrorEye;
+uniform float oceanDatum;
 vec3 gravityWaves(vec2 p,vec4 kx,vec4 kz,vec4 a,vec4 phase,vec4 omega){
   const float along=${along},across=${cross},bend=${bend};
   vec4 carrier=kx*p.x+kz*p.y,travel=omega*seconds;
@@ -61,13 +66,18 @@ vec3 gravityWaves(vec2 p,vec4 kx,vec4 kz,vec4 a,vec4 phase,vec4 omega){
   return vec3(dot(kx+turn*(along*kx-across*kz),slope),
               dot(kz+turn*(along*kz+across*kx),slope),dot(a,sin(angle)));
 }
-// Bound the phase advance along both pixel axes, including the strongest
-// bend of a packet. Stop at Nyquist. A time-independent bound keeps the
-// filter from pumping as a crest travels through its envelope.
-vec4 waveGain(vec4 radiansPerPixel){
-  return 1.-smoothstep(.45,3.14159265,radiansPerPixel);
+${oceanGLSL}
+#ifdef OCEAN_SURFACE
+// Join the distant spherical receiver continuously. Fade the slopes
+// and compression together with the geometric wave envelope.
+float oceanEnvelope(vec2 p){
+  float horizon=1.-smoothstep(1000.,2000.,length(p-cameraPosition.xz));
+  float altitude=1.-smoothstep(950.,1800.,cameraPosition.y);
+  return horizon*altitude;
 }
+#endif
 vec3 windWave(vec2 p,float span){
+  if(oceanParams.x>0.)return oceanWave(p,span).xyz;
   return ${packet(0)}+${packet(4)};
 }
 // Sample at the physical intersection, keeping the filtering footprint
@@ -204,7 +214,7 @@ vec2 windFacets(vec2 p,mat2 dp,float breaking){
   vec2 slope=3.47642*gust+2.41028*longWave;
   slope+=(1.13375*mix(.56,1.38,exposure)+.95*breaking)*ripple;
   slope+=(.17694*mix(.33,1.51,exposure)+.48*breaking)*capillary;
-  return slope;
+  return oceanParams.x>0.?oceanParams.w*slope:slope;
 }
 `;
 
@@ -355,6 +365,28 @@ ${wakeIntersection}
 ${windOptics}
 ${rainOptics}
 vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken,out float crest){
+  #ifdef OCEAN_SURFACE
+  // The actual displaced mesh already gives the nearest hit, including
+  // crests which occlude the horizon. Derivatives follow that same facet.
+  dp=mat2(dFdx(p),dFdy(p));
+  float span=sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1])));
+  vec4 swell=oceanWave(p,span)*oceanEnvelope(p);
+  vec2 windSlope=swell.xy;
+  wake=vec4(0.);
+  crest=0.;
+  if(wakeChart.z>0.)wake=contactWaves((p-wakeChart.xy)*wakeChart.z,crest);
+  wake.z+=swell.z;
+  // Whitecaps begin where several crests compress the same patch of
+  // water. Fine, advected bubbles break up the continuous foam front.
+  float cap=smoothstep(.094,.227,swell.w);
+  if(cap>0.){
+    vec2 uv=(p-vec2(.17,1.72)*seconds)/vec2(4.2,2.1);
+    mat2 duv=mat2(dp[0]/vec2(4.2,2.1),dp[1]/vec2(4.2,2.1));
+    float air=textureGrad(field,uv,duv[0],duv[1]).b;
+    crest=max(crest,cap*(.23+.72*smoothstep(.27,.67,air+.11*cap)));
+  }
+  broken=max(cap,smoothstep(.011,.14,length(wake.xy)+.72*wake.a));
+  #else
   // A single screen pixel may cover hundreds of metres on the lake
   // near the horizon. Derive wave support from the eye, independently
   // of whether the neighbouring ray hits dry land or the bottom.
@@ -367,6 +399,7 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   vec2 windSlope;
   wake=intersectWake(p,ray,windSlope,crest,span);
   broken=smoothstep(.011,.14,length(wake.xy)+.72*wake.a);
+  #endif
   // Reflection doubles the angular excursion of the surface normal.
   // Widen the existing wind mips at grazing footprints only. Keep the
   // original metric for bed, shadows, contact and the optical path.

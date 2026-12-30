@@ -45,6 +45,18 @@
       "types": "./presentation/planet-geology.d.ts",
       "import": "./presentation/planet-geology.js"
     },
+    "./celestial": {
+      "types": "./src/celestial.d.ts",
+      "import": "./src/celestial.js"
+    },
+    "./light-spectrum": {
+      "types": "./src/light-spectrum.d.ts",
+      "import": "./src/light-spectrum.js"
+    },
+    "./night-sky": {
+      "types": "./src/night-sky.d.ts",
+      "import": "./src/night-sky.js"
+    },
     "./lunar-sky": {
       "types": "./src/lunar-sky.d.ts",
       "import": "./src/lunar-sky.js"

@@ -35,6 +35,8 @@ import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFra
 import {reliefMap} from './relief.js';
 import {globalSun,projectSun,solarAtTime,solarTime} from '../../src/solar-position.js';
 import {lunarSky} from '../../src/lunar-sky.js';
+import {createNightSky} from '../../src/night-sky.js';
+import {lightSpectrum} from '../../src/light-spectrum.js';
 import {sunMask} from './sun.js';
 import {createForest,moundsOf} from './forest.js';
 import {barkTexture,leafTexture} from './wood.js';
@@ -56,12 +58,15 @@ import {foliageAtlas} from './foliage.js';
 import {twigAtlas} from './twigs.js';
 import {prepareSite,primeStand} from './site-jobs.js';
 import {depositChart} from './sediment.js';
+import {beamTransmission} from './game-sky.js';
 import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
 import {createObserverLod} from '../../src/observer-lod.js';
 import {createHiker,trailPose} from './hiker.js';
 import {createSwimmer} from './swimmer.js';
 import {createShore} from './shore.js';
 import {createLake} from './wake-surface.js';
+import {openOcean,oceanSpectrum} from '../../src/ocean.js';
+import {createOcean} from './ocean-surface.js';
 import {createRunoff} from './runoff.js';
 import {createWaterline,waterlineScissors} from './waterline.js';
 import {createSubmerged} from './submerged.js';
@@ -423,7 +428,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80,seaState='auto'}={}) {
   const solar=solarHour==null?globalSun(origin.basis):solarAtTime(solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -486,12 +491,12 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   const instant=solarHour==null?solarTime(solar):{hour:solarHour,day:solarDay};
-  return assemble(canvas,origin,shared,initial,true,solar,instant);
+  return assemble(canvas,origin,shared,initial,true,solar,instant,seaState);
 }
 
 // Keep the active view and all its GPU resources alive until the new
 // site has been successfully built. Only the player commits the swap.
-async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackSet){
+async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaState,trackSet){
   const astronomy=lunarSky(instant.day,instant.hour,origin.basis,solar);
   const {tide}=astronomy;
   const sun=sunlight(origin,solar);
@@ -558,7 +563,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   const seconds={value:0},textures=prepared?.textures;
   await yieldFrame();
   const light=sunMask(sun,regional,prepared?.light);
-  const {moonDirection,moonlight,solarEclipse}=light.uniforms;
+  const {moonDirection,moonlight,solarEclipse,lunarTint,solarTint,skyTint}=light.uniforms;
+  const spectrum=lightSpectrum(astronomy);
+  for(const name of ['lunarTint','solarTint','skyTint'])light.uniforms[name].value.fromArray(spectrum[name]);
   for(const name of ['moonRadius','sunRadius','lunarEclipse'])
     light.uniforms[name].value=astronomy[name];
   const front=precipitationChart(shared.columns,origin.basis);
@@ -567,7 +574,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   const dayObscuration={value:0};
   light.uniforms.dayObscuration=dayObscuration;
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
-  const treeLight={lunar:{moonDirection,moonlight,solarEclipse},map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
+  const treeLight={lunar:{moonDirection,moonlight,solarEclipse,lunarTint,solarTint,skyTint},map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   district=createWaterfront(origin,tread.height,sun,treeLight);
   const walkHeight=district||site?(x,z,n)=>deck(x,z,n)??tread.contact(x,z,n):tread.contact;
   await yieldFrame();
@@ -631,7 +638,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   const band=4*wakeSize*wakeSize,charts=new Float32Array(3*band);
   const surfaceData=charts.subarray(0,band),rippleData=charts.subarray(band,2*band),dropData=charts.subarray(2*band);
   const wake=createSurfaceWake({tide,size:wakeSize,span:wakeSpan,surfaceData,rippleData,dropData,groundAt,onImpact:splash.impact,onAir});
-  const lake=createLake(wake);
+  const ocean=openOcean(origin);
+  const sea=ocean?(seaState==='auto'?'swell':seaState):'lake';
+  const oceanField=ocean?oceanSpectrum(sea):null;
+  const lake=createLake(wake,oceanField);
   const shore=createShore({tide,groundAt,lake,exchange:wake.exchange,deferPresentation:true});
   const line=createWaterline();
   // RGBA16F is linearly filterable in core WebGL2. Upload floats
@@ -658,6 +668,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     facet:{value:relief.map},facetScale:{value:relief.scale},rockFace:{value:rockFace},
     minerals:{value:minerals},pathMask:{value:path},field:{value:field},
     bathymetry:{value:bathymetry},waterSpans:{value:waterSpans},
+    oceanParams:{value:new THREE.Vector4(...(oceanField?.params??[0,0,0,0]))},
+    oceanLevel:{value:0},oceanDatum:{value:0},mirrorEye:{value:false},moonTransmission:{value:1},
     actor:{value:new THREE.Vector4()},
     inspectWaves:{value:false},inspectRipples:{value:false},wakeSurface:{value:surface},wakeChart:{value:new THREE.Vector3()},rainSurface:{value:new THREE.Vector2()},
     ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
@@ -698,6 +710,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   const caustics=createCaustics(uniforms);
   Object.assign(uniforms,caustics.light,{focusStrength:{value:0}});
   await yieldFrame();
+  const night=createNightSky();
+  night.update(instant.day,instant.hour,origin.basis,solar);
+  Object.assign(uniforms,night.uniforms);
   const sky=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     uniforms,vertexShader:skyVertex,fragmentShader:skyFragment,depthWrite:false,depthTest:true,
   }));
@@ -742,6 +757,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   forest.timber.blow(storms.wind);
   const lightPlants=plantWeather(scene);
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
+  const oceanSurface=ocean?createOcean(uniforms,groundFragment,undersideFragment):null;
+  if(oceanSurface)scene.add(oceanSurface.mesh);
 
   const obstacles=[...grove.obstacles,...forest.obstacles,...(district?.obstacles??[])];
   obstacles.nearby=site?streetObstacles(site,treeline.nearby):treeline.nearby;
@@ -750,6 +767,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   await yieldFrame();
   Object.assign(avatar.mesh.material.uniforms,caustics.light);
   avatar.mesh.material.uniforms.wakeSurface=uniforms.wakeSurface;
+  avatar.mesh.material.uniforms.oceanParams=uniforms.oceanParams;
+  avatar.mesh.material.uniforms.oceanDatum=uniforms.oceanDatum;
+  avatar.mesh.material.uniforms.mirrorEye=uniforms.mirrorEye;
   avatar.mesh.material.uniforms.inspectWaves=uniforms.inspectWaves;
   avatar.mesh.material.uniforms.inspectRipples=uniforms.inspectRipples;
   avatar.mesh.material.uniforms.wakeChart=uniforms.wakeChart;
@@ -766,6 +786,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   avatar.mesh.renderOrder=-4;
   const contact=hiker?createBodyContact(avatar,hiker.body):undefined;
   const froth=createFroth({sample:wake.sample,uniforms});
+  froth.mesh.material.uniforms.oceanParams=uniforms.oceanParams;
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
   const lead=shared.lead;
   if(lead){
@@ -965,6 +986,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       ombres:grove.shadow,sillage:surface,traces:tracks.uniforms.prints.value,empreintes:tracks.uniforms.farPrints.value});
     before=cloudFloor;
     shader('approche',null,planet.approach);
+    if(oceanSurface)shader('houle',oceanSurface.mesh,oceanSurface.air);
     before=2550;
     // compile() descends into the near batch. Stage its one shared
     // shoot program first so the two links don't land on the same tick.
@@ -1146,6 +1168,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     // localAxes is orthogonal and rebuilt each frame. Its inverse maps
     // the sun into the rotated chart, never into camera coordinates.
     uniforms.sun.value.copy(sun).applyMatrix3(localAxes.transpose());
+    night.rotate(localAxes);
     moonDirection.value.fromArray(astronomy.moon).applyMatrix3(localAxes);
     uniforms.moonPositionKm.value.fromArray(astronomy.positionKm).applyMatrix3(localAxes);
     // Above the local chart the orbital shader evaluates the shadow
@@ -1201,6 +1224,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
     const moonCover=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,moonDirection.value):0;
     moonlight.value=localLight*astronomy.moonlight*(1-moonCover)*(1-THREE.MathUtils.smoothstep(sun.y,-.16,.025));
+    // Sample one atmospheric column along the direct lunar path for the
+    // whole local patch. Dry clouds also cut off the specular moon trail.
+    const lunar=moonDirection.value;
+    uniforms.moonTransmission.value=moonlight.value>0&&lunar.y>0&&clearance<12500&&!aim?
+      beamTransmission(shared.columns,basis,lunar,weatherTime,camera.position.x,camera.position.z):1;
     // The eye opens in a wood, as that of any camera does.
     dayExposure.value=aim?1:1+.7*forest.closed(camera.position.x,camera.position.z)*(1-THREE.MathUtils.smoothstep(clearance,20,60));
     lightPlants(1-(1-dayObscuration.value)*(1-solarEclipse.value),dayExposure.value);
@@ -1318,9 +1346,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       const target=base+zoom(1.09+.26*swim,1.16+.25*swim+(.32*macro*macro+.123*closeup)*(1-swim))+clearance-eyeHeight;
       const limit=groundAt(camera.position.x,camera.position.z)+.29;
       const submergedEye=target+.18-behind*Math.tan(Math.max(-.82,tilt));
-      const surfaceEye=Math.max(.4,target-behind*Math.tan(tilt)+zoom(.64,.23));
+      const localLevel=ocean?lake.height(camera.position.x,camera.position.z):0;
+      const surfaceEye=Math.max(localLevel+.4,target-behind*Math.tan(tilt)+zoom(.64,.23));
       const desired=Math.max(limit,THREE.MathUtils.lerp(surfaceEye,
-        Math.min(-.16,submergedEye),THREE.MathUtils.smoothstep(submersion,.025,.5)));
+        Math.min(localLevel-.16,submergedEye),THREE.MathUtils.smoothstep(submersion,.025,.5)));
       y=THREE.MathUtils.lerp(y,desired,local);
       tilt=THREE.MathUtils.lerp(tilt,Math.atan2(target-y,Math.max(.5,behind)),local);
       // Follow the emerging hand at a low angle. Only the guided lake
@@ -1350,6 +1379,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     uniforms.clearance.value=clearance;
     lake.time=time;
     const sample=lake.sample(camera.position.x,camera.position.z);
+    // On the open sea the eye may be in air below mean sea level, or
+    // submerged above it. Clip and mirror about the actual local level.
+    const level=uniforms.oceanLevel.value=ocean?sample.wave:0;
+    uniforms.oceanDatum.value=ocean&&avatar.mesh.visible?lake.height(x,z):0;
     const lens=y-sample.wave,angle=THREE.MathUtils.degToRad(moonLens?camera.getEffectiveFOV():camera.fov);
     const split=wet&&local>0&&line.crosses(lens,tilt,angle);
     const under=lens<0;
@@ -1364,10 +1397,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     let result;
     if(split){
       waterlineScissors(line.air,line.water,lens,tilt,angle,clipWaterline);
-      renderEye(Math.min(y,-.035),line.water);
-      result=renderEye(Math.max(y,.035),line.air);
+      renderEye(Math.min(y,level-.035),line.water);
+      result=renderEye(Math.max(y,level+.035),line.air);
       line.composite(renderer,{...sample,y:lens,tilt,yaw:yaw+pose.yaw,fov:angle,elapsed:time});
-    }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
+    }else result=renderEye(under?Math.min(y,level-.001):Math.max(y,level+.001),null);
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
     return {...result,storm,under,eyeY:y,split,snowy,hailSample,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,compactedCells:tracks.compactedCells,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
@@ -1375,6 +1408,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
     function orientEye(mirror){
+      uniforms.mirrorEye.value=mirror;
+      oceanSurface?.select(underside.visible);
       camera.rotation.set(mirror?-tilt:tilt,yaw+pose.yaw,0,'YXZ');
       if(!aim)return;
       const q=aim.rotation;
@@ -1382,7 +1417,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       camera.quaternion.premultiply(mirror?reflectedAim.set(-q.x,q.y,-q.z,q.w):q);
     }
     function renderEye(y,target){
-      const under=y<0;
+      const under=y<level;
       splash.mesh.visible=spray&&!under;
       froth.mesh.visible=foam;
       runoff.mesh.visible=drips&&!under;
@@ -1399,7 +1434,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       transmission.begin();
 
       camera.near=under?.035:Math.max(grazing?.04:.12,clearance*.035);
-      camera.far=under?105:Math.min(4*radius,y+Math.sqrt(y*(2*radius+y))+103000.);
+      camera.far=under?105:Math.min(4*radius,y+Math.sqrt(Math.max(0,y)*(2*radius+y))+103000.);
       camera.updateProjectionMatrix();
       const focal=size.y*camera.projectionMatrix.elements[5]/2;
       uniforms.cloudPixelAngle.value=1/focal;
@@ -1438,7 +1473,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       // refine the inner cap earlier for long-range observation.
       const acuity=THREE.MathUtils.lerp(1,watch.reach/1.08,THREE.MathUtils.smoothstep(clearance,12,120));
       const lod=selectTerrain(clearance,focal*acuity);
-      const report=()=>({clearance:wet&&local>0?Math.abs(y):aboveGround,wet,swimming,under,eyeY:y,submersion,
+      const report=()=>({clearance:wet&&local>0?Math.abs(y-level):aboveGround,wet,swimming,under,eyeY:y,submersion,
         surfaceSpeed:state.speed,depth:state.depth,diveBlend:state.dive,
         buoyancy:state.buoyancy,displacedVolume:state.displacedVolume,velocity:state.velocity,
         pitchBody:state.pitch,roll:state.roll,base,...lod,spacing:tile.z?grid.minStep:lod.spacing});
@@ -1454,9 +1489,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
         // virtual camera and direct view share a single light projection.
         bank.value=null;
         const top=target?.scissorTest?target.scissor.w/target.height:1;
-        if(!clipWaterline||seesUnderwaterMirror(y,tilt,angle,top)){
+        if(!clipWaterline||seesUnderwaterMirror(y-level,tilt,angle,top)){
           underside.visible=froth.mesh.visible=false;
-          camera.position.y=-y;
+          camera.position.y=2*level-y;
           orientEye(true);
           planet.select(lod,false,cull,true);
           mirror.scissorTest=false;
@@ -1466,8 +1501,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
           renderer.setRenderTarget(null);
           renderer.setClearAlpha(1);
           camera.position.y=y;
-          orientEye(false);
           underside.visible=true;
+          orientEye(false);
           froth.mesh.visible=foam;
         }
         planet.select(lod,false,cull,true,target);
@@ -1497,7 +1532,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
       // the feet come out, the visible water surface must own refraction
       // and occlusion, including partial coverage on a sloping bank.
       if(hdr&&wet&&avatar.mesh.visible&&!lead?.group.visible&&!split)
-        transmission.capture(renderer,camera,avatar.mesh,avatar.points,size.x,size.y,cull);
+        transmission.capture(renderer,camera,avatar.mesh,avatar.points,size.x,size.y,cull,uniforms.oceanDatum.value);
       // A descent over a dry trail must never bind the swimmer or the
       // caustics target. A receding sheet can remain after the actor
       // stops, so include the live solver flags in the cached view.
@@ -1529,7 +1564,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
         // last pass of a full mirror draw.
         if(reflectionPose===visiblePose && reflectedTime!==weatherTime){
           const clear=renderer.autoClear;
-          camera.position.y=-y;
+          camera.position.y=2*level-y;
           orientEye(true);
           renderer.setRenderTarget(mirror);
           renderer.autoClear=false;
@@ -1559,7 +1594,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
         habitat.group.visible=strikes.mesh.visible=flakes.mesh.visible=false;
         grove.group.visible=forest.mesh.visible=forest.timber.group.visible=false;
         splash.mesh.visible=runoff.mesh.visible=froth.mesh.visible=false;
-        camera.position.y=-y;
+        camera.position.y=2*level-y;
         orientEye(true);
         const reflectionLod=selectTerrain(Math.max(14,clearance),focal);
         // Incoming directions below the geometric horizon cannot reach
@@ -1634,7 +1669,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     return {x:0,z:0};
   }
   let disposed=false;
-  async function travel(next,{signal,solarHour,solarDay=80}={}){
+  async function travel(next,{signal,solarHour,solarDay=80,seaState:requested=seaState}={}){
     if(disposed)throw new Error('View disposed');
     const nextSolar=solarHour==null?solar:solarAtTime(solarHour,solarDay);
     const nextInstant=solarHour==null?instant:{hour:solarHour,day:solarDay};
@@ -1645,7 +1680,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     // Keep ownership of the shared renderer until this handoff finishes.
     shared.refs++;
     try{
-      const ready=await assemble(canvas,next,shared,site,false,nextSolar,nextInstant,next===origin?trackSet:undefined);
+      const ready=await assemble(canvas,next,shared,site,false,nextSolar,nextInstant,requested,next===origin?trackSet:undefined);
       if(disposed||signal?.aborted){
         ready.dispose();
         signal?.throwIfAborted();
@@ -1721,9 +1756,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     path.dispose();
     light.dispose();
     sky.geometry.dispose();
+    night.dispose();
     localSky.dispose();
     projectedSky.dispose();
     planet.dispose();
+    oceanSurface?.dispose();
     canopies.dispose();
     transmission.dispose();
     mirror.dispose();
@@ -1735,7 +1772,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
   const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),astronomy,camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),astronomy,seaState,ocean,sea,camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     stopCuts?.();

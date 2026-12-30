@@ -28,7 +28,9 @@ import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs
 import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusDescription, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
 import {createAnchorMirror} from '@this-rs/3d/ui-mirror';
 import {createExplorer, type Explorer} from '@this-rs/3d/explorer';
-import {lunarSky, type LunarSky} from '@this-rs/3d/lunar-sky';
+import {planets, stars, equatorialFrame} from '@this-rs/3d/celestial';
+import {lightSpectrum} from '@this-rs/3d/light-spectrum';
+import {lunarSky, observerFrame, type LunarSky} from '@this-rs/3d/lunar-sky';
 import {lunarGLSL} from '@this-rs/3d/lunar-shader';
 import {createCatchment} from '@this-rs/3d/catchment';
 import {hydrometeor} from '@this-rs/3d/hydrometeors';
@@ -47,6 +49,10 @@ assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'}
 {
   const sky: LunarSky = lunarSky(1, 0);
   assert.equal(sky.lunarTransmission, 1);
+  assert.equal(planets(1, 0).length, 7);
+  assert.equal(stars[0]!.name, 'Sirius');
+  assert.equal(equatorialFrame(1, 0, observerFrame(48, 2)).length, 9);
+  assert.ok(lightSpectrum(sky).lunarTint[0] > 0);
   assert.ok(sky.fraction > .99 && sky.moonlight > 0 && sky.tide.height > 0);
   assert.equal(lunarSky(1, 12).moonlight, 0);
   assert.match(lunarGLSL, /vec3 lunarDiscs\(/);

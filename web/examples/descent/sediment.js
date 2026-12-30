@@ -18,25 +18,12 @@ export function depositChart({basis}) {
 // A single, continuous 3D field for dry ground, submerged ground, and
 // the refracted and reflected views. The surface cuts the lattice at
 // different angles around the planet, without chart edges at the poles.
-export const sedimentGLSL=/* glsl */`
-uniform vec3 depositCell,depositOffset;
-// Array layers never interpolate into one another, even at grazing
-// angles. Each keeps its native resolution, footprint and mip chain.
-uniform highp sampler2DArray minerals;
-vec4 grainSample(vec2 uv){return texture(minerals,vec3(uv,0.));}
+// Define sampleTrailNormal and sampleTrailColour before this chunk.
+// The packed and two-texture versions share the full lattice and filter.
+export const groundScanGLSL=/* glsl */`
 uniform mat3 depositFrame;
 const float depositSpacing=${spacing};
 const vec3 trailMean=vec3(.575414,.503332,.418161); // rocky_trail.jpg, as stored
-
-// The fine silt and larger gravel bars are separate from the rock scan.
-// Bend the bars using two static channels on a broader oblique chart.
-// The same chart is seen directly underwater and through refraction.
-vec4 sedimentBars(vec2 p,mat2 dp,sampler2D terrain){
-  const mat2 turn=mat2(.912,.41,-.41,.912);
-  vec2 drift=dayWaterSample(terrain,turn*p,turn*dp,vec2(162.7,238.1)).ba-.5;
-  const float inv=1./19.2;
-  return textureGrad(minerals,vec3((p+vec2(2.4,1.55)*drift)*inv,0.),dp[0]*inv,dp[1]*inv);
-}
 
 // Integer PCG3D mixing avoids phase and precision loss at large keys.
 uvec3 depositHash(ivec3 cell){
@@ -69,11 +56,11 @@ vec3 deposit(ivec3 cell,vec3 delta,mat2 dp,
   // Do not differentiate across hashed UVs. Transport the pixel instead.
   mat2 footprint=scale*axis*dp;
   if(lighting){
-    vec2 n=textureGrad(minerals,vec3(uv,2.),footprint[0],footprint[1]).rg-.5;
+    vec2 n=sampleTrailNormal(uv,footprint[0],footprint[1]).rg-.5;
     slope+=w*(axis*n);
   }
   if(!pigment)return vec3(0.);
-  return w*(textureGrad(minerals,vec3(uv,1.),footprint[0],footprint[1]).rgb-trailMean);
+  return w*(sampleTrailColour(uv,footprint[0],footprint[1]).rgb-trailMean);
 }
 
 void depositLattice(vec2 p,out ivec3 cell,out vec3 f,out vec3 i,out vec3 j){
@@ -110,6 +97,27 @@ vec3 groundScan(vec2 p,mat2 dp,bool lighting,bool pigment,out vec2 slope){
   return clamp(trailMean+colour*gain,0.,1.);
 }
 
+`;
+
+export const sedimentGLSL=/* glsl */`
+uniform vec3 depositCell,depositOffset;
+// Array layers never interpolate into one another, even at grazing
+// angles. Each keeps its native resolution, footprint and mip chain.
+uniform highp sampler2DArray minerals;
+vec4 grainSample(vec2 uv){return texture(minerals,vec3(uv,0.));}
+// The fine silt and larger gravel bars are separate from the rock scan.
+// Bend the bars using two static channels on a broader oblique chart.
+// The same chart is seen directly underwater and through refraction.
+vec4 sedimentBars(vec2 p,mat2 dp,sampler2D terrain){
+  const mat2 turn=mat2(.912,.41,-.41,.912);
+  vec2 drift=dayWaterSample(terrain,turn*p,turn*dp,vec2(162.7,238.1)).ba-.5;
+  const float inv=1./19.2;
+  return textureGrad(minerals,vec3((p+vec2(2.4,1.55)*drift)*inv,0.),dp[0]*inv,dp[1]*inv);
+}
+
+vec4 sampleTrailNormal(vec2 uv,vec2 dx,vec2 dy){return textureGrad(minerals,vec3(uv,2.),dx,dy);}
+vec4 sampleTrailColour(vec2 uv,vec2 dx,vec2 dy){return textureGrad(minerals,vec3(uv,1.),dx,dy);}
+${groundScanGLSL}
 // Shallow deposits are mostly sorted quartz with patches of larger
 // clasts. Transport the same world-space footprint through refraction
 // and direct observation. Fine grains lose contrast at subpixel scale.

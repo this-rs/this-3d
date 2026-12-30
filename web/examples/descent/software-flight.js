@@ -13,6 +13,10 @@ import {softwareRenderer} from './software-renderer.js';
 import {solarAtTime} from '../../src/solar-position.js';
 import {lunarSky} from '../../src/lunar-sky.js';
 import {updateMoonLink} from './lunar-panel.js';
+import {sightline} from './observations.js';
+import {nightFrame} from '../../src/stellar-atlas.js';
+import {lightSpectrum} from '../../src/light-spectrum.js';
+import {openOcean} from '../../src/ocean.js';
 
 // Four independent views meet at the optical axis. Keep the last complete
 // image visible until all its replacements are ready, including on resize.
@@ -127,7 +131,7 @@ export function resumeFlight(orbit,site,pose){
 
 // Keep orbit, inertial drag and the atmospheric clock independent of
 // rasterisation. Only this reduced renderer uses adaptive sampling.
-export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}={}){
+export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172,seaState='auto'}={}){
   const solar=solarAtTime(solarHour,solarDay);
   const main=document.querySelector('main');
   const root=document.querySelector('#software-flight').content.firstElementChild.cloneNode(true);
@@ -162,6 +166,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
   const startTime=Number(options.get('meteo'));
   const epoch=startTime>=0&&startTime<=604800?startTime:0;
   const clock=weatherClock(performance.now());
+  let chart,sea='lake',target='lune',waveTime=0,lastWave;
   const keys=new Set(),stick=$('#ff-stick'),help=$('.ff-help'),flightHelp=help.textContent;
   let visit,lastStep,walking=false,stickId,forward=0,right=0;
   let zoom=0,flight,aspect,lastChange=0,previous,lastDraw=-Infinity,lens=false;
@@ -174,8 +179,8 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     $('#ff-height').textContent=heightLabel(view.floor);
     root.dataset.view=view.landed?'ground':view.ground?'approach':'flight';
     const visible=view.landed&&view.sky.moon[1]>=0;
-    groundButton.textContent=visible?(view.lens?'16× ✕':'Lune'):'Sol';
-    groundButton.title=visible?(view.lens?'Quitter la lunette':'Observer la Lune à la lunette (16×)'):'Explorer à pied au centre de la vue';
+    groundButton.textContent=view.lens?'16× ✕':visible?'Lune':'Sol';
+    groundButton.title=view.lens?'Quitter la lunette':visible?'Observer la Lune à la lunette (16×)':'Explorer à pied au centre de la vue';
     $('#ff-busy').hidden=true;
     if(!view.moving&&(!clock.running||!animated(view))){
       $('#ff-fps').textContent='Fixe';
@@ -307,10 +312,19 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
       const reference=fixedHeight*camera.projectionMatrix.elements[5];
       // Ground rays are in the visit's fixed tangent chart. In flight
       // they rotate with the camera, including the roll of the globe.
-      const basis=ground?worldFrame(ground.lat,ground.lon).basis:view.basis;
+      if(ground&&(chart?.lat!==ground.lat||chart?.lon!==ground.lon)){
+        chart=worldFrame(ground.lat,ground.lon);
+        sea=openOcean(chart)?(seaState==='auto'?'swell':seaState):'lake';
+      }
+      if(clock.running&&lastWave!==undefined)waveTime+=(now-lastWave)*.001;
+      lastWave=now;
+      const basis=ground?chart.basis:view.basis;
       const sky=lunarSky(solarDay,solarHour,basis,solar);
-      if(previous&&previous.lens!==lens)updateMoonLink(lens);
-      previous={...view,solar,sky,lens,width,height,focal,reference,time,version:orbit.version,aspect,moving};
+      sky.night=nightFrame(solarDay,solarHour,basis,solar);
+      sky.spectrum=lightSpectrum(sky);
+      if(previous&&previous.lens!==lens)updateMoonLink(lens,target);
+      previous={...view,solar,sky,lens,width,height,focal,reference,time,version:orbit.version,aspect,moving,
+        sea:ground?sea:'lake',waveTime};
       lastDraw=now;
       renderer.draw(previous);
     }
@@ -350,6 +364,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     if(zoom!==1||!visit||lens||flight){seek(1);return;}
     clearMotion();
     const {lat,lon}=visit.view(eyeHeight);
+    target='lune';
     lens=visit.aimMoon(lunarSky(solarDay,solarHour,worldFrame(lat,lon).basis,solar).moon);
     schedule();
   };
@@ -358,6 +373,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     button.addEventListener('click',()=>canvas.focus({preventScroll:true}));
   slider.oninput=()=>seek(slider.valueAsNumber/10000);
   weather.onchange=()=>{
+    lastWave=performance.now();
     clock.setRate(Number(weather.value),performance.now());
     if(!clock.running)$('#ff-fps').textContent='Fixe';
     schedule();
@@ -495,9 +511,11 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
       const start=sceneStart(hash);
       visit=landing(frame,frame.basis,{...start,pitch:flightRoute(1).pitch+start.pitch});
     }
-    if(zoom===1&&new URLSearchParams(location.search).get('viser')==='lune'){
+    target=new URLSearchParams(location.search).get('viser');
+    if(zoom===1&&target){
       visit??=landing(frame,frame.basis);
-      lens=visit.aimMoon(lunarSky(solarDay,solarHour,frame.basis,solar).moon);
+      const ray=sightline(target,solarDay,solarHour,frame.basis,lunarSky(solarDay,solarHour,frame.basis,solar),solar);
+      lens=!!ray&&visit.aimMoon(ray);
     }
     if(hash==='#meteo'){
       seek(level(13200));

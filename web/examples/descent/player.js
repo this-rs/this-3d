@@ -9,6 +9,7 @@ import {weatherClock,surfaceClock} from './weather-clock.js';
 import {summarize} from './timing.js';
 import {invertedWheel,wheelTravel,stepPan,stepZoom} from './zoom.js';
 import {lunarPanel,updateMoonLink} from './lunar-panel.js';
+import {seaChoices,seaKey,sightline} from './observations.js';
 import {lastDay} from './lunar-calendar.js';
 import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
@@ -49,6 +50,9 @@ function option(key,lo,hi,fallback){
 const capacity=capacityOptions(skyParams);
 const generation=Math.trunc(option('generation',0,0xffffffff,0));
 const worldFrame=(lat,lon)=>createFrame(lat,lon,generation);
+const mer=skyParams.get('mer');
+let seaState=Object.hasOwn(seaChoices,mer)?seaChoices[mer]:'auto';
+let lensTarget='lune';
 let solarHour=option('heure',0,24,7.6),solarDay=option('jour',1,lastDay,172),relighting;
 const dayHours=h=>((h%24)+24)%24;
 const epoch=option('meteo',0,604800,0),falling=surfaceClock();
@@ -348,7 +352,7 @@ function draw(force=false,now=performance.now()){
   if(moonLens.hidden===!!look.moonLens){
     moonLens.hidden=!look.moonLens;
     force=true;
-    updateMoonLink(look.moonLens);
+    updateMoonLink(look.moonLens,lensTarget);
   }
   const choosing=orbital();
   if(look.aim!==aim){advanceAim(now);force=true;}
@@ -943,7 +947,7 @@ function showDeviceError(error){
   // Keep the requested scene and build, not temporary host parameters.
   const version=url.searchParams.get('v');
   const scene=url.searchParams;
-  const selected=['heure','jour','meteo','generation','loupe','age','veines','expression'].filter(key=>scene.has(key))
+  const selected=['heure','jour','meteo','mer','viser','generation','loupe','age','veines','expression'].filter(key=>scene.has(key))
     .map(key=>[key,scene.get(key)]);
   url.search='';
   if(version&&/^[a-f0-9]+$/i.test(version))url.searchParams.set('v',version);
@@ -1015,16 +1019,22 @@ function fail(error){
   if(typeof __NADIR_DEVICE__==='undefined'||__NADIR_DEVICE__){
     showDeviceError(error);
   }else{
-    import('./fallback.js').then(({fallback})=>fallback(error,center??view?.origin??destination(),destination,showError,{solarHour,solarDay}))
+    import('./fallback.js').then(({fallback})=>fallback(error,center??view?.origin??destination(),destination,showError,{solarHour,solarDay,seaState}))
       .catch(reason=>{console.error(reason);showError(error);});
   }
 }
 
 function connect(){
   const calendar=lunarPanel(solarPanel),notice=$('#solar-state');
-  function pointAtMoon(){
-    const [x,y,z]=view.astronomy.moon;
+  function pointAtBody(target){
+    const ray=sightline(target,solarDay,solarHour,view.origin.basis,view.astronomy,view.solar);
+    if(!ray)return;
+    const [x,y,z]=ray;
     if(progress!==1||y<0)return;
+    lensTarget=target;
+    look.groundCamera=undefined;
+    updateMoonLink(true,lensTarget);
+    moonLens.setAttribute('aria-label','Quitter la lunette, grossissement 16 fois');
     setRunning(false);
     setCruise(false);
     setPerson(false);
@@ -1038,7 +1048,7 @@ function connect(){
     if(suspended||closed)return;
     const site=selectedSite();
     $('#solar-site').textContent=coordinates(site);
-    calendar.show(worldFrame(site.lat,site.lon),solarDay,solarHour,progress===1,look.moonLens);
+    calendar.show(worldFrame(site.lat,site.lon),solarDay,solarHour,progress===1,look.moonLens,lensTarget,seaState);
   };
   $('#solar-cancel').onclick=()=>solarPanel.close();
   solarPanel.onclose=()=>{
@@ -1056,8 +1066,9 @@ function connect(){
     const instant=calendar.selected();
     if(!instant)return;
     const {day,hour:nextHour}=instant;
-    if(day===solarDay&&nextHour===solarHour){
-      if(calendar.aiming)pointAtMoon();
+    const nextSea=calendar.seaState;
+    if(day===solarDay&&nextHour===solarHour&&nextSea===seaState){
+      if(calendar.aiming)pointAtBody(calendar.target);
       else if(look.moonLens){look.moonLens=false;invalidate();}
       solarPanel.close();
       return;
@@ -1072,7 +1083,7 @@ function connect(){
     notice.textContent='Calcul des ombres…';
     let ready;
     try{
-      ready=await source.travel(source.origin,{signal:controller.signal,solarHour:nextHour,solarDay:day});
+      ready=await source.travel(source.origin,{signal:controller.signal,solarHour:nextHour,solarDay:day,seaState:nextSea});
       if(controller.signal.aborted||closed||suspended||!solarPanel.open)return;
       if(view!==source||pending||drag||aim||zoom||running){
         notice.textContent='La position a changé. Applique à nouveau la lumière.';
@@ -1088,14 +1099,17 @@ function connect(){
       source.dispose();
       solarHour=nextHour;
       solarDay=day;
+      seaState=nextSea;
       look.moonLens=false;
-      if(calendar.aiming)pointAtMoon();
+      if(calendar.aiming)pointAtBody(calendar.target);
       cadence?.reset();
       invalidate();
       solarPanel.close();
       const url=new URL(location.href);
       url.searchParams.set('heure',String(+solarHour.toFixed(8)));
       url.searchParams.set('jour',String(day));
+      if(seaState==='auto')url.searchParams.delete('mer');
+      else url.searchParams.set('mer',seaKey(seaState));
       history.replaceState(null,'',url);
     }catch(error){
       if(!controller.signal.aborted){
@@ -1539,7 +1553,7 @@ function connect(){
   }
   addEventListener('hashchange',()=>followHash());
   followHash();
-  if(skyParams.get('viser')==='lune')pointAtMoon();
+  if(skyParams.has('viser'))pointAtBody(skyParams.get('viser'));
   $('#offshore').onclick=()=>{
     if(view.origin.home)jump({z:-61,pitch:.028},true,look.wetsuit);
     else location.hash='nage';
@@ -2229,7 +2243,7 @@ async function initialise(){
   try{if(!measurement&&!diagnostic&&!stepSite(location.hash))trackStorage=localStorage;}catch{/* The session journal still works. */}
   const skin={age:option('age',26,86,undefined),veins:option('veines',0,2,1),
     expression:skyParams.get('expression')};
-  const initial=await createDescent(canvas,origin,{walkerMass,skin,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  const initial=await createDescent(canvas,origin,{walkerMass,skin,trackStorage,solarHour,solarDay,seaState,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}

@@ -44,6 +44,14 @@ vec2 localFold(vec3 delta,float altitude,float span){
   return clamp(.5+.76*(a-.5)+.65*(b-.5),0.,1.);
 }
 
+vec4 sampleCliff(vec2 uv,vec2 dx,vec2 dy){return textureGrad(rockFace,uv,dx,dy);}
+${mineralScanGLSL()}
+`;
+
+// Both renderers provide a sampleCliff function and use these same
+// projections, physical scales and subpixel filters.
+export function mineralScanGLSL(frame='planetBasis',position='site'){
+  return /* glsl */`
 // Joint faces and chipped edges carry correlated slopes, reflectance and
 // occlusion. Reconstruct in the planetary basis, including on vertical cuts.
 // Use the unwarped footprint so a change of mip cannot magnify a fissure.
@@ -51,18 +59,18 @@ struct Mineral {vec3 slope;vec2 tone;};
 Mineral cliffScan(vec3 uv,vec3 w,vec3 dx,vec3 dy){
   const vec4 mean=vec4(128./255.,128./255.,.427,.46);
   vec4 a=vec4(0.),b=a,c=a;
-  if(w.x>0.)a=w.x*(textureGrad(rockFace,uv.yz,dx.yz,dy.yz)-mean);
-  if(w.y>0.)b=w.y*(textureGrad(rockFace,uv.zx+.37,dx.zx,dy.zx)-mean);
-  if(w.z>0.)c=w.z*(textureGrad(rockFace,uv.xy+.71,dx.xy,dy.xy)-mean);
+  if(w.x>0.)a=w.x*(sampleCliff(uv.yz,dx.yz,dy.yz)-mean);
+  if(w.y>0.)b=w.y*(sampleCliff(uv.zx+.37,dx.zx,dy.zx)-mean);
+  if(w.z>0.)c=w.z*(sampleCliff(uv.xy+.71,dx.xy,dy.xy)-mean);
   return Mineral(vec3(b.g+c.r,c.g+a.r,a.g+b.r),a.ba+b.ba+c.ba);
 }
 Mineral exposedMineral(vec3 face,SurfacePixel pixel,vec2 warp){
   float plates=detailWeight(pixel.span,width_plate);
   if(plates<=0.)return Mineral(vec3(0.),vec2(0.));
-  vec3 w=max(vec3(0.),abs(planetBasis*face)-.30);
+  vec3 w=max(vec3(0.),abs(${frame}*face)-.30);
   w=normalize(w*w);
-  vec3 dx=planetBasis*pixel.dx,dy=planetBasis*pixel.dy;
-  vec3 v=planetBasis*site;
+  vec3 dx=${frame}*pixel.dx,dy=${frame}*pixel.dy;
+  vec3 v=${frame}*${position};
   const float a=1./${plate},b=1./${chip};
   vec3 bend=vec3(warp.x,warp.y,-.67*warp.x+.73*warp.y);
   Mineral slab=cliffScan(plateOrigin+a*(v+1.65*bend),w,a*dx,a*dy);
@@ -81,6 +89,7 @@ Mineral exposedMineral(vec3 face,SurfacePixel pixel,vec2 warp){
       slab.slope+=.42*grit*flake.slope;
     }
   }
-  return Mineral(plates*slab.slope*planetBasis,plates*slab.tone);
+  return Mineral(plates*slab.slope*${frame},plates*slab.tone);
 }
 `;
+}

@@ -29,6 +29,11 @@ try {
   assert.equal(await page.inputValue('#solar-number'),'267');
   assert.equal(await page.inputValue('#solar-hour'),'02:49');
   assert.ok(await page.isHidden('#moon-aim'));
+  assert.ok(await page.isHidden('#ocean-state'));
+  assert.equal(await page.locator('#sky-target optgroup').first().locator('option').count(),7);
+  await page.selectOption('#sky-target','sirius');
+  assert.match(await page.textContent('#object-position'),/Magnitude -1,4/);
+  assert.ok(await page.isHidden('#moon-aim'));
   assert.equal(await page.inputValue('#lunar-minute'),'169');
   assert.match(await page.textContent('#lunar-events'),/Lever/);
   await page.focus('#lunar-minute');

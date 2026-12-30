@@ -319,6 +319,11 @@ const fragment=/* glsl */`
       if(opacity==0.)discard;
       gl_FragColor=vec4(pigment*c.rgb/c.a,opacity);
     #endif
+    #ifdef LINEAR_MEADOW
+      gl_FragColor=sRGBTransferEOTF(gl_FragColor);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    #endif
   }`;
 
 // A tuft shares one measured point on the moving ground. Keep its roots
@@ -519,17 +524,20 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       if(distance<(broad?1.18:.52) && Math.abs(z)<32)continue;
       normal[1]=NaN;
       const y=original?height(x,z,normal):ground(x,z,normal);
-      if(!Number.isFinite(y)||y<(broad?.56:.3)||y>2170)continue;
+      // A playable level can measure y from its own local datum.
+      // Ecology follows altitude, roots remain on the physical triangles.
+      const datum=origin?.datum??0,altitude=y+datum;
+      if(!Number.isFinite(y)||altitude<(broad?.56:.3)||altitude>2170)continue;
       const wet=habitat?.moisture(x,z);
-      const climate=habitat?.climate?.(y,wet);
-      const growth=habitat?habitat.grass(y,climate):1;
+      const climate=habitat?.climate?.(altitude,wet);
+      const growth=habitat?habitat.grass(altitude,climate):1;
       if(!growth)continue;
       const local=moisture(x*.113,z*.113,seed),warp=moisture(z*.49,x*.49,seed);
       const balance=climate?.19*climate.tropical-.31*climate.aridity:0;
       const damp=habitat?saturate(.55*local+.45*wet+balance):local;
       const cover=saturate(.51+.54*(damp-.5)+.73*(warp-.5)
         +.56*(moisture(x*1.83+.8*warp,z*1.83+damp,seed)-.5));
-      const verge=(Math.abs(z)<32?saturate((distance-.52)*1.31):1)*saturate((y-.3)*.74);
+      const verge=(Math.abs(z)<32?saturate((distance-.52)*1.31):1)*saturate((altitude-.3)*.74);
       const edge=saturate((span-1-Math.abs(x))/fade)*saturate((back-1-z)/fade)
         *saturate((z+front-1)/fade);
       // Fill the original edge taper with its complementary probability.
@@ -562,7 +570,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       if(origin?.home&&districtSite&&districtDistance(x,z)<.8)continue;
       if(habitat?.streets?.(x,z))continue;
       const grade=Math.sqrt(dx*dx+dz*dz);
-      if(!Number.isFinite(grade)||!Number.isFinite(y0)||y0<.28||!(ny>0))continue;
+      if(!Number.isFinite(grade)||!Number.isFinite(y0)||y0+datum<.28||!(ny>0))continue;
       const slope=mapped?Math.sqrt(horizontal)/ny:grade;
       if(mapped){
         // A hard threshold on the triangle derivative cuts straight lines
@@ -576,7 +584,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       // Thin both draws by the same ground mixture as the walking mesh.
       // Test after consuming the traits so a bare patch cannot shift the
       // planting sequence of the next meadow. No per-blade ground probes.
-      const {grass}=groundMix(site,x,z,y0,ny*inv);
+      const {grass}=groundMix(site,x,z,y0+datum,ny*inv);
       if(grass<=.2||grass<.55&&hue>=THREE.MathUtils.smoothstep(grass,.2,.55))continue;
       // Reuse the terrain normal, shadow and moisture samples. Cooler,
       // damp shade favours broad foliage. Exposed slopes shed water

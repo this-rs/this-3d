@@ -43,13 +43,121 @@ float fxMark(int kind, vec2 q, float seed) {
   return left * sqrt(left);
 }
 struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall, time; };
+#ifdef FX_WATER_LIGHT
+  // Optional moving light in the Three water passes. The host already
+  // includes phase, atmospheric transmission and eclipse coverage.
+  uniform vec3 uWaterDirection;
+  uniform vec4 uWaterLight; // direct RGB, diffuse gain (-1 for authored water)
+  uniform vec4 uWaterWind; // wind axis, dominant k in rad/m, clock rate
+  uniform sampler2D uWaterEnvironment;
+  uniform bool uWaterHasEnvironment;
+  uniform vec2 uWaterOverrides;
+  varying vec3 vWaterField, vWaterWind;
+
+  vec3 fxWaterSky(FxSea s, vec3 ray) {
+    float rise = clamp(ray.y, 0., 1.);
+    vec3 gradient = mix(s.horizon, s.sky, rise);
+    if (!uWaterHasEnvironment || all(equal(uWaterOverrides, vec2(1.)))) return gradient;
+    // Sample the same upper hemisphere as the direct eye. Explicit
+    // horizon and zenith colours replace their own end of the gradient.
+    float azimuth = dot(ray.xz, ray.xz) > 1e-10 ? atan(ray.x, -ray.z) : 0.;
+    vec2 uv = vec2(azimuth / 6.28318530718 + .5, asin(rise) / 1.57079632679);
+    vec3 env = textureLod(uWaterEnvironment, uv, 0.).rgb;
+    if (uWaterOverrides.x > 0.) return mix(env, s.sky, rise);
+    if (uWaterOverrides.y > 0.) return mix(s.horizon, env, rise);
+    return env;
+  }
+
+  // Fine optical slopes below the scale of the authored mesh. These
+  // gravity-capillary packets travel with its phase convention. Suppress
+  // a component only when its own projected frequency reaches Nyquist.
+  vec2 fxShortWaves(vec2 p, mat2 pixel, float time, vec4 k, vec4 angle, vec4 phase) {
+    vec4 x = cos(angle), z = sin(angle);
+    vec4 dx = abs(x * pixel[0].x + z * pixel[0].y);
+    vec4 dz = abs(x * pixel[1].x + z * pixel[1].y);
+    vec4 gain = 1. - smoothstep(.44, 3.14159265, k * max(dx, dz));
+    vec4 omega = sqrt(k * (9.81 + .000073 * k * k));
+    vec4 slope = -gain * cos(k * (x * p.x + z * p.y) + phase + omega * time);
+    return vec2(dot(slope, x), dot(slope, z));
+  }
+
+  // Unresolved glitter over the moving facets. GGX and height-correlated
+  // Smith visibility keep the long trail in the direction of the source.
+  vec3 fxWaterGlint(vec3 n, vec3 view, float nv, float alpha) {
+    float nl = dot(n, uWaterDirection);
+    if (uWaterDirection.y <= 0. || nl <= 0. || nv <= 0.) return vec3(0.);
+    vec3 h = uWaterDirection + view;
+    h *= inversesqrt(max(1e-8, dot(h, h)));
+    float nh = clamp(dot(n, h), 0., 1.), a2 = alpha * alpha;
+    float d = nh * nh * (a2 - 1.) + 1.;
+    float g = .5 / max(.001, nl * sqrt(nv * nv * (1. - a2) + a2)
+                              + nv * sqrt(nl * nl * (1. - a2) + a2));
+    float f = .0204 + .9796 * pow(1. - clamp(dot(view, h), 0., 1.), 5.);
+    float sparkle = min(1.6, .0037 * nl * f * a2 * g / (d * d));
+    return uWaterLight.rgb * (sparkle * smoothstep(0., .04, nv));
+  }
+
+  vec4 fxLitSea(FxSea s, vec3 normal, vec3 view, float high) {
+    vec2 p = vWaterField.xy;
+    mat2 pixel = mat2(dFdx(p), dFdy(p));
+    float span = max(length(pixel[0]), length(pixel[1]));
+    float time = s.time * uWaterWind.w;
+    float steepness = uWaterWind.z * s.tall;
+    // A long low swell still carries capillary waves. Rest water
+    // (zero height) alone remains a mirror.
+    float wind = sqrt(steepness / (steepness + .034)) * (.68 + .68 * smoothstep(.06, .2, steepness));
+    float crest = smoothstep(.07, .235, vWaterField.z) * smoothstep(-.15, .95, high / max(.0001, s.tall));
+    float gust = fxNoise(p * vec2(.13, .22) + vec2(.57, .08) * time);
+    vec2 slope = .026 * fxShortWaves(p, pixel, time, vec4(3.79, 5.37, 7.12, 9.83),
+      vec4(.32, -.71, .18, .92), vec4(.84, 2.71, 4.36, 1.43));
+    slope += .021 * fxShortWaves(p, pixel, time, vec4(13.45, 17.68, 23.79, 34.93),
+      vec4(-.18, .53, -1.02, .08), vec4(4.09, 2.5, 1.31, .49));
+    slope += .014 * fxShortWaves(p, pixel, time, vec4(55.8, 77.3, 125.58, 237.11),
+      vec4(.74, -.79, -.35, 1.25), vec4(3.61, .57, 2.04, 5.3));
+    slope *= wind * (.54 + .87 * gust + .47 * crest);
+    vec3 across = normalize(cross(vWaterWind, normal));
+    vec3 n = normalize(normal + cross(normal, across) * slope.x + across * slope.y);
+    float nv = clamp(dot(n, view), 0., 1.);
+    // Unpolarised air-to-water Fresnel, also giving the refracted
+    // angle for Beer-Lambert attenuation along the submerged path.
+    float ct = sqrt(1. - (1. - nv * nv) / 1.777);
+    float rs = (nv - 1.333 * ct) / (nv + 1.333 * ct);
+    float rp = (1.333 * nv - ct) / (1.333 * nv + ct);
+    float f = .5 * (rs * rs + rp * rp);
+    vec3 through = exp(-(1. - s.deep) * vec3(.43, .23, .17) * (s.depth / ct));
+    vec3 body = mix(s.deep, s.color, through) * uWaterLight.w;
+    vec3 ray = reflect(-view, n);
+    float rough = .009 + wind * (.039 + .064 * smoothstep(.02, .75, span)) + .024 * crest;
+    vec3 light = mix(body, fxWaterSky(s, ray), f) + fxWaterGlint(n, view, nv, rough);
+    float opacity = mix(s.opacity * (1. - .6 * through.g), 1., f);
+    if (crest * s.foam > 0.) {
+      // Air entrainment follows compressed high crests, with bright
+      // streaks and finer bubbles drifting just behind the wave front.
+      vec2 q = p + vec2(.82 * sqrt(9.81 / uWaterWind.z), .027) * time;
+      vec2 swirled = mat2(.8, -.6, .6, .8) * q;
+      float patches = mix(fxNoise(q * vec2(1.63, .82)), .5, smoothstep(.15, .56, span));
+      float flecks = fxNoise(swirled * vec2(5.8, 3.1));
+      float bubbles = mix(fxNoise(q * 21.), flecks, smoothstep(.014, .06, span));
+      bubbles = mix(bubbles, .5, smoothstep(.05, .18, span));
+      float foam = s.foam * crest * smoothstep(.19, .74, .62 * patches + .38 * bubbles + .17 * crest);
+      vec3 white = vec3(.68, .78, .81) * (uWaterLight.w + .043 * uWaterLight.rgb * max(0., dot(n, uWaterDirection)));
+      light = mix(light, white, foam);
+      opacity = mix(opacity, 1., foam);
+    }
+    return vec4(light, clamp(opacity, 0., 1.));
+  }
+#endif
 // A place of the water, 'high' over its level: 'n' is up from it and 'v' the way to the eye.
 vec4 fxSea(FxSea s, vec3 n, vec3 v, vec3 place, float high) {
+  #ifdef FX_WATER_LIGHT
+    if (uWaterLight.w >= 0.) return fxLitSea(s, n, v, high);
+  #endif
   float c = clamp(dot(n, v), .02, 1.), slant = 1. - c, f = .02 + .98 * slant * slant * slant * slant * slant;
   // Each colour fades towards that of the deep, the more the longer the way down is.
   vec3 left = exp((s.deep - 1.) * (s.depth / c * .35)), sky = mix(s.horizon, s.sky, clamp(reflect(-v, n).y, 0., 1.));
   float crest = smoothstep(.55, 1., high / max(s.tall, 1e-4) * .5 + .5), foam = s.foam * crest * smoothstep(.35, .7, fxCloud(place.xz * 3. + s.time * .2));
-  return vec4(mix(mix(s.deep, s.color, left), sky, f) + foam, clamp(mix(s.opacity * (1. - .6 * left.g), 1., f) + foam, 0., 1.));
+  vec3 body = mix(s.deep, s.color, left), white = vec3(foam);
+  return vec4(mix(body, sky, f) + white, clamp(mix(s.opacity * (1. - .6 * left.g), 1., f) + foam, 0., 1.));
 }
 struct FxMist { vec3 half_, light; float dense, noise, shafts, seed, time; };
 // The way of a ray through a box of mist, one at a time: what of it is in the box is cut in 24. Where the first of them starts,

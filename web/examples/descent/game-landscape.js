@@ -1,0 +1,166 @@
+// A distant ring for authored stages. Sample the planet in the same
+// east/up/south chart as the observer. The landscape never enters ray queries,
+// the physics world or the local shadow map.
+import {BufferAttribute,BufferGeometry,Float32BufferAttribute,Group,Mesh,ShaderMaterial,Vector3,Vector4} from 'three';
+import {worldFrame} from './world.js';
+import {oceanGLSL,oceanSpectrum} from '../../src/ocean.js';
+import {grid} from './site.js';
+import {groundForm,groundMix} from './ground-form.js';
+import {createMeadow} from './meadow.js';
+import {growingSun,plantLight} from './plant-light.js';
+import {gameForest} from './game-forest.js';
+import {buildRings,smooth,stride} from '../../presentation/planet-rings.js';
+import {surfaceDetailGLSL} from '../../presentation/surface-detail.js';
+
+// This is the explorer's mesh producer. Keep the annuli and leave the
+// central patch to the authored level or the live WASM terrain tiles.
+export function distantRelief(site,extent,sea=false,stage=false){
+  const guard=Math.max(16,extent),base=Math.max(0,site.height(0,0));
+  const minStep=2*guard/grid.half,levels=Math.max(1,Math.ceil(Math.log2(62000/guard)));
+  const {vertices,annuli,centers,coreLength}=buildRings({...grid,levels,minStep,height:site.height,
+    reuseKnots:true,relief:groundForm(site)});
+  const count=vertices.length/stride;
+  const coordinates=new Float32Array(count*3),normals=new Float32Array(count*3);
+  const elevations=new Float32Array(count),pigments=new Float32Array(count*3);
+  for(let i=0;i<count;i++){
+    const j=i*stride,x=vertices[j],z=vertices[j+2],h=vertices[j+3];
+    const blend=smooth((Math.max(Math.abs(x),Math.abs(z))-guard)/(guard+65));
+    // Preserve the curvature and the resolved surface at each octave.
+    // Fade down the first strip to avoid clipping through the level.
+    const height=vertices[j+1]-Math.min(h,0)-base;
+    coordinates.set([x,blend*height-(1-blend)*(sea ? .18 : .6),z],3*i);
+    normals.set(vertices.subarray(j+4,j+7),3*i);
+    elevations[i]=sea&&blend<1?-1:h;
+    const {rock,earth,sand,grass,snow}=groundMix(site,x,z,h,vertices[j+5]);
+    pigments.set([.21*rock+.17*earth+.41*sand+.083*grass+.78*snow,
+      .174*rock+.11*earth+.32*sand+.121*grass+.82*snow,
+      .144*rock+.069*earth+.18*sand+.055*grass+.89*snow],3*i);
+  }
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute(coordinates,3));
+  geometry.setAttribute('normal',new Float32BufferAttribute(normals,3));
+  geometry.setAttribute('altitude',new Float32BufferAttribute(elevations,1));
+  geometry.setAttribute('tint',new Float32BufferAttribute(pigments,3));
+  // A finite stage may have a rectangular or irregular edge. Continue
+  // the first ring underneath it, without filling a tiled world or lake.
+  if(stage){
+    const indices=new Uint32Array(annuli.length+coreLength);
+    indices.set(annuli);
+    indices.set(centers.subarray(0,coreLength),annuli.length);
+    geometry.setIndex(new BufferAttribute(indices,1));
+  }else geometry.setIndex(new BufferAttribute(annuli,1));
+  return geometry;
+}
+
+const vertexShader=/* glsl */`
+attribute float altitude;
+attribute vec3 tint;
+varying vec3 site,slope,pigment;
+varying float height;
+void main(){
+  site=(modelMatrix*vec4(position,1.)).xyz;
+  slope=normal;
+  height=altitude;
+  pigment=tint;
+  gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
+}`;
+
+const fragmentShader=/* glsl */`
+uniform highp sampler3D grainField;
+uniform vec3 beam,source;
+uniform float diffuse,seconds;
+${oceanGLSL}
+varying vec3 site,slope,pigment;
+varying float height;
+void main(){
+  vec3 ray=site-cameraPosition;
+  float range=length(ray);
+  ray/=range;
+  vec3 n=normalize(slope);
+  vec3 horizon=nadirAir(normalize(vec3(ray.x,.001,ray.z))).rgb;
+  SurfacePixel pixel=surfacePixel(site);
+  vec3 c;
+  if(height<0.){
+    // The fjord and the outer ocean carry the same wave packets. Once
+    // individual facets are subpixel, the unresolved slopes still broaden
+    // the reflection. The far bank occludes the sky at grazing incidence.
+    vec2 tilt=oceanWave(site.xz,pixel.span).xy;
+    vec3 waterNormal=normalize(vec3(tilt.x,1.,tilt.y));
+    vec3 r=reflect(ray,waterNormal);
+    float incidence=clamp(dot(-ray,waterNormal),0.,1.);
+    float f=.0204+.9796*pow(1.-incidence,5.);
+    float visibleSky=smoothstep(-.075,.23,r.y);
+    vec3 reflected=mix(vec3(.042,.083,.1)*diffuse,nadirAir(r).rgb,visibleSky);
+    c=mix(vec3(.009,.058,.068)*diffuse,reflected,f);
+    c+=beam*pow(max(0.,dot(r,source)),480.)*.32;
+    c=mix(horizon,c,exp(-range*.000093));
+  }else{
+    // Terrain colour depends on elevation, exposure and slope. Texture
+    // coordinates remain in metres when the player turns or walks.
+    vec3 rock=texture(grainField,site*.0025).rgb-.5;
+    vec3 detail=texture(grainField,site*.047).rgb-.5;
+    float up=n.y+.22*rock.x+.15*detail.g;
+    float grain=detailWeight(pixel.span,width_plate);
+    vec3 ground=pigment*max(.23,1.+rock.z+detail.x);
+    n=normalize(n+.17*rock+.29*grain*detail);
+    c=ground*(vec3(.38,.47,.61)*diffuse*(.45+.55*up)+beam*max(0.,dot(n,source)));
+    c=mix(horizon,c,exp(-range*vec3(.000081,.000096,.00012)));
+  }
+  gl_FragColor=vec4(c,1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+export function gameLandscape({latitude,longitude,extent,center,sea,stage},air,panorama){
+  if(extent>=30000)return null;
+  const site=worldFrame(latitude,longitude);
+  const u={nadirSky:{value:air.texture},grainField:{value:air.density},beam:{value:new Vector3()},
+    source:{value:new Vector3()},diffuse:{value:1},seconds:{value:0},
+    oceanParams:{value:new Vector4(...oceanSpectrum(sea||'calm').params)}};
+  const mesh=new Mesh(distantRelief(site,extent,sea,stage),
+    new ShaderMaterial({vertexShader,fragmentShader:surfaceDetailGLSL+panorama+fragmentShader,uniforms:u,fog:false}));
+  const forest=sea?null:gameForest(site,mesh.geometry,extent);
+  if(forest)mesh.add(forest.group);
+  mesh.name='Nadir · horizon';
+  mesh.position.fromArray(center);
+  mesh.raycast=()=>{};
+  return {mesh,animate(seconds){u.seconds.value=seconds;},update(direction,colour,direct,diffuse){
+    u.source.value.fromArray(direction);
+    u.beam.value.set(colour.r,colour.g,colour.b).multiplyScalar(1.47*direct);
+    u.diffuse.value=diffuse;
+  },dispose(){
+    forest?.dispose();
+    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();
+  }};
+}
+
+// Use the explorer's cell sampler, herb atlas, curved blades and LODs.
+// Only the height probe changes. Missing tiles cannot grow floating roots.
+export function gameMeadow({latitude,longitude,seed,height}){
+  const site=worldFrame(latitude,longitude);
+  const group=new Group(),sun=growingSun.clone(),clock={value:0};
+  group.name='Nadir · prairie';
+  const surface=(x,z)=>height(x,z)??NaN;
+  const shade={light:()=>1,stamp:()=>{}};
+  const origin={basis:site.basis,home:false,datum:Math.max(0,site.height(0,0))};
+  const meadow=createMeadow(group,surface,shade,sun,clock,null,seed,surface,null,null,null,null,origin);
+  for(const blade of group.children){
+    blade.material.defines.LINEAR_MEADOW=1;
+    blade.raycast=()=>{};
+  }
+  return {group,light(direction,transmission){
+    sun.fromArray(direction);
+    const day=plantLight(sun).value;
+    day.multiplyScalar(.55+.45*transmission);
+    for(const blade of group.children)blade.material.uniforms.plantDay.value.copy(day);
+  },animate(seconds,camera){
+    clock.value=seconds;
+    const eye=camera.position;
+    for(const blade of group.children)blade.material.uniforms.plantWind.value.set(2.4,1.1,seconds,0);
+    meadow.update(eye.y-(height(eye.x,eye.z)??0),camera);
+  },dispose(){
+    group.removeFromParent();
+    meadow.dispose();
+    for(const blade of group.children){blade.geometry.dispose();blade.material.dispose();}
+  }};
+}

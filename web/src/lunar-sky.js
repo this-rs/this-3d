@@ -2,6 +2,7 @@
 // full Moon. Lengths are km for the orbit and SI for surface dynamics.
 import {projectSun,solarLongitude,solarTilt,solarAtTime} from './solar-position.js';
 import {overlap,solarVisibility} from './lunar-shadow.js';
+import {lunarExtinction} from './light-spectrum.js';
 
 const tau=2*Math.PI,month=29.530588853,anomalistic=27.55455;
 const inclination=5.145*Math.PI/180,eccentricity=.0549;
@@ -9,6 +10,15 @@ const meanDistance=384400,earthRadius=6371,lunarRadius=1737.4;
 const reference=[1,0,0,0,1,0,0,0,1];
 const clamp=x=>Math.min(1,Math.max(-1,x));
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+
+/** Geographic degrees. Columns in planet coordinates are east, up and south. */
+export function observerFrame(latitude=0,longitude=0){
+  if(!Number.isFinite(latitude)||Math.abs(latitude)>90||
+     !Number.isFinite(longitude)||Math.abs(longitude)>180)throw new RangeError('Invalid observer coordinates');
+  const a=latitude*(Math.PI/180),b=longitude*(Math.PI/180);
+  const c=Math.cos(a),s=Math.sin(a),u=Math.sin(b),v=Math.cos(b);
+  return [v,-u,0,u*c,v*c,-s,u*s,v*s,c];
+}
 
 function validFrame(basis){
   if(basis?.length!==9||!Array.from(basis).every(Number.isFinite))return false;
@@ -58,7 +68,10 @@ function tideAt(sun,solarKm,moon,distanceKm){
  * Pass the unwrapped game day so the Moon keeps moving across New Year.
  * A pre-baked solar direction can be supplied by the landscape. */
 export function lunarSky(day,hour,basis=reference,solar){
-  if(!Number.isFinite(day)||day<1||day>Number.MAX_SAFE_INTEGER||
+  // At local midnight on day one an eastern observer still sees the
+  // preceding afternoon at the reference meridian.
+  const previous=day===0&&basis!==reference&&hour>=12;
+  if(!Number.isFinite(day)||(!previous&&day<1)||day>Number.MAX_SAFE_INTEGER||
      !Number.isFinite(hour)||hour<0||hour>24)throw new RangeError('Invalid lunar day or hour');
   if(basis!==reference&&!validFrame(basis))
     throw new RangeError('Expected an orthonormal east, up, south basis');
@@ -107,11 +120,12 @@ export function lunarSky(day,hour,basis=reference,solar){
   const moonRadius=Math.asin(lunarRadius/range);
   const solarEclipse=sun[1]>-sunRadius?overlap(sunRadius,moonRadius,Math.acos(clamp(dot(sun,moon)))):0;
   const fraction=(1-clamp(dot(moon,sun)))/2;
-  // Lambert sphere phase integral and inverse-square falloff. The
-  // horizon extinguishes the direct beam independently of the phase.
-  const alpha=Math.acos(2*fraction-1);
-  const reflected=Math.max(0,(Math.sin(alpha)+(Math.PI-alpha)*Math.cos(alpha))/Math.PI);
-  const air=moon[1]>0?Math.exp(-.14*(1/moon[1]-1)):0;
+  // Integrated V-band magnitude law (Krisciunas & Schaefer, 1991).
+  // Backscattering makes a quarter Moon much dimmer than half a full
+  // Moon. Taper the empirical law to zero at exact conjunction.
+  const alpha=Math.acos(2*fraction-1)*180/Math.PI;
+  const reflected=10**(-.4*(.026*alpha+4e-9*alpha**4))*Math.min(1,fraction/.02);
+  const air=lunarExtinction(moon[1]);
   const moonlight=reflected*air*(meanDistance/range)**2*(149597870.7/solarKm)**2*lunarTransmission;
   return {sun,moon,positionKm:geocentric.map(v=>v*distanceKm),phase,fraction,waxing:phase<.5,distanceKm,moonRadius,sunRadius,
     solarEclipse,lunarEclipse,lunarTransmission,moonlight,tide:tideAt(sun,solarKm,geocentric,distanceKm)};

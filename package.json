@@ -70,6 +70,18 @@
       "types": "./web/presentation/planet-geology.d.ts",
       "import": "./web/presentation/planet-geology.js"
     },
+    "./celestial": {
+      "types": "./web/src/celestial.d.ts",
+      "import": "./web/src/celestial.js"
+    },
+    "./light-spectrum": {
+      "types": "./web/src/light-spectrum.d.ts",
+      "import": "./web/src/light-spectrum.js"
+    },
+    "./night-sky": {
+      "types": "./web/src/night-sky.d.ts",
+      "import": "./web/src/night-sky.js"
+    },
     "./lunar-sky": {
       "types": "./web/src/lunar-sky.d.ts",
       "import": "./web/src/lunar-sky.js"

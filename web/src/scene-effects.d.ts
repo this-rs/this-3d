@@ -1,4 +1,4 @@
-import type {BufferGeometry,Camera,Group,Matrix4,Object3D,Scene,WebGLRenderTarget,WebGLRenderer} from 'three';
+import type {BufferGeometry,Camera,Group,Matrix4,Object3D,Scene,Texture,WebGLRenderTarget,WebGLRenderer} from 'three';
 import type {TrailHistory} from './scene-effects-sim.js';
 import type {SceneSky} from './scene-schema.js';
 import type {EffectLimits,SceneEffect} from './scene-effects-schema.js';
@@ -25,6 +25,15 @@ export type SceneEffects={
   readonly misty:boolean;readonly shows:boolean;
   /** Update reflected sky in linear RGB. Explicit skyColor and horizonColor still take precedence. */
   setWaterSky(zenith:Triple,horizon:Triple):void;
+  /** Optional linear RGB upper hemisphere for moving water lighting.
+   * U = atan2(x, -z) / (2π) + ½, V = elevation / (π / 2).
+   * The caller owns the texture. Pass null to return to the sky colours. */
+  setWaterEnvironment(texture:Texture|null):void;
+  /** Three water passes only. Unit world direction towards the light,
+   * linear RGB glint radiance and diffuse gain on water and foam.
+   * Pass null to restore the authored response. */
+  setWaterLight(direction:Triple,radiance:Triple,diffuse?:number):void;
+  setWaterLight(direction:null):void;
   /** Sample the last updated water mesh in the effect's local frame, in metres and seconds.
    * Height above the local plane, vertical speed and interpolated unit shading normal.
    * Null before update, after disposal, outside the rectangle or for a missing/hidden water. */

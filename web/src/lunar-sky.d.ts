@@ -14,6 +14,9 @@ export type LunarSky={
   /** Equilibrium height in metres and horizontal forcing in m/s². */
   tide:{height:number;east:number;south:number};
 };
+/** Geographic degrees. Returns columns east, up and south. */
+export function observerFrame(latitude?:number,longitude?:number):number[];
 /** Day >= 1, reference solar hour 0…24. Defaults to the equator at 0° E.
+ * With an explicit basis, day 0 from noon is accepted for local day 1.
  * Optional basis has east, up and south columns. Solar override is planet-fixed. */
 export function lunarSky(day:number,hour:number,basis?:readonly number[],solar?:readonly number[]):LunarSky;

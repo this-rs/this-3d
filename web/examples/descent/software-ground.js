@@ -4,6 +4,7 @@ import {createCloudField} from './software-clouds.js';
 import {createSoftwareBiome} from './software-biome.js';
 import {drawDiscs,initialSun} from './software-light.js';
 import {projectSun} from '../../src/solar-position.js';
+import {oceanSpectrum} from '../../src/ocean.js';
 
 export function groundHeight(frame,x,z){
   return frame.height(x,z);
@@ -11,7 +12,7 @@ export function groundHeight(frame,x,z){
 
 // World-aligned rings, one texel of padding for central differences.
 // The toroidal cache only evaluates newly exposed rows when walking.
-const half=72,side=2*half+1,span=side+2,stride=9,near=.04;
+const half=72,side=2*half+1,span=side+2,stride=10,near=.04;
 const sag=1/(2*radius);
 const clamp=t=>Math.max(0,Math.min(1,t));
 function grid(frame,step){
@@ -40,6 +41,7 @@ function sample(tile,i,j){
 // quadrant boundary both workers see the same triangles and edge ties.
 export function groundRenderer(clouds=createCloudField()){
   let frame,biome,rings,depths,slopes,sky,pose,terrainDepth,lighting;
+  let state,spectrum,waves;
   const vertices=new Float64Array(stride*(side*side+2));
   const starts=new Int16Array(side),ends=new Int16Array(side);
   const color=new Float64Array(6),sampleAir=new Float64Array(4);
@@ -49,6 +51,10 @@ export function groundRenderer(clouds=createCloudField()){
   return function render(view,id,output){
     const {width,height,focal,time,ground,sky:celestial}=view;
     const {lat,lon,x,y:eyeY,z,pitch,yaw}=ground;
+    if(state!==view.sea){
+      state=view.sea;
+      spectrum=state&&state!=='lake'?oceanSpectrum(state):null;
+    }
     if(!frame||frame.lat!==lat||frame.lon!==lon){
       frame=worldFrame(lat,lon);
       biome=undefined;
@@ -77,17 +83,18 @@ export function groundRenderer(clouds=createCloudField()){
       return d>near;
     }
     const P=vertices;
-    function put(k,u,v,d,nx,nz){
+    function put(k,u,v,d,nx,nz,compression=0){
       P[k]=u;P[k+1]=v;P[k+2]=d;
       P[k+3]=ox+u/d;P[k+4]=oy+v/d;P[k+5]=1/d;
       P[k+6]=nx;P[k+7]=nz;
       P[k+8]=(u< -ox*d?1:0)|(u>(width-ox)*d?2:0)|
         (v< -oy*d?4:0)|(v>(height-oy)*d?8:0)|(d<near?16:0);
+      P[k+9]=compression;
     }
     function clip(a,b,k){
       const t=(near-P[a+2])/(P[b+2]-P[a+2]);
       put(k,P[a]+t*(P[b]-P[a]),P[a+1]+t*(P[b+1]-P[a+1]),near,
-        P[a+6]+t*(P[b+6]-P[a+6]),P[a+7]+t*(P[b+7]-P[a+7]));
+        P[a+6]+t*(P[b+6]-P[a+6]),P[a+7]+t*(P[b+7]-P[a+7]),P[a+9]+t*(P[b+9]-P[a+9]));
     }
     function triangle(a,b,c){
       if(P[a+8]&P[b+8]&P[c+8])return;
@@ -119,8 +126,16 @@ export function groundRenderer(clouds=createCloudField()){
           const A=(1-u-v)*P[a+5],B=u*P[b+5],C=v*P[c+5],d=1/(A+B+C);
           if(d>=depths[i])continue;
           depths[i]=d;
-          slopes[2*i]=(A*P[a+6]+B*P[b+6]+C*P[c+6])*d;
-          slopes[2*i+1]=(A*P[a+7]+B*P[b+7]+C*P[c+7])*d;
+          const nx=(A*P[a+6]+B*P[b+6]+C*P[c+6])*d;
+          const nz=(A*P[a+7]+B*P[b+7]+C*P[c+7])*d;
+          if(drawingSea){
+            waves[3*i]=nx;
+            waves[3*i+1]=nz;
+            waves[3*i+2]=(A*P[a+9]+B*P[b+9]+C*P[c+9])*d;
+          }else{
+            slopes[2*i]=nx;
+            slopes[2*i+1]=nz;
+          }
         }
       }
     }
@@ -132,12 +147,44 @@ export function groundRenderer(clouds=createCloudField()){
     // an immutable copy of the ground, including its underwater portions,
     // so a weather tick only reshades the visible samples.
     const key=[lat,lon,x,eyeY,z,yaw,pitch,id,width,height,focal];
+    let drawingSea=false;
     if(pose&&key.every((v,i)=>pose[i]===v))depths.set(terrainDepth);
     else{
       depths.fill(Infinity);
       drawRings();
       terrainDepth.set(depths);
       pose=key;
+    }
+    if(spectrum&&eyeY<1800){
+      // Reuse the terrain rasterizer and depth test. Each worker needs
+      // only its own half-disc. The central meridian is shared exactly.
+      if(waves?.length!==3*size)waves=new Float32Array(3*size);
+      drawingSea=true;
+      const seconds=view.waveTime??0,segments=56,sign=id&1?1:-1;
+      const follow=spectrum.sample(x,z,seconds).wave*clamp(1-eyeY/12);
+      const altitude=clamp((1800-eyeY)/850);
+      const wave={};
+      let row=0;
+      for(let r=0;r<2100;r+=Math.max(.15,.06*r)){
+        const horizon=clamp((2000-r)/1000);
+        for(let i=0;i<=segments;i++){
+          const front=r*Math.cos(i*Math.PI/segments),right=sign*r*Math.sin(i*Math.PI/segments);
+          const a=sy*front+cy*right,c=-cy*front+sy*right;
+          wave.wave=wave.slopeX=wave.slopeZ=wave.vertical=wave.currentX=wave.currentZ=0;
+          spectrum.sample(x+a,z+c,seconds,wave,.06*r);
+          const b=(wave.wave-follow)*horizon*altitude-eyeY-r*r*sag;
+          const k=(row+i)*stride;
+          const gain=horizon*altitude;
+          put(k,focal*right,focal*(sp*front-cp*b),cp*front+sp*b,
+            -wave.slopeX*gain,-wave.slopeZ*gain,wave.compression*gain);
+          if(row&&i){
+            const last=k-(segments+1)*stride;
+            triangle(last-stride,last,k);
+            triangle(last-stride,k,k-stride);
+          }
+        }
+        row+=segments+1;
+      }
     }
 
     function drawRings(){
@@ -226,6 +273,13 @@ export function groundRenderer(clouds=createCloudField()){
     const night=celestial?.moonlight??0;
     const light=daylight*Math.sqrt(1-.97*(celestial?.solarEclipse??0))+(1-daylight)*.12*night;
     clouds.setTime(time,view.solar,celestial);
+    let moonTransmission=1;
+    if(night>0&&celestial.moon[1]>0&&daylight<1){
+      const [a,b,c]=celestial.moon;
+      clouds.trace(X,Y,Z,a*m[0]+b*m[3]+c*m[6],a*m[1]+b*m[4]+c*m[7],
+        a*m[2]+b*m[5]+c*m[8],Infinity,.001,sampleAir);
+      moonTransmission=sampleAir[3];
+    }
     function corner(i,j){
       const k=4*(i+j*columns);
       if(sky[k+3]>=0)return k;
@@ -281,9 +335,12 @@ export function groundRenderer(clouds=createCloudField()){
         const disc=b*b-4*eyeY*horizontal*sag;
         const surface=b<0&&disc>0?2*eyeY/(-b+Math.sqrt(disc)):Infinity;
         let d=depths[k];
-        if(surface<d){
-          d=depths[k]=surface;
-          water(x+a*d,z+c*d,Math.max(.001,-heightAt(a*d,c*d)),a/len,b/len,c/len,d/focal,time,color);
+        const displaced=drawingSea&&d<terrainDepth[k];
+        if(displaced||surface<d){
+          if(!displaced)d=depths[k]=surface;
+          water(x+a*d,z+c*d,Math.max(.001,-heightAt(a*d,c*d)),a/len,b/len,c/len,d/focal,
+            spectrum?view.waveTime??0:time,color,spectrum?.params[3]??1,
+            displaced?waves[3*k]:0,displaced?waves[3*k+1]:0,displaced?waves[3*k+2]:0,moonTransmission);
           if(eyeY<60&&color[3]<.58){
             const u=Math.atan2(a,-c)*directions/tau+directions,v=color[3]*80;
             const i=Math.floor(u),j=Math.floor(v),t=u-i,s=v-j;

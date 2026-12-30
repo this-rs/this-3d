@@ -463,17 +463,18 @@ void main(){
   vec3 apparent=world;
   surfaceXZ=world.xz;
   if(waterPass==1){
-    // Anchor the reference to mean lake level. At an oblique angle
+    // Anchor the reference to the swimmer's local water level. At an oblique angle
     // the wave above the body can be a different crest from the one
     // the ray crosses. Resolve both inclination and height at exit.
-    float depth=-world.y;
+    float depth=oceanDatum-world.y;
     vec3 eye=normalize(cameraPosition-world);
     apparent.y+=depth*(1.-eye.y*inversesqrt(.777+eye.y*eye.y));
-  }else if(waterPass==0 && !submergedView && cameraPosition.y>0. && world.y<.20 && wakeChart.z>0.){
+  }else if(waterPass==0 && !submergedView && !mirrorEye && (world.y<.20||oceanParams.x>0.) && wakeChart.z>0.){
     // Estimate where the ray emerges using Snell's law on a flat lake.
     // Near the contact line keep the exact local height under the limb.
     vec3 eye=normalize(cameraPosition-world);
-    float reach=max(0.,-world.y)*inversesqrt(.777+eye.y*eye.y);
+    float level=oceanParams.x>0.?lakeSample(world.xz).z:0.;
+    float reach=max(0.,level-world.y)*inversesqrt(.777+eye.y*eye.y);
     surfaceXZ+=eye.xz*reach*smoothstep(.02,.12,reach);
     vec3 wave=lakeSample(surfaceXZ).xyz;
     float depth=max(0.,wave.z-world.y);
@@ -598,8 +599,8 @@ vec3 immersedLight(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,
   return diffuse+beam*(entry*focus*vis.r*nl)*((1.-f)*base+f*a2*g/(d*d));
 }
 void main(){
-  bool mirrorPass=cameraPosition.y<0. && !submergedView;
-  vec4 wave=world.y<.20 && wakeChart.z>0.?lakeSample(surfaceXZ):vec4(0.);
+  bool mirrorPass=mirrorEye && !submergedView;
+  vec4 wave=(world.y<.20||oceanParams.x>0.) && wakeChart.z>0.?lakeSample(surfaceXZ):vec4(0.);
   float contact=world.y-wave.z;
   if((mirrorPass||waterPass==2)&&contact<0.)discard;
   if(waterPass==1&&contact>.004)discard;
@@ -703,7 +704,7 @@ void main(){
     vec3 entry=normalize(vec3(wave.x,1.+12.*depth,wave.y));
     vec3 view=-refract(-eye,vec3(0.,1.,0.),1./1.333);
     vec3 lit=immersedLight(base,n,view,cloth.a,vis,entry,vec3(.36,.096,.112),depth,.35+.65*focusedSun(world));
-    gl_FragColor=vec4(lit,.25-world.y);
+    gl_FragColor=vec4(lit,(oceanParams.x>0.?1.2:.25)+oceanDatum-world.y);
     return;
   }
   // A continuous film narrows the lobe but the foam backing keeps
@@ -778,7 +779,7 @@ void main(){
     vec3 transmittance=exp(-sigma*length(cameraPosition-world));
     radiance=mix(skyFill*vec3(.008,.102,.124),lit,transmittance);
   }
-  if(!submergedView && cameraPosition.y>0. && world.y<.20 && wakeChart.z>0.) {
+  if(!submergedView && !mirrorEye && (world.y<.20||oceanParams.x>0.) && wakeChart.z>0.) {
     float film=dayFresnel(max(0.,eye.y),.0204);
     if(waterPass==0 && contact<0.){
       float depth=max(0.,-contact);
@@ -823,7 +824,7 @@ void main(){
     float rim=1.-smoothstep(.0008,.003+.48*aa,abs(contact-.003));
     radiance=mix(radiance,skyFill*vec3(.62,.78,.81),rim*(.052+.12*film+.087*wave.a));
   }
-  gl_FragColor=vec4(mirrorPass||(submergedView&&cameraPosition.y>0.)?radiance:dayDisplay(radiance),1.);
+  gl_FragColor=vec4(mirrorEye?radiance:dayDisplay(radiance),1.);
 }`;
 
 // Build absolute bind-to-pose matrices once per frame. The GPU deforms

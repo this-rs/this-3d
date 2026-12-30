@@ -202,11 +202,9 @@ export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,b
       const tangent=(R+H)*Math.sqrt(u*u+v*v)/L-R;
       const glow=Math.exp(-Math.max(0,tangent)/34000);
       const day=smooth(((light[1]*(1-1/(L*L))+(u*light[0]+v*light[2])/(L*L))*(R+H)/R+.17)/.62);
-      const seed=Math.imul(Math.floor(u*reference)+197,17431)^Math.imul(Math.floor(v*reference)-913,71933);
-      const star=(seed&4095)===19?43+(seed>>>12&63):0;
-      rgb[k]=1+star+glow*day*48;
-      rgb[k+1]=4+star+glow*day*116;
-      rgb[k+2]=10+star+glow*(day*172+16);
+      rgb[k]=1+glow*day*48;
+      rgb[k+1]=4+glow*day*116;
+      rgb[k+2]=10+glow*(day*172+16);
       if(sky)drawDiscs(rgb,k,sky,u/L,-1/L,v/L,focal,true);
       if(tangent>cloudCeiling)depths[p]=-1;
     }

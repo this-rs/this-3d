@@ -31,7 +31,8 @@ const display='if(cameraPosition.y>=0.)gl_FragColor.rgb=dayDisplay(gl_FragColor.
 export function lightPeople(group,map,day){
   const {sun,axis,dayCenter,lightMap,dayExposure,dayObscuration}=day;
   const source={...map.uniforms,sun,axis,dayCenter,terrainLightMap:lightMap,dayExposure,dayObscuration,
-    moonDirection:day.moonDirection,moonlight:day.moonlight,solarEclipse:day.solarEclipse};
+    moonDirection:day.moonDirection,moonlight:day.moonlight,solarEclipse:day.solarEclipse,
+    lunarTint:day.lunarTint,solarTint:day.solarTint,skyTint:day.skyTint};
   let binding=bindings.get(group);
   if(binding){binding.source=source;return;}
   binding={source};

@@ -21,6 +21,7 @@ export function seesUnderwaterMirror(y,tilt,fov,visibleTop=1){
 // mirror is also below zero, but still sees the unattenuated landscape.
 const water=daylightGLSL+sedimentGLSL+causticLight+/* glsl */`
 ${lakeSurface}
+uniform float oceanLevel;
 uniform sampler2D field;
 ${bodyShadow}
 float sat(float v){return clamp(v,0.,1.);}
@@ -32,7 +33,7 @@ vec3 sunlight() {
 }
 vec3 pathLight(vec3 light,vec3 ray,float distanceToHit){
   vec3 axis=sunlight();
-  float deep=abs(cameraPosition.y);
+  float deep=abs(cameraPosition.y-oceanLevel);
   float limit=min(24.,distanceToHit);
   vec2 slope=axis.xz/max(.35,axis.y);
   vec2 start=cameraPosition.xz+slope*deep;
@@ -94,13 +95,17 @@ void main(){
   float occlusion=swimmerShadow(p,site.y);
   vec3 bottom=albedo*(beam*(1.-.77*occlusion)+amb*(1.-.25*occlusion));
   vec3 colour=pathLight(bottom,ray,dist);
-  gl_FragColor=vec4(cameraPosition.y>0.?colour:dayDisplay(colour),1.);
+  gl_FragColor=vec4(mirrorEye?colour:dayDisplay(colour),1.);
 }`;
 
 // A background primitive at far depth fills precisely the rays which
 // didn't hit the submerged triangles. No near-plane hole at eye level.
 export const undersideFragment=water+weatherGLSL+/* glsl */`
+#ifdef OCEAN_SURFACE
+centroid varying vec3 site;
+#else
 varying vec3 sight;
+#endif
 uniform sampler2D bathymetry;
 uniform sampler2D mirror;
 uniform mat4 projectionMatrix;
@@ -108,12 +113,28 @@ uniform vec3 waterSpans;
 ${wakeIntersection}
 ${windOptics}
 void main(){
+  #ifdef OCEAN_SURFACE
+  vec3 ray=site-cameraPosition;
+  float distanceToTop=length(ray);
+  ray/=distanceToTop;
+  vec2 p=site.xz;
+  mat2 dp=mat2(dFdx(p),dFdy(p));
+  float span=sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1])));
+  vec2 windSlope=oceanWave(p,span).xy;
+  vec4 wake=lakeContact(p);
+  #else
   vec3 ray=normalize(sight);
+  if(oceanParams.x>0.){
+    // Rays missing the underwater surface mesh see an open water column.
+    gl_FragColor=vec4(dayDisplay(pathLight(lakeScatter(),ray,96.)),1.);
+    return;
+  }
   float distanceToTop=-cameraPosition.y/max(.0001,ray.y);
   vec2 p=cameraPosition.xz+ray.xz*min(96.,distanceToTop);
   mat2 dp=mat2(dFdx(p),dFdy(p));
   vec2 windSlope;
   vec4 wake=intersectWake(p,ray,windSlope);
+  #endif
   float breaking=smoothstep(.011,.14,length(wake.xy)+.72*wake.a);
   vec2 slope=windFacets(p,dp,breaking)+windSlope+wake.xy;
   vec3 normal=-normalize(vec3(slope.x,1.,slope.y));
@@ -160,6 +181,6 @@ void main(){
     float rp=(ci-1.333*ct)/max(.001,ci+1.333*ct);
     colour=mix(daylight,colour,.5*(rs*rs+rp*rp));
   }
-  float travel=ray.y>0.?min(96.,distanceToTop):96.;
+  float travel=ray.y>0.||oceanParams.x>0.?min(96.,distanceToTop):96.;
   gl_FragColor=vec4(dayDisplay(pathLight(colour,ray,travel)),1.);
 }`;

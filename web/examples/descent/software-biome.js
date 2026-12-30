@@ -97,6 +97,10 @@ export function createSoftwareBiome(frame,sky){
   const sunLength=Math.hypot(sx,sy,sz);
   const day=smooth((sy+.18)/.36);
   const daylight=.2+.8*day*Math.sqrt(1-.99*(sky?.solarEclipse??0))+(1-day)*.17*(sky?.moonlight??0);
+  const [moonx,moony,moonz]=sky?.moon??[0,-1,0];
+  const moonlight=moony>0?(1-day)*(sky?.moonlight??0):0;
+  const moonRGB=sky?.spectrum?.lunarTint??[1,.97,.91];
+  const sunRGB=sky?.spectrum?.solarTint??[1,1,1];
   const polar=smooth(((.32*m[3]+.33*m[4]-m[5])/Math.hypot(.32,.33,1)-.63)/.26);
   const nearby=m[4]>0&&Math.hypot(m[3],m[5])*R<1200;
   // The walking patch spans only a few hundred metres. Keep the two
@@ -190,7 +194,7 @@ export function createSoftwareBiome(frame,sky){
     out[2]=blue*shoulder;
   }
 
-  function water(x,z,depth,dx,dy,dz,pixel,time,out){
+  function water(x,z,depth,dx,dy,dz,pixel,time,out,wind=1,slopeX=0,slopeZ=0,compression=0,moonTransmission=1){
     const u=east+ex*x+ux*z,v=south+ez*x+uz*z;
     const swell=noise(.064*u+.056*v-time*.29,.037*v-.03*u);
     const fade=1-smooth(pixel/3.2);
@@ -199,21 +203,40 @@ export function createSoftwareBiome(frame,sky){
     const small=1-smooth(pixel/.75);
     const ripple=small*noise(2.94*v+1.33*u-time*1.72,4.21*u-1.6*v+time*.81);
     const capillary=pixel<.12?(1-smooth(pixel/.12))*noise(8*u-16*v+time*3.2,21*u+9*v-time*4.1):0;
-    const nx=.043*a+.029*ripple+.037*capillary,nz=.058*b-.018*ripple+.024*capillary;
+    const nx=slopeX+wind*(.043*a+.029*ripple+.037*capillary);
+    const nz=slopeZ+wind*(.058*b-.018*ripple+.024*capillary);
     const norm=1/Math.sqrt(1+nx*nx+nz*nz);
     const incidence=clamp((-dy-nx*dx-nz*dz)*norm);
     const fresnel=.021+.91*(1-incidence)**5;
     const y=clamp(dy+2*incidence*norm);
     const haze=1-smooth(y/.63);
     const sun=clamp(((dx+2*incidence*nx*norm)*sx+y*sy+(dz+2*incidence*nz*norm)*sz)/sunLength);
-    const sparkle=172*sun**3900+34*sun**150;
+    const sparkle=sy>0?172*sun**3900+34*sun**150:0;
+    let glitter=0;
+    if(moonlight>0&&incidence>0){
+      // Unresolved lunar trail, using the same half-vector and slope
+      // distribution as the GPU. Canvas stores display-space bytes.
+      const inv=1/Math.sqrt(Math.max(.000001,2-2*(moonx*dx+moony*dy+moonz*dz)));
+      const nl=Math.max(0,(nx*moonx+moony+nz*moonz)*norm);
+      const nh=clamp((nx*(moonx-dx)+moony-dy+nz*(moonz-dz))*norm*inv);
+      const a2=(.012+wind*(.018+.046*smooth((pixel-.03)/2.37)))**2;
+      const masking=.5/Math.max(.001,nl*Math.sqrt(incidence*incidence*(1-a2)+a2)
+        +incidence*Math.sqrt(nl*nl*(1-a2)+a2));
+      const f=.0204+.9796*clamp(1-.5/inv)**5;
+      glitter=230*Math.sqrt(moonTransmission*moonlight*Math.min(1.65,.0026*nl*f*a2*masking/(nh*nh*(a2-1)+1)**2));
+    }
     const bed=noise(u*.71+v*.18+a,v*.53-u*.29)+.5*ripple;
     const shallow=Math.exp(-.32*Math.max(0,depth)/(.62+.38*incidence));
     const foam=34*(1-smooth((depth+.035*a)/.1))*clamp(.65+b+ripple);
-    const gloss=sparkle+foam+6*a+4*ripple+5*capillary;
+    const cap=smooth((compression-.094)/.133)*clamp(.65+.34*b+.32*ripple);
+    const gloss=foam+wind*(6*a+4*ripple+5*capillary);
     out[0]=(mix(8+shallow*(132+25*bed),67+123*haze,fresnel)+gloss)*daylight;
     out[1]=(mix(50+shallow*(93+23*bed),125+80*haze,fresnel)+gloss)*daylight;
     out[2]=(mix(67+shallow*(47+17*bed),176+44*haze,fresnel)+gloss)*daylight+4;
+    for(let i=0;i<3;i++){
+      const reflected=sparkle*sunRGB[i]*daylight+glitter*moonRGB[i];
+      out[i]=mix(out[i]+reflected,(207+12*i)*daylight,cap);
+    }
     out[3]=y;out[4]=fresnel;out[5]=daylight;
   }
 

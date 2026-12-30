@@ -1,4 +1,6 @@
 import {lunarSky} from '../../src/lunar-sky.js';
+import {observingList} from './observations.js';
+import {openOcean} from '../../src/ocean.js';
 import {dailyCurve,lastDay,localSky,localTime,nextEclipse,nextFullMoon,referenceTime} from './lunar-calendar.js';
 
 const degrees=180/Math.PI;
@@ -8,10 +10,10 @@ const altitude=moon=>degrees*Math.asin(Math.max(-1,Math.min(1,moon[1])));
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 
 // Keep shared links in step with the telescope in both renderers.
-export function updateMoonLink(active){
+export function updateMoonLink(active,target='lune'){
   const url=new URL(location.href);
-  if(active)url.searchParams.set('viser','lune');
-  else if(url.searchParams.get('viser')==='lune')url.searchParams.delete('viser');
+  if(active)url.searchParams.set('viser',target);
+  else url.searchParams.delete('viser');
   if(url.href!==location.href)history.replaceState(history.state,'',url);
 }
 
@@ -73,10 +75,35 @@ export function lunarPanel(dialog){
   const $=selector=>dialog.querySelector(selector);
   const number=$('#solar-number'),season=$('#solar-day'),time=$('#solar-hour');
   const aim=$('#moon-aim'),slider=$('#lunar-minute'),notice=$('#solar-state');
+  const target=$('#sky-target'),sea=$('#ocean-state');
+  const groups=target.querySelectorAll('optgroup');
+  const entries=new Map();
   const date=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'long',timeZone:'UTC'});
   const dates=Array.from(season.options);
   let site,initial,local,landed,plotted;
   const minute=()=>time.valueAsNumber/60000;
+  function showTargets(t,sky){
+    const bodies=observingList(t.day,t.hour,site.basis);
+    for(const body of bodies){
+      let option=entries.get(body.id);
+      if(!option){
+        option=new Option(body.name,body.id);
+        groups[body.radius?0:1].append(option);
+        entries.set(body.id,option);
+      }
+      const degrees=Math.round(altitude(body.direction));
+      const text=body.name+' · '+degrees+'°';
+      if(option.text!==text)option.text=text;
+    }
+    const selected=bodies.find(body=>body.id===target.value);
+    const [x,y,z]=selected?.direction??sky.moon;
+    aim.parentElement.hidden=!landed||y<0;
+    const azimuth=(Math.round(Math.atan2(x,-z)*degrees)+360)%360;
+    const label=$('#object-position');
+    const day=sky.sun[1]>-.10&&sky.solarEclipse<.98;
+    label.textContent=selected?(y<0?'Sous l’horizon':day?'Ciel trop clair':'Azimut '+azimuth+'°')+
+      ' · Magnitude '+selected.magnitude.toFixed(1).replace('.',','):'';
+  }
   function showDay(day){
     if(season.options.length>dates.length)season.remove(dates.length);
     const ordinal=((day-1)%365+365)%365+1;
@@ -120,7 +147,7 @@ export function lunarPanel(dialog){
       $(id).setAttribute('cx',m/4);
       $(id).setAttribute('cy',y);
     }
-    aim.parentElement.hidden=!landed||moon[1]<0;
+    showTargets(t,a);
   }
   function choose({day,minute}){
     number.value=String(day);
@@ -133,18 +160,20 @@ export function lunarPanel(dialog){
     preview();
   };
   number.oninput=time.oninput=preview;
+  target.onchange=()=>{preview();aim.checked=landed&&!aim.parentElement.hidden;};
   slider.oninput=()=>{time.value=clock(slider.valueAsNumber);preview();};
   function jump(search,message){
     if(!selected())return;
     const result=search(number.valueAsNumber,minute(),site);
     if(!result){notice.textContent=message;return;}
+    target.value='lune';
     choose(result);
     aim.checked=landed;
   }
   $('#next-eclipse').onclick=()=>jump(nextEclipse,'Aucune éclipse au-dessus de l’horizon ici dans les 365 prochains jours.');
   $('#next-full').onclick=()=>jump(nextFullMoon,'La prochaine pleine lune ne sera pas visible de nuit ici.');
   return {
-    show(frame,day,hour,ground,zoomed){
+    show(frame,day,hour,ground,zoomed,body='lune',seaState='auto'){
       site=frame;
       initial={day,hour};
       local=localTime(day,hour,frame.lon);
@@ -153,11 +182,17 @@ export function lunarPanel(dialog){
       landed=ground;
       plotted=undefined;
       aim.checked=!!zoomed;
+      sea.value=seaState;
+      sea.parentElement.hidden=!openOcean(site);
       choose(local);
+      target.value=entries.has(body)?body:'lune';
+      preview();
       dialog.showModal();
     },
     selected,
     get aiming(){return !aim.parentElement.hidden&&aim.checked;},
+    get target(){return target.value;},
+    get seaState(){return sea.value;},
     busy(value){
       $('#solar-fields').disabled=time.disabled=value;
       $('#solar-apply').disabled=value||!selected();

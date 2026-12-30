@@ -12,6 +12,13 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- [Nadir](web/examples/descent/README.md) shows 8,834 HYG stars and seven
+  moving planets, with a telescope and calm, swell and storm settings at sea.
+  `celestial`, `night-sky` and `light-spectrum` expose the [astronomy
+  and colour model](docs/explorer.md#the-moon-light-and-water). Lunar
+  illumination now follows measured visual phase behaviour. The HYG
+  catalogue adaptation is licensed under CC BY-SA 4.0.
+
 - [Lunar sky](docs/explorer.md#the-moon-light-and-water) exposes the Moon's
   orbit, reflected light, eclipse fractions and tidal field. Nadir draws
   both discs, resolves the moving penumbra and applies the tide to
