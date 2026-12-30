@@ -6,7 +6,7 @@
   "./asset-animation": {"names":["createAssetAnimator","setAssetMorphWeights"],"types":["AssetAnimationSample","AssetAnimator"]},
   "./asset-lod": {"names":["createAssetLod"],"types":["AssetLodLevel"]},
   "./asset-revisions": {"names":["createAssetRevisions"],"types":["AssetMover","AssetRevisionChange","AssetRevisionPreview","AssetRevisionRecord","AssetRevisions"]},
-  "./assets": {"names":["ASSET_LIMITS","POSITION_MORPH_PROFILE","assetCatalogProfile","assetLevels","createAssetCatalog","inspectLocalGlb","placeAsset"],"types":["AssetCatalog","AssetLimits","AssetLodDescriptor","AssetMetadata","AssetMotion","AssetPlace","AssetRecord","AssetStats","PlacedAsset","PlacedMatter"]},
+  "./assets": {"names":["ASSET_LIMITS","MEASURED_STATIC_PROFILE","POSITION_MORPH_PROFILE","assetCatalogProfile","assetLevels","createAssetCatalog","inspectLocalGlb","placeAsset"],"types":["AssetCatalog","AssetLimits","AssetLodDescriptor","AssetMetadata","AssetMotion","AssetPlace","AssetRecord","AssetStats","PlacedAsset","PlacedMatter"]},
   "./assets/three": {"names":["loadAssetGlb"],"types":[]},
   "./audio-output": {"names":["createAudioOutput"],"types":[]},
   "./caustics": {"names":["createCaustics"],"types":["Caustics"]},
