@@ -314,6 +314,60 @@ fn halved(m: &RgbImage) -> RgbImage {
     })
 }
 
+/// Filter tangent-space vectors, not their displayed colours. A normal
+/// map is a direction and the reduced map must remain a unit direction.
+fn half_normals(m: &RgbImage) -> RgbImage {
+    RgbImage::from_fn(m.width() / 2, m.height() / 2, |x, y| {
+        let n = [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .into_iter()
+            .fold(Vec3::ZERO, |a, (i, j)| {
+                a + Vec3::from_array(
+                    m.get_pixel(2 * x + i, 2 * y + j)
+                        .0
+                        .map(|v| f32::from(v) * (2.0 / 255.0) - 1.0),
+                )
+            })
+            .normalize_or(Vec3::Z);
+        Rgb(n
+            .to_array()
+            .map(|v| ((v * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8))
+    })
+}
+
+/// The scene profile must allow three independently allocated characters
+/// within the scene's existing 12 Mi texture-pixel guard. Preserve facial,
+/// hair, body and fabric colour detail; reduce only the finest fabric normal
+/// maps when the actual scene allocation requires it. Portrait and lead
+/// keep their original maps.
+fn scene_material_budget(p: &mut Person) {
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let pixels = |m: &RgbImage| u64::from(m.width()) * u64::from(m.height());
+    let set = |m: &Maps| pixels(&m.colour) + pixels(&m.normal) + pixels(&m.sheet);
+    let mut total = u64::from(SHEET).pow(2) + p.skins.iter().map(|(_, m, _)| set(m)).sum::<u64>();
+    if let Some(b) = &mut p.body {
+        total += set(&b.skin.2)
+            + b.worn
+                .iter()
+                .filter_map(|w| w.maps.as_ref())
+                .map(set)
+                .sum::<u64>();
+        while total > LIMIT {
+            let Some(m) = b
+                .worn
+                .iter_mut()
+                .filter_map(|w| w.maps.as_mut())
+                .filter(|m| m.normal.width() > 256 && m.normal.height() > 256)
+                .max_by_key(|m| pixels(&m.normal))
+            else {
+                break;
+            };
+            let old = pixels(&m.normal);
+            m.normal = half_normals(&m.normal);
+            total -= old - pixels(&m.normal);
+        }
+    }
+}
+
 /// What hides light and how rough a skin is, for a reader that lets no light through it: as smooth as the close file says it, it would shine like plastic.
 fn matter(sheet: &RgbImage) -> RgbImage {
     // Skin's metallic factor is zero. Keep the averaged vascular field
@@ -726,6 +780,9 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mes
         if let Some((thick, skull)) = &shade {
             under_hair(&b.skin.0, m, thick, *skull);
         }
+    }
+    if small {
+        scene_material_budget(&mut p);
     }
     less(&mut p.skins[0].0, &names, aims.face);
     if small {

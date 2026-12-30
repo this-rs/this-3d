@@ -17,13 +17,18 @@ const person = assetCatalog.metadata('someone');
 for (const clip of ['rest', 'joy', 'anger', 'sorrow']) assert.ok(person.clips.includes(clip), 'no clip ' + clip);
 assert.equal(person.joints, 53, 'the joints of a body');
 assert.ok(person.bounds.max[1] > 1.4 && person.bounds.min[1] > -0.01, 'it stands on the ground');
+const measured = Object.fromEntries(['bytes', 'vertices', 'triangles', 'decodedBytes', 'texturePixels'].map(field => [field, person[field]]));
+console.log('Measured asset allocation:', JSON.stringify(measured));
 
 const scene = count => ({version: '2', nodes: Array.from({length: count}, (_, i) => ({id: 'person-' + i, asset: 'someone', position: [i, 0, 0]}))});
 let held = 0;
+let refusal = null;
 try {
   for (let n = 1; n <= 8; n++) {validateSceneV2(scene(n), {assetCatalog}); held = n;}
 } catch (error) {
   if (!/budget exceeded/.test(error.message)) throw error;
+  refusal = error.message;
+  console.log(`Scene placement ${held + 1} refused: ${refusal}`);
 }
-assert.ok(held >= 3, 'a scene holds only ' + held);
+assert.ok(held >= 3, `a scene holds only ${held}: ${refusal ?? 'no refusal recorded'}; measured ${JSON.stringify(measured)}`);
 console.log(`${file}: admitted, ${person.triangles} triangles, ${person.vertices} vertices, ${(person.bytes / 1048576).toFixed(1)} MiB; a scene holds ${held === 8 ? '8 or more' : held}`);
