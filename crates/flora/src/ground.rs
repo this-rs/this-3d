@@ -22,7 +22,9 @@ use crate::stand::Individual;
 use glam::Vec2;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
-use this_inert_generator::descent::{self, Below, Descended, Limits, Question, Refusal, Scales};
+use this_inert_generator::descent::{self, Below, Question, Scales};
+/// What a pass may spend, what it did, and why it may have no answer: the descent's own.
+pub use this_inert_generator::descent::{Descended, Limits, Refusal};
 use this_inert_generator::resolve::{self, Answer, Lit, Query, Rule, Theory};
 
 /// How deep two woods may press into each other, in metres: they may touch, and a root that bears on another flattens a little, but none goes through.
