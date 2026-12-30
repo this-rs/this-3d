@@ -169,13 +169,19 @@ impl Tree {
         // Include the complete stem even if there are no sprays near its tip.
         let long = points.iter().map(|p| p.y).fold(reach(Vec3::Y).1, f32::max);
         let stem = stem_rows(points, long);
-        // Division can round adjacent heights to the same texture row.
-        // Separate ties by one float, keeping both ends inside the picture.
+        // A tie can occur in V itself or only in the GLB coordinate 1 - V.
+        // Leave distinct pairs untouched. Below the midpoint the flipped
+        // coordinate has the coarser spacing (at most half an epsilon).
         let mut v: Vec<_> = stem.iter().map(|p| p.y / long).collect();
         if stem.windows(2).all(|w| w[0].y < w[1].y) {
             for i in 1..v.len() {
-                v[i] = v[i].max(v[i - 1].next_up());
+                let previous = v[i - 1];
+                v[i] = v[i].max(previous.next_up());
+                if 1.0 - v[i] == 1.0 - previous {
+                    v[i] = previous + f32::EPSILON;
+                }
             }
+            // Reserve room for the tip. Here V is the coarser coordinate.
             let mut ceiling = 1.0;
             for t in v.iter_mut().rev() {
                 *t = t.min(ceiling);
@@ -431,22 +437,26 @@ mod tests {
     fn adjacent_heights_keep_distinct_texture_rows() {
         let mut tree = crate::grow(&crate::species::beech(3), crate::Site::Among(5.0), 1);
         tree.axes.truncate(1);
-        let stem = &mut tree.axes[0];
-        stem.shoots.clear();
-        stem.points = vec![
-            Vec3::ZERO,
-            Vec3::new(0.3, 9.0, 0.0),
-            Vec3::new(-0.3, 9.0_f32.next_up(), 0.0),
-            Vec3::Y * 17.0,
-        ];
-        // These distinct heights round to the same V coordinate.
-        assert_eq!(stem.points[1].y / 17.0, stem.points[2].y / 17.0);
-        let cards = tree.portrait(1, &[]).1;
-        assert_eq!(cards.at.len(), 16);
-        for side in cards.uv.as_chunks::<8>().0 {
-            assert_eq!(side[0].y, 0.0);
-            assert!(side[2].y < side[4].y);
-            assert_eq!(side[6].y, 1.0);
+        tree.axes[0].shoots.clear();
+        // Division ties at 9 m. At 1 m only the GLB conversion (1 - V) ties.
+        for y in [9.0_f32, 1.0] {
+            tree.axes[0].points = vec![
+                Vec3::ZERO,
+                Vec3::new(0.3, y, 0.0),
+                Vec3::new(-0.3, y.next_up(), 0.0),
+                Vec3::Y * 17.0,
+            ];
+            let (lo, hi) = (y / 17.0, y.next_up() / 17.0);
+            assert_eq!(lo == hi, y == 9.0);
+            assert_eq!(1.0 - lo, 1.0 - hi);
+            let cards = tree.portrait(1, &[]).1;
+            assert_eq!(cards.at.len(), 16);
+            for side in cards.uv.as_chunks::<8>().0 {
+                assert_eq!(side[0].y, 0.0);
+                assert!(side[2].y < side[4].y);
+                assert!(1.0 - side[2].y > 1.0 - side[4].y, "GLB at {y} m");
+                assert_eq!(side[6].y, 1.0);
+            }
         }
     }
 
