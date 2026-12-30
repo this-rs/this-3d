@@ -135,12 +135,15 @@ function separatePanels(g,{origin,length,from,to},bones){
   }
 }
 
-function fit(geometry,{palette,from,to,origin,axis,length}){
+function fit(geometry,{palette,from,to,origin,axis,length},garment){
   const {position,skinWeight:w,skinIndex:j}=geometry.attributes;
   const d=new Vector3();
   for(let i=0;i<position.count;i++){
     d.fromBufferAttribute(position,i).sub(origin);
-    if(d.lengthSq()>.33*length*length)continue;
+    // A thick sleeve can cross the spherical skin support halfway
+    // through an elbow ring. Its arm weights already identify the panel.
+    // Use the axial interval below so all radii travel on the same arc.
+    if(!garment&&d.lengthSq()>.33*length*length)continue;
     let a=-1,b=-1,empty=-1;
     for(let k=0;k<4;k++){
       if(!w.getComponent(i,k))empty=k;
@@ -167,6 +170,30 @@ function fit(geometry,{palette,from,to,origin,axis,length}){
   }
 }
 
+// A top's hem rests on the pelvis. Let a fifth of the thigh motion drag
+// it when a separate hip channel is available. Maintain skin clearance
+// via the contact solve instead of pinning a sweater to the knees.
+// Preserve all other weights including the spine and packed byte totals.
+function fitHem(g,bones){
+  const {skinIndex:j,skinWeight:w}=g.attributes;
+  const hip=bones.findIndex(b=>b.name==='Hips');
+  if(hip<0)return;
+  const legs=bones.map(b=>/^(Left|Right)UpLeg$/.test(b.name));
+  for(let i=0;i<j.count;i++){
+    let seat=-1;
+    for(let k=0;k<4;k++)if(j.getComponent(i,k)===hip)seat=k;
+    for(let k=0;k<4;k++){
+      const v=w.getComponent(i,k);
+      if(!v||!legs[j.getComponent(i,k)])continue;
+      if(seat<0)j.setComponent(i,k,hip);
+      else{
+        w.setComponent(i,k,.2*v);
+        w.setComponent(i,seat,w.getComponent(i,seat)+(v-w.getComponent(i,k)));
+      }
+    }
+  }
+}
+
 const fitted=new WeakSet();
 export function bindElbows(meshes,limbs){
   const rigs=new Map(),layers=[];
@@ -179,8 +206,9 @@ export function bindElbows(meshes,limbs){
     if(!fitted.has(g)){
       for(const arc of rig.arcs){
         if(mesh.material.name!=='body'&&g.index)separatePanels(g,arc,skeleton.bones);
-        fit(g,arc);
+        fit(g,arc,mesh.material.name!=='body');
       }
+      if(mesh.material.name!=='body'&&g.morphAttributes.position?.length===4)fitHem(g,rig.skeleton.bones);
       fitted.add(g);
     }
     mesh.skeleton=rig.skeleton;

@@ -88,11 +88,19 @@ function hierarchy(faces,rest,roots){
 
 function topology(geometry){
   const position=geometry.attributes.position,n=position.count;
+  const {skinIndex,skinWeight}=geometry.attributes;
   const byKey=new Map(),root=new Uint32Array(n),alias=new Int32Array(n).fill(-1);
   const rest=new Float64Array(3*n),neighbours=Array.from({length:n},()=>new Set());
   for(let i=0;i<n;i++){
     const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
-    const key=Math.round(x*1e6)+','+Math.round(y*1e6)+','+Math.round(z*1e6);
+    let key=Math.round(x*1e6)+','+Math.round(y*1e6)+','+Math.round(z*1e6);
+    // Opposed panels may share their exact rest position while following
+    // different bones. A contact impulse on the torso must not move the
+    // sleeve at the other end of the opening, bypassing its strain limits.
+    if(skinWeight&&skinIndex)for(let k=0;k<4;k++){
+      const w=skinWeight.getComponent(i,k);
+      if(w)key+=','+k+':'+skinIndex.getComponent(i,k)+'/'+w;
+    }
     const same=byKey.get(key);
     if(same===undefined){
       root[i]=i;byKey.set(key,i);

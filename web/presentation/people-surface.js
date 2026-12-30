@@ -4,11 +4,11 @@
 import {dressMouth} from './people-mouth.js';
 import {vascularWeights} from './people-vessels.js';
 import {softTissueGLSL,skinLandmarks} from './people-soft.js';
-import {skinShape,skinFunctions,skinDetail} from './people-folds.js';
+import {skinShape,skinFunctions,skinDetail,papillaryShape} from './people-folds.js';
 import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector2,Vector3,Vector4} from 'three';
 import {bindKnuckles} from './people-knuckles.js';
 import {skinThickness} from './people-thickness.js';
-import {faceSunGLSL} from './people-sun.js';
+import {faceSunGLSL,separateFaceSun} from './people-sun.js';
 
 const skinLight=faceSunGLSL+/* glsl */`
 vec3 pigment,dermis;
@@ -402,11 +402,26 @@ export function dressSurface(mesh,lid,field,personal){
     // The solar, lamp and colour passes all see the same displaced skin.
     function deform(shader){
       Object.assign(shader.uniforms,field);
+      const raised=!!shader.defines?.PEOPLE_RAISED;
       shader.vertexShader='#ifdef PEOPLE_ADAPTED\nattribute vec3 skinReference;\n#else\n#define skinReference position\n#endif\n'+
         softTissueGLSL+skinShape+shader.vertexShader
         .replace('#include <morphtarget_vertex>',`$&
           vec3 moved=skinOffset(skinReference,normal,uv);
           transformed+=moved;`);
+      if(prints&&(raised||shader.vertexShader.includes('#define STANDARD'))){
+        Object.assign(shader.uniforms,prints);
+        const shape=raised?papillaryShape:'';
+        shader.vertexShader=digitVertex+shader.vertexShader
+          .replace('void main() {',shape+'\nvoid main() {')
+          .replace('#include <begin_vertex>','$&\nfingerChart();');
+        if(raised)shader.vertexShader=shader.vertexShader.replace('transformed+=moved;',`
+          $&
+          vec3 reliefShift=raisedPad();
+          transformed+=reliefShift;
+          #ifdef STANDARD
+            printShift=mat3(modelViewMatrix)*mat3(skinMatrix)*reliefShift*1000.;
+          #endif`);
+      }
     }
     mesh.customDepthMaterial=new MeshDepthMaterial({depthPacking:RGBADepthPacking});
     mesh.customDistanceMaterial=new MeshDistanceMaterial();
@@ -417,6 +432,7 @@ export function dressSurface(mesh,lid,field,personal){
     }
     m.onBeforeCompile=shader=>{
       deform(shader);
+      if(m.name==='face'||m.name==='head')shader.vertexShader=separateFaceSun(shader.vertexShader);
       if(arm)arm(shader);
       shader.vertexShader='varying vec3 skinRest,skinMoved; varying vec4 blood;\n'+
         '#ifdef PEOPLE_ADAPTED\nvarying vec3 skinBind;\n#endif\n'+
@@ -430,8 +446,7 @@ export function dressSurface(mesh,lid,field,personal){
             moved=mat3(skinMatrix)*moved;
           #endif
           skinMoved=mat3(modelViewMatrix)*moved*1000.;`);
-      if(m.defines.PEOPLE_BODY){
-        if(prints)Object.assign(shader.uniforms,prints);
+      if(m.defines.PEOPLE_BODY&&!prints){
         shader.vertexShader=digitVertex+shader.vertexShader.replace('#include <begin_vertex>','$&\nfingerChart();');
       }
       if(m.defines.PEOPLE_NAILS){
@@ -484,6 +499,7 @@ export function dressSurface(mesh,lid,field,personal){
     const irisColour={value:new Vector3().fromArray(eye.iris)};
     m.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,field,{lid,irisColour});
+      shader.vertexShader=separateFaceSun(shader.vertexShader);
       shader.vertexShader=`attribute vec4 _seen;
         uniform vec3 lidEdges[4];
         uniform mat4 socketFromWorld;

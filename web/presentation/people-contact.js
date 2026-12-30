@@ -1,3 +1,5 @@
+import {bindGussets} from './people-gusset.js';
+import {bindKnit} from './people-knit.js';
 import {bindJointPatch} from './people-joint-project.js';
 import {layerContacts} from './people-layer-contact.js';
 import {selfContact} from './people-self-contact.js';
@@ -141,7 +143,7 @@ function bindSkin(body,solver,surface,matrices){
   }};
 }
 
-function fabric(mesh,skin,surface,matrices){
+function fabric(mesh,skin,surface,matrices,meshes){
   const g=mesh.geometry,{position,skinWeight,skinIndex,liveLink}=g.attributes;
   const {positions:p,normals:n}=surface,{posed,used}=skin;
   const links=liveLink.array,count=position.count,rest=position.array;
@@ -182,7 +184,9 @@ function fabric(mesh,skin,surface,matrices){
   // Loose hems without a valid skin plane still collide with the garment.
   const self=shoe?null:selfContact(g),posedCloth=new Float32Array(count*3);
   const joints=shoe?null:bindJointPatch(mesh);
+  const gussets=shoe?null:bindGussets(mesh);
   joints?.bindPressure(degree);
+  const knit=joints&&bindKnit(mesh,meshes);
   const planes=new Float32Array(count*4);
   const report={material:mesh.material.name,samples:vertices.length,vertices:count,self:self?.report};
   // Both layers share the rib and abdominal expansion. Only the extra
@@ -281,6 +285,7 @@ function fabric(mesh,skin,surface,matrices){
         data[j]=sx+back*x;data[j+1]=sy+back*y;data[j+2]=sz+back*z;
       }
     }
+    knit?.ease?.(matrices,planes,data);
     self?.solve(posedCloth,data,raw,true);
     if(joints?.solve(matrices,posedCloth,data,planes))self.adjust(posedCloth,data);
     // Slack available to the inter-layer pass, after skin and self contact.
@@ -302,10 +307,12 @@ function fabric(mesh,skin,surface,matrices){
       residual+=remaining;
       worst=Math.max(worst,remaining);
     }
+    knit?.update(posedCloth,data);
+    gussets?.update(posedCloth,data);
     attribute.needsUpdate=true;
     report.unresolved=unresolved;report.peakAfterM=worst;report.sumAfterM=residual;
   }
-  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,joints,dispose(){joints?.dispose();g.deleteAttribute('clothContact');}};
+  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,joints,dispose(){knit?.dispose();gussets?.dispose();joints?.dispose();g.deleteAttribute('clothContact');}};
 }
 
 export function bindContacts(meshes,solver){
@@ -319,7 +326,7 @@ export function bindContacts(meshes,solver){
   }
   const skin=bindSkin(body,solver,surface,bones(body));
   const layers=meshes.filter(m=>m!==body&&m.material.userData.this?.toile!=null)
-    .map(m=>fabric(m,skin,surface,bones(m)));
+    .map(m=>fabric(m,skin,surface,bones(m),meshes));
   const interactions=layerContacts(layers),reports=layers.map(l=>l.report);
   reports.pairs=interactions.reports;
   return {reports,update(values){

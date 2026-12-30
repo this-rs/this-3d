@@ -196,6 +196,9 @@ test('the local sun map shades strands once and owns only its sample geometry an
       }
     }};
   sun.shade(renderer,camera,800,new Vector3(.3,1,.1));
+  const long=head.children[1],bundle=long.getObjectByName('People follicle groups');
+  for(const key of ['faceDepth','faceDirectionWorld','faceBlend','faceProjection','shadowRange'])
+    equal(bundle.material.uniforms[key],long.material.uniforms[key]);
   for(const layer of head.children.slice(1,3)){
     equal(layer.material.uniforms.faceDepth,sun.uniforms.faceDepth);
     equal(layer.material.uniforms.faceBlend.value,1);
@@ -204,4 +207,48 @@ test('the local sun map shades strands once and owns only its sample geometry an
   sun.dispose();
   equal(released,4);
   strands.dispose();
+});
+
+test('portrait spline budget tracks projected head size and never leaks into the sun pass',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const [long,short]=head.children.slice(1);
+  const light=long.faceShadow();
+  const coarse=long.geometry;
+  let fine;
+  for(const [z,cuts] of [[1,1],[.39,2],[.16,3],[.08,4],[.4,2],[1,1]]){
+    camera.position.set(0,1.6,z);
+    strands.update(camera,800);
+    equal(long.material.uniforms.cuts.value,cuts);
+    equal(short.material.uniforms.cuts.value,1);
+    equal(light.material.uniforms.cuts.value,1);
+    equal(light.geometry.index.count,6*19);
+    if(cuts===1)equal(long.geometry,coarse);
+    else{
+      fine??=long.geometry;
+      equal(long.geometry,fine);
+      equal(fine.drawRange.count,cuts*6*(19+4+4));
+      equal(fine.getAttribute('dye'),coarse.getAttribute('dye'));
+      const {start,count}=fine.drawRange;
+      equal(fine.index.getX(start+cuts*6*19-2),2*cuts*19+1);
+      equal(fine.index.getX(start+count-2),2*(160+cuts*4)+1);
+      for(let j=start;j<start+count;j+=3){
+        const lane=i=>Math.floor(fine.index.getX(i)/160);
+        equal(lane(j),lane(j+1));
+        equal(lane(j),lane(j+2));
+      }
+    }
+    equal(light.material.uniforms.split.value,0);
+    equal(short.material.uniforms.split.value,0);
+    const w=long.material.uniforms.split.value;
+    ok(w>=0&&w<=.5);
+    if(cuts===1)equal(w,0);
+    if(cuts>=3)equal(w,.5);
+  }
+  let released=0;
+  fine.addEventListener('dispose',()=>released++);
+  strands.dispose();
+  equal(released,1);
+  light.geometry.dispose();light.material.dispose();
 });

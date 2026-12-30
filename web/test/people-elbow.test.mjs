@@ -60,10 +60,11 @@ async function checkElbows(t,cloth){
   ok(mesh.skeleton.boneTexture.image.data.length>=bones.length*16);
   const {index,attributes:{position,skinWeight,skinIndex}}=mesh.geometry;
   const normal=(a,b,c)=>new Vector3().subVectors(b,a).cross(new Vector3().subVectors(c,a));
-  for(const side of ['Left','Right']){
+  for(const side of (cloth?['Left','Right','garment']:['Left','Right'])){
     const centre=name=>new Vector3().setFromMatrixPosition(
       boneInverses[bones.findIndex(b=>b.name===side+name)].clone().invert());
-    const elbow=centre('ForeArm'),radius=.3*elbow.distanceTo(centre('Arm'));
+    const full=side==='garment',elbow=full?new Vector3():centre('ForeArm');
+    const radius=full?Infinity:.3*elbow.distanceTo(centre('Arm'));
     const bind=[],triangles=[];
     for(let i=0;i<position.count;i++){
       const p=new Vector3().fromBufferAttribute(position,i);
@@ -76,7 +77,8 @@ async function checkElbows(t,cloth){
       if(n.length()>1e-8)triangles.push({ids,n});
     }
     ok(triangles.length>(cloth?400:1000));
-    const actions=cloth?[{elbow:1},{elbow:0},{elbow:1}]:
+    if(full)equal(triangles.length,index.count/3);
+    const actions=full?[{elbow:1},{reach:1},{reach:1,elbow:.97},{squat:1}]:cloth?[{elbow:1},{elbow:0},{elbow:1}]:
       [{elbow:1},{wrist:-1},{wrist:1},{elbow:1,wrist:1},{reach:1,elbow:.97}];
     for(const action of actions){
       actor.update(camera,800,0,undefined,false,action);

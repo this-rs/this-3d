@@ -41,6 +41,11 @@ test('ten seated plates keep their shape during closure, opposition and lifting'
     camera.position.z=12;actor.update(camera,800,.1);
     equal(mesh.visible,false);
     equal(mesh.parent.material.userData.nailLayer.value,0);
+    actor.update(camera,800,.1,undefined,false,{deferPadCamera:true});
+    equal(mesh.visible,true,'focus a different hand while paused');
+    equal(mesh.parent.material.userData.nailLayer.value,1);
+    actor.update(camera,800,.1);
+    equal(mesh.visible,false);
     camera.position.z=1;actor.update(camera,800,.2);
     equal(mesh.visible,true);
   }

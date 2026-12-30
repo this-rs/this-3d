@@ -117,3 +117,49 @@ test('street companions belong to their actual exports',t=>{
     if(detail)assert.equal(readDetail(detail).images.length,9);
   }
 });
+
+test('native street curves retain submillimetre precision after unaligned JPEG blocks',async()=>{
+  const {createPeopleHair}=await import('../presentation/people-hair.js');
+  const {PerspectiveCamera}=await import('three');
+  const bytes=header();
+  bytes.write('NHD2');
+  const prefix=Buffer.alloc(4);
+  prefix.writeUInt32LE(2);
+  function set(nodes){
+    const block=Buffer.alloc(28+8*nodes+4);
+    block.writeUInt32LE(nodes);
+    block.writeUInt32LE(1,4);
+    [-.14,1.4,-.17,.54,2.4].forEach((value,i)=>block.writeFloatLE(value,8+4*i));
+    block.writeUInt16LE(57131,28);
+    block.fill(146,28+8*nodes);
+    return block;
+  }
+  const long=set(20),short=set(5);
+  const packet=Buffer.concat([bytes,prefix,long,short]);
+  const {groups}=readDetail(packet,new Uint8Array());
+  assert.equal(groups[0].points.byteOffset%2,1);
+  assert.deepEqual(groups.map(g=>g.noeuds),[20,5]);
+  for(const [offset,value] of [[0,3],[4,21],[8,18001],[12,0x7f800000],[24,0],[28,0],[4+long.length,20]]){
+    const bad=Buffer.from(packet);
+    bad.writeUInt32LE(value,bytes.length+offset);
+    assert.throws(()=>readDetail(bad),/hair/);
+  }
+  assert.throws(()=>readDetail(packet.subarray(0,-1)),/Truncated/);
+  const scene=new Group(),head=new Group(),hair=new Mesh();
+  head.name='Head';hair.name='hair';scene.add(head);head.add(hair);
+  const rig=createPeopleHair({scene},undefined,groups);
+  await rig.ready;
+  const camera=new PerspectiveCamera(38,1,.05,30);
+  camera.position.z=.45;
+  rig.update(camera,800);
+  const curves=head.getObjectByName('People strands 20');
+  assert.equal(curves.material.uniforms.curves.value.image.data[0],57131);
+  assert.equal(curves.geometry.attributes.dye.array[0],146);
+  assert.equal(hair.visible,false);
+  assert.equal(head.getObjectByName('People strands 5').visible,true);
+  camera.position.z=12;rig.update(camera,800);
+  assert.equal(hair.visible,true);
+  assert.equal(curves.visible,false);
+  rig.dispose();
+  assert.equal(head.children.length,1);
+});

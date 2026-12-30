@@ -2,6 +2,7 @@ import {BufferAttribute,DynamicDrawUsage,MathUtils,Matrix4,Vector3} from 'three'
 
 const v=()=>new Vector3();
 const {smoothstep}=MathUtils;
+const clothTravel=.033;
 const dynamic=(g,k)=>{
   const a=new BufferAttribute(new Float32Array(3*g.attributes.position.count),3).setUsage(DynamicDrawUsage);
   g.setAttribute(k,a);
@@ -61,7 +62,9 @@ function patch({geometry:g,skeleton},limit,skin){
   const index=g.index.array;
   let active=0;
   for(let i=0;i<position.count;i++){
-    mobile[i]=weight(temp.fromBufferAttribute(position,i));
+    // Fabric tension can propagate past the local joint support into a
+    // cuff or hem. Monitor every face of a top, including the transitions.
+    mobile[i]=skin?weight(temp.fromBufferAttribute(position,i)):1;
     if(mobile[i])active++;
   }
   if(!active)return;
@@ -169,7 +172,7 @@ export function bindJointPatch(mesh,linkDelta){
   const skin=!!linkDelta,g=mesh.geometry;
   // A fabric sleeve can slide farther than the underlying skin when
   // the humerus lifts against the ribs. Both limits are in actor metres.
-  const model=patch(mesh,skin?.008:.0125,skin);
+  const model=patch(mesh,skin?.008:clothTravel,skin);
   if(!model)return;
   const {points,faces,vertices}=model;
   const turn=dynamic(g,'jointTurn'),offset=skin?dynamic(g,'jointOffset'):null;
@@ -236,7 +239,7 @@ export function bindJointPatch(mesh,linkDelta){
     const reset=dirty;
     if(reset){turn.array.fill(0);if(offset)data.fill(0);dirty=false;}
     for(const u of points){
-      if(!skin)u.radius=.0125*u.free;
+      if(!skin)u.radius=clothTravel*u.free;
       const {r,i}=u;
       r.fill(0);
       let tx=0,ty=0,tz=0;
@@ -262,7 +265,9 @@ export function bindJointPatch(mesh,linkDelta){
     // The full patch is visited once. Only unresolved neighbourhoods
     // consume the remaining sweeps, even at maximum arm elevation.
     let sweep=faces;
-    const sweeps=80;
+    // Deep sleeves may need several passes to release a crease pinned
+    // by its two neighbours. Only the unresolved ring is revisited.
+    const sweeps=skin?80:160;
     for(let i=0;i<sweeps&&sweep.length;i++){
       const relax=smoothstep(i,16,46);
       const low=.48-.07*relax,high=1.95+.25*relax,orientation=.18-.095*relax;
@@ -271,7 +276,7 @@ export function bindJointPatch(mesh,linkDelta){
       // 1.5 mm of slack from the sleeve. Reset this allowance each frame.
       if(!skin&&i===60)for(const {a,b,c,normal} of sweep){
         if(area(a.p,b.p,c.p,axis).dot(normal)>=0)continue;
-        for(const u of [a,b,c])u.radius=.0125*u.free+.0015*u.sleeve;
+        for(const u of [a,b,c])u.radius=clothTravel*u.free+.0015*u.sleeve;
       }
       const next=pending[i%2];
       next.length=0;version++;
@@ -286,19 +291,40 @@ export function bindJointPatch(mesh,linkDelta){
       sweep=next;
     }
     for(const u of points){
-      if(u.p.equals(u.source))continue;
+      const seam=!skin&&u.ids.length>1;
+      const orient=skin&&u.free&&g.attributes.normal;
+      if(u.p.equals(u.source)&&!seam&&!orient)continue;
       dirty=true;
       before.set(0,0,0);after.set(0,0,0);
       for(const {a,b,c} of u.faces){
         before.add(area(a.source,b.source,c.source,temp));
         after.add(area(a.p,b.p,c.p,temp));
       }
+      // In an overhead pose the gradient of the skin weights can rotate
+      // the armpit by much more than the final contact projection. The
+      // shading reference in that case is the transported normal seen by
+      // the vertex shader, not the already stretched face.
+      if(orient){
+        const {i,r}=u;
+        const {x,y,z}=temp.fromBufferAttribute(orient,i).add(linkDelta(links,i,values,1,p));
+        before.set(r[0]*x+r[3]*y+r[6]*z,r[1]*x+r[4]*y+r[7]*z,r[2]*x+r[5]*y+r[8]*z);
+      }
       before.normalize();after.normalize();
+      if(orient){
+        const blend=u.free*(1-smoothstep(before.dot(after),.17,.992));
+        after.lerp(before,1-blend).normalize();
+      }
       axis.crossVectors(before,after).divideScalar(Math.max(1,1+before.dot(after)));
       temp.subVectors(u.p,u.source);
       for(const i of u.ids){
         const k=3*i;
-        data[k]+=temp.x;data[k+1]+=temp.y;data[k+2]+=temp.z;
+        // Coincident UV copies can have different pressure histories.
+        // Write the same solved position against each copy’s own base.
+        if(seam){
+          data[k]=u.p.x-source[k];data[k+1]=u.p.y-source[k+1];data[k+2]=u.p.z-source[k+2];
+        }else{
+          data[k]+=temp.x;data[k+1]+=temp.y;data[k+2]+=temp.z;
+        }
         axis.toArray(turn.array,k);
       }
     }

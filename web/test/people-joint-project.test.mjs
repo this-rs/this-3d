@@ -196,3 +196,22 @@ test('low armhole blends continuously above the elbow without rebinding a pure f
   for(let i=1;i<f.length;i++)ok(Math.abs(f[i-1]-f[i])<=.17);
   release();
 });
+
+test('matched cloth copies keep a shared final point even with distinct incoming contact positions',()=>{
+  const {mesh,geometry,position,bones}=setup();
+  geometry.computeBoundingBox();geometry.boundingBox.max.y=.32;
+  const joints=bindJointPatch(mesh),x=position.array.slice(),out=new Float32Array(12);
+  x[10]+=.0007;
+  joints.solve(bones.map(()=>new Matrix4().elements),x,out,new Float32Array(16));
+  ok(Math.abs(x[7]+out[7]-x[10]-out[10])<1e-8);
+  joints.dispose();
+});
+
+test('the sleeve and flank only share a collision point when their skin assignments agree',()=>{
+  const {geometry}=setup();
+  const welded=selfContact(geometry);
+  equal(welded.surface.roots.length,3);
+  geometry.attributes.skinIndex.setX(3,1);
+  const split=selfContact(geometry);
+  equal(split.surface.roots.length,4);
+});

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {equal,ok,match,deepEqual} from 'node:assert/strict';
 import {Bone,BufferGeometry,Float32BufferAttribute,Group,Matrix4,Mesh,MeshStandardMaterial,ShaderLib,Texture,Vector4} from 'three';
-import {createFoldResponse,createSkin} from '../presentation/people-skin.js';
+import {createFoldResponse,createSkin,guardCrown} from '../presentation/people-skin.js';
 import {digitalFrames,dressSurface} from '../presentation/people-surface.js';
 
 function pose(){
@@ -90,6 +90,8 @@ test('shadow and surface passes use the same deformation on every exposed chart'
       equal(shader.uniforms.softAge,field.softAge);
       equal(!!pass.defines.PEOPLE_FACE,name==='face');
       equal(!!pass.defines.PEOPLE_BODY,name==='body');
+      equal(shader.vertexShader.includes('vDirectionalShadowCoord[0]+=along'),
+        pass===m&&name!=='body');
       match(shader.vertexShader,/transformed\+=moved;[\s\S]*#include <skinning_vertex>/);
     }
   }
@@ -198,4 +200,35 @@ test('the dorsal plate mask preserves skin detail and palmar contact in the colo
   const mask=shader.fragmentShader.indexOf('.95*nailBlend');
   ok(mask>=0 && mask<shader.fragmentShader.indexOf('normal=normalize(normal-grad)'));
   ok(!compile(mesh.customDepthMaterial,ShaderLib.depth).fragmentShader.includes('vec4 fingerprint('));
+});
+
+test('crown padding admits bilinear AO footprints on both charts and preserves UV orientation',()=>{
+  for(const [name,seam,side] of [['face',8.7/2048,512],['head',12.8/1024,256]]){
+    const g=new BufferGeometry(),m=new MeshStandardMaterial({name,aoMap:new Texture()});
+    const v=Array.from({length:513},(_,i)=>[.5,seam+i/1024]).flat();
+    const uv=new Float32BufferAttribute(v,2);
+    m.userData.this={teint:true};
+    g.setAttribute('uv',uv);
+    guardCrown(new Mesh(g,m));
+    const mapped=g.getAttribute('uv');
+    ok((mapped.getY(0)-seam)*side>2);
+    for(let i=1;i<uv.count;i++){
+      equal(mapped.getX(i),uv.getX(i));
+      ok(mapped.getY(i)>mapped.getY(i-1));
+      equal(uv.getY(i),Math.fround(v[2*i+1]));
+      if(uv.getY(i)>=.121)equal(mapped.getY(i),uv.getY(i));
+    }
+  }
+});
+
+test('crown contraction pins only fragile triangles on a decimated chart',()=>{
+  const geometry=new BufferGeometry(),material=new MeshStandardMaterial({name:'face',aoMap:new Texture()});
+  material.userData.this={teint:true};
+  const uv=new Float32BufferAttribute([.25,.04, .5,.025, .75,.010009, .1,.011, .15,.011, .1,.033],2);
+  geometry.setAttribute('uv',uv);
+  geometry.setIndex([0,1,2,3,4,5]);
+  guardCrown(new Mesh(geometry,material));
+  const result=geometry.attributes.uv;
+  for(let i=0;i<3;i++)equal(result.getY(i),uv.getY(i));
+  for(let i=3;i<6;i++)ok(result.getY(i)>uv.getY(i));
 });

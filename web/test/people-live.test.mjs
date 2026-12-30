@@ -165,8 +165,15 @@ test('the lead rejects wrong companions and shares native deformation with rayca
         match(shader.vertexShader,/transformed\+=peopleDelta\(0\);\s*#include <skinning_vertex>/);
         if(mesh.geometry.attributes.jointOffset)
           match(shader.vertexShader,/transformed\+=jointOffset;/);
-        if(material===mesh.material&&mesh.geometry.attributes.jointTurn)
-          match(shader.vertexShader,/jointSwing=cross\(jointTurn,objectNormal\)/);
+        if(material===mesh.material&&mesh.geometry.attributes.jointTurn){
+          if(mesh.geometry.attributes.knitNormal){
+            // Cloth uses the final solved surface, including the last
+            // layer contact. The skin still transports the joint turn.
+            equal(mesh.geometry.attributes.knitNormal.count,position.count);
+            match(shader.vertexShader,/attribute vec3 knitNormal;/);
+            match(shader.vertexShader,/objectNormal=normalize\(mix\(knitNormal,objectNormal,/);
+          }else match(shader.vertexShader,/jointSwing=cross\(jointTurn,objectNormal\)/);
+        }
         if(material===mesh.material)
           match(shader.vertexShader,/objectNormal\+=peopleDelta\(1\);\s*#include <skinnormal_vertex>/);
       }

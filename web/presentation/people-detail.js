@@ -14,8 +14,9 @@ function jpegSide(bytes,side){
   return false;
 }
 export function readDetail(bytes,original){
+  const format=bytes instanceof Uint8Array?String.fromCharCode(...bytes.subarray(0,4)):'';
   if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>24*1024**2||
-    String.fromCharCode(...bytes.subarray(0,4))!=='NHD1')throw Error('Invalid People detail');
+    (format!=='NHD1'&&format!=='NHD2'))throw Error('Invalid People detail');
   const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   if(original){
     // Check at assembly, before the loader adds the thickness attribute.
@@ -35,8 +36,31 @@ export function readDetail(bytes,original){
     images.push({name,keys,jpeg,side});
     offset+=size;
   }
+  const groups=[];
+  if(format==='NHD2'){
+    const take=n=>{
+      if(offset+n>bytes.length)throw Error('Truncated People hair detail');
+      offset+=n;
+      return offset-n;
+    };
+    const u32=()=>data.getUint32(take(4),true);
+    const f32=()=>data.getFloat32(take(4),true);
+    const sets=u32();
+    if(sets>2)throw Error('Invalid People hair sets');
+    for(let i=0;i<sets;i++){
+      const noeuds=u32(),count=u32(),de=[f32(),f32(),f32()],grand=f32(),vaut=f32();
+      if(![5,20].includes(noeuds)||groups.some(g=>g.noeuds===noeuds)||
+        !count||count>(noeuds===5?24000:18000)||!de.every(Number.isFinite)||
+        !(grand>0&&Number.isFinite(grand))||!(vaut>=1&&Number.isFinite(vaut)))
+        throw Error('Invalid People hair detail');
+      // Compressed images may end at an odd byte. Defer realignment
+      // until the rig asks for these controls, keeping assembly zero-copy.
+      const start=take(count*noeuds*8),end=take(count*4);
+      groups.push({noeuds,de,grand,vaut,points:bytes.subarray(start,end),teintes:bytes.subarray(end,offset)});
+    }
+  }
   if(offset!==bytes.length)throw Error('Trailing People detail');
-  return {images,seed:data.getUint32(8,true)};
+  return {images,seed:data.getUint32(8,true),groups};
 }
 
 export function attachDetail(actor,bytes,decode=globalThis.createImageBitmap?.bind(globalThis)){

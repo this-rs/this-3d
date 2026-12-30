@@ -29,11 +29,11 @@ function morphology(profile,digit,side,radius,end){
   const fat=clamp(((profile.fatMm??10)-10)/30,-.3,1);
   const width=radius*[.714,.695,.709,.689,.65][digit]*(1+.079*trait(1)-.047*fat);
   const length=end*[.55,.536,.542,.527,.475][digit]*(1+.106*trait(2));
-  const tilt=.035*trait(3);
+  const tilt=.062*trait(3);
   const tip=end-radius*([.304,.364,.35,.36,.38][digit]+.042*trait(4));
   const depth=clamp(.0004*(1+.11*age+.19*trait(5))*(radius/.007)**.38,.0003,.00058);
   const moon=clamp([.192,.134,.103,.08,.048][digit]+.07*trait(6)-.04*age,.016,.25);
-  const edge=clamp(.077+.045*trait(7)+.21*(tip/end-.89),.035,.152);
+  const edge=clamp(.061+.061*trait(7)+.023*trait(23)+.21*(tip/end-.89),.016,.138);
   const hue=clamp(.55*(profile.skin??.44)+.2+.18*trait(8),0,1);
   const phase=3.14*(1+noise(17+digit+(side==='Left'?0:5)));
   const roughness=clamp(.282+.1*age+.067*trait(9),.242,.47);
@@ -41,7 +41,15 @@ function morphology(profile,digit,side,radius,end){
   const arch=.956-taper+.022*trait(11);
   const fold=clamp(.97+.19*trait(12)+.07*fat,.8,1.22);
   const sensitivity=clamp(1+.12*trait(13)+.05*((profile.muscle??1)-1)-.13*fat,.76,1.21);
-  return {age,width,length,tilt,tip,depth,moon,edge,hue,phase,roughness,taper,arch,fold,sensitivity};
+  // Hydration controls scattering and specular width together. Fluting
+  // is correlated between hands but grows independently on each plate.
+  // These are bounded rendering priors, inferred from the source profile.
+  const hydration=clamp(.57+.32*trait(14)+.13*trait(18)-.21*age,.09,.94);
+  const perfused=clamp(.82+.31*trait(15)+.37*((profile.blood??1)-1)-.13*age,.35,1.22);
+  const fluting=clamp(.62+.62*trait(16)+.54*age,.22,1.64);
+  const fan=clamp(.08+.21*trait(19),-.15,.31);
+  const rake=.036*trait(20);
+  return {hydration,perfused,fluting,fan,rake,age,width,length,tilt,tip,depth,moon,edge,hue,phase,roughness,taper,arch,fold,sensitivity};
 }
 
 // Intersect the actual phalanx with successive transverse planes. A wide
@@ -192,7 +200,7 @@ function fingertip(body,side,digit,mask,profile){
         // The root, bed and tip need not share one axis of symmetry.
         // Keep the side drift smaller than a quarter of a millimetre.
         const skew=.022*Math.sin(traits.phase)*b*b+.01*Math.cos(traits.phase)*b;
-        const shape=Math.sqrt(1-(taper+corner*b*b)*b*b)*(1+.016*b);
+        const shape=Math.sqrt(1-(taper+corner*b*b)*b*b)*(1+(.016+traits.rake)*b);
         const y=tip-length*.5*(1-b*Math.sqrt(1-(curve+corner*r*r)*r*r))
           +width*r*(traits.tilt*t+.026*(1-t)*Math.cos(traits.phase));
         const x=centerAt(y)+width*(r*shape+skew);
@@ -222,7 +230,11 @@ function fingertip(body,side,digit,mask,profile){
     // Seat the curved surface close to the skin across the proximal
     // and lateral rim. The distal margin retains a full keratin return.
     const tip=a.t**8;
-    const relief=.000028*tip-.000041*a.t**23;
+    // Broad longitudinal changes in the plate belong to geometry.
+    // The finer fibres live in the microfacet normal distribution.
+    const mm=a.x*1000/(1+traits.fan*(a.t-.5)),p=traits.phase;
+    const corrugation=Math.sin(2.87*mm+p)+.51*Math.sin(4.12*mm-1.6*p+.34*a.t);
+    const relief=.000028*tip-.000041*a.t**23+.000009*traits.fluting*corrugation*arch*emerge;
     const high=traits.depth*(emerge*(.064+.51*arch)+.295*tip);
     a.height=Math.max(.000109,.000115+high+relief+.72*delta);
   }
@@ -454,9 +466,16 @@ export function createNails(root,profile={}){
       const roll=Math.sin(phase+2.7*h.r+3.4*h.t)+.5*Math.sin(phase-6*h.r+5*h.t);
       const wave=Math.sin(phase+11*h.r-7*h.t)+.5*Math.sin(phase-21*h.r-23*h.t);
       const width=plate.traits.fold*(.65+.24*root+.18*root**3)*(1+.097*roll);
-      const reach=1+.22*roll+.12*wave+.15*root;
-      const radii=lipWidth.map(r=>r*width*(r<0?reach:1));
-      const crest=width*(1+.11*wave);
+      const mmx=h.x*1000,mmy=h.y*1000;
+      // Scalloping of the *inner* eponychial lip. Vary its extension
+      // along the rim without pinching the order of the cross-section.
+      const scallop=Math.sin(3.9*mmx+5.1*mmy+phase)+.61*Math.sin(8.7*mmx-4.3*mmy-phase);
+      const reach=clamp(.84+.19*roll+.16*wave+.33*root+.18*scallop*root,.42,1.58);
+      // Terminate the lateral roll at the hyponychium. A wide strip
+      // laid across the distal arc can project outside the fingertip.
+      const taper=Math.max(.000425/((.00123+.00034*reach)*width),.44+.56*free);
+      const radii=lipWidth.map(r=>r*width*taper*(r<0?reach:1));
+      const crest=width*(1+.16*wave+.08*scallop)*(1.12-.33*plate.traits.hydration);
       const film=[];
       for(let j=0;j<3;j++){
         const x=h.x+dx/len*radii[j],y=h.y+dy/len*radii[j];
@@ -468,7 +487,7 @@ export function createNails(root,profile={}){
         }
         film.push(rise);
       }
-      plate.lip.push({radii,crest,film,x:dx/len,y:dy/len,strength:free,samples:[{},{},{}]});
+      plate.lip.push({radii,crest,film,x:dx/len,y:dy/len,strength:free,samples:Array.from({length:rimCount},()=>({}))});
       for(let j=0;j<rimCount;j++){
         uv.push(free*(j===0?0:j===1 ? .59 : 1),2+j/(rimCount-1));rgb.push(1,1,1);
         if(h.t===1&&next.t===1)continue;
@@ -505,14 +524,16 @@ export function createNails(root,profile={}){
   geometry.setAttribute('uv',new BufferAttribute(Float32Array.from(uv),2));
   geometry.setIndex(indices);
   const plateId=new Uint8Array(uv.length/2),axes=new Float32Array(30);
-  const scale=new Float32Array(20);
+  const scale=new Float32Array(20),matrixTraits=new Float32Array(40);
   for(const [i,plate] of plates.entries()){
     plateId.fill(i,plate.start,plate.stop);
+    const {hydration,perfused,fluting,fan}=plate.traits;
+    matrixTraits.set([hydration,perfused,fluting,fan],4*i);
     scale[2*i]=.002/plate.widthM; // r runs from -1 to 1
     scale[2*i+1]=.001/plate.lengthM;
   }
   geometry.setAttribute('plateId',new BufferAttribute(plateId,1));
-  const mesh=new Mesh(geometry,plateMaterial(body.material.map,axes,scale));
+  const mesh=new Mesh(geometry,plateMaterial(body.material.map,axes,scale,matrixTraits));
   mesh.name='People fingernails';
   mesh.frustumCulled=false;mesh.castShadow=mesh.receiveShadow=true;
   mesh.renderOrder=body.renderOrder;
@@ -671,19 +692,22 @@ export function createNails(root,profile={}){
         // skin further out follows the pad, even during compression.
         for(let k=0;k<rimCount;k++){
           const r=radii[k];
+          // The skin falls away rapidly towards the tip. Closing every
+          // row at the centre sample's depth leaves a comb of detached
+          // triangles seen from the palm. Sink each into its own surface.
+          let base=-skin;
+          if(k>=5||strength<1){
+            const bed=heightAt(plate.tri,samples[k],h.x+r*x,h.y+r*y);
+            base=Number.isFinite(bed)?bed-plate.lift-top:-skin-Math.abs(r);
+          }
           let z;
-          if(!strength)z=-skin-.00006;
-          else if(k<3)z=film[k]+(k===0 ? .000013 : k===1 ? .000023 : .000036)*crest;
+          if(k<3)z=film[k]+(k===0 ? .000013 : k===1 ? .000023 : .000036)*crest;
           else if(k===3)z=.000011*crest;
           else if(k===4)z=.000124*crest;
-          else{
-            const bed=heightAt(plate.tri,samples[k-5],h.x+r*x,h.y+r*y);
-            const base=Number.isFinite(bed)?bed-plate.lift-top:-skin;
-            if(k===5)z=.000134*crest+.19*base;
-            else if(k===6)z=.000085*crest+.58*base;
-            else z=base-.000029;
-          }
-          if(k>2)z=mix(-skin-.00006,z,strength);
+          else if(k===5)z=.000134*crest+.19*base;
+          else if(k===6)z=.000085*crest+.58*base;
+          else z=base-.000029;
+          if(strength<1)z=mix(base-.000065,z,strength);
           rim.copy(p).addScaledVector(outward,r).addScaledVector(zAxis,z);
           coords.setXYZ(plate.fold+i*rimCount+k,rim.x,rim.y,rim.z);
         }

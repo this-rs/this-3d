@@ -103,9 +103,52 @@ export function skinProfile(body,fallbackAge=26){
     fatMm:valid(traits.fatMm,0,70,6),muscle:valid(traits.muscle,0,2,1)});
 }
 
+// The two native charts meet across the crown. Their colour has padding
+// but the packed occlusion sheet ends *on* the seam. Bilinear filtering
+// then reads an unoccluded background row, drawing a bright arc across
+// the part. Contract the upper guard band by two coverage texels, with
+// a monotonic falloff that is identity before the first brow landmarks.
+// Clone instead of mutating the GLB accessor shared by other instances.
+export function guardCrown(mesh){
+  const g=mesh.geometry,uv=g?.attributes?.uv;
+  if(!uv||!mesh.material?.userData?.this?.teint||!mesh.material.aoMap)return;
+  const face=mesh.material.name==='face';
+  const end=face?.047:.121,shift=face?.005:.011;
+  const mapped=uv.clone();
+  for(let i=0;i<uv.count;i++){
+    const v=uv.getY(i);
+    if(v<0||v>=end)continue;
+    mapped.setY(i,v+shift*(1-MathUtils.smoothstep(v,0,end)));
+  }
+  // A monotone map need not preserve the *linear interpolation* of
+  // a nearly collinear UV triangle after decimation. Pin such triangles
+  // to the original chart, propagating only across affected neighbours.
+  // On pathological imports keep the full original rather than stall.
+  if(g.index){
+    const area=(map,a,b,c)=>(map.getX(b)-map.getX(a))*(map.getY(c)-map.getY(a))
+                           -(map.getX(c)-map.getX(a))*(map.getY(b)-map.getY(a));
+    const indices=g.index;
+    for(let pass=0;;pass++){
+      let pinned=false;
+      for(let j=0;j<indices.count;j+=3){
+        const a=indices.getX(j),b=indices.getX(j+1),c=indices.getX(j+2);
+        if(uv.getY(a)===mapped.getY(a)&&uv.getY(b)===mapped.getY(b)&&uv.getY(c)===mapped.getY(c))continue;
+        const before=area(uv,a,b,c),after=area(mapped,a,b,c);
+        if(Math.abs(after-before)<=.46*Math.abs(before))continue;
+        for(const i of [a,b,c])mapped.setY(i,uv.getY(i));
+        pinned=true;
+      }
+      if(!pinned)break;
+      if(pass===15)return;
+    }
+  }
+  g.setAttribute('uv',mapped);
+}
+
 export function createSkin(root,options){
   let face,body;
   root.traverse(o=>{
+    if(o.material?.name==='face'||o.material?.name==='head')guardCrown(o);
     if(o.material?.name==='face')face=o;
     if(o.material?.name==='body')body=o;
   });

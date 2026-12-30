@@ -193,3 +193,26 @@ test('the refractive offsets and the highlight frame follow each measured plate'
     ok(Math.abs(plateScale.value[2*i+1]*p.lengthM-.001)<1e-8);
   }
 });
+
+test('matrix parameters are stable across reloads and vary with the phalanx',t=>{
+  for(const seed of [0,31,43,751]){
+    const a=hands(t,{seed,age:26}),b=hands(t,{seed,age:26}),old=hands(t,{seed,age:78});
+    const optical=actor=>{
+      const shader={uniforms:{},vertexShader:'',fragmentShader:''};
+      actor.mesh.material.onBeforeCompile(shader);
+      return shader.uniforms.matrixTraits.value;
+    };
+    const young=optical(a),mature=optical(old);
+    deepEqual(young,optical(b));
+    notDeepEqual(young.slice(0,4),young.slice(4,8));
+    for(const [i,p] of a.plates.entries()){
+      const {hydration,perfused,fluting,fan}=p.traits;
+      deepEqual(young.slice(4*i,4*i+4),Float32Array.of(hydration,perfused,fluting,fan));
+      ok(hydration>0&&hydration<1&&perfused>0&&fluting>0);
+      ok(mature[4*i]<=young[4*i]&&mature[4*i+2]>=young[4*i+2]);
+      for(const h of p.grid)ok(1+fan*h.y/p.lengthM>.75);
+      for(const {radii} of p.lip)
+        ok(radii.every((r,i)=>i===0||r>radii[i-1]));
+    }
+  }
+});

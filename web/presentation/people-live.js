@@ -52,9 +52,9 @@ vec3 peopleDelta(int offset){
   return a*peoplePoint(link.x,offset)+b*peoplePoint(link.y,offset)+(1.-a-b)*peoplePoint(link.z,offset);
 }
 `;
-function dress(material,texture,normal,contact,fingers,joints,turn){
+function dress(material,texture,normal,contact,fingers,joints,turn,knit){
   const before=material.onBeforeCompile,key=material.customProgramCacheKey();
-  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact)+'-'+Number(fingers)+'-'+Number(joints)+'-'+Number(turn);
+  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact)+'-'+Number(fingers)+'-'+Number(joints)+'-'+Number(turn)+'-'+Number(knit);
   material.onBeforeCompile=function(shader,renderer){
     before.call(this,shader,renderer);
     shader.uniforms.livingCage={value:texture};
@@ -66,7 +66,21 @@ function dress(material,texture,normal,contact,fingers,joints,turn){
       'objectNormal+=peopleDelta(1);\n$&');
     if(joints)shader.vertexShader='attribute vec3 jointOffset;\n'+shader.vertexShader.replace(
       '#include <skinning_vertex>','$&\ntransformed+=jointOffset;');
-    if(normal&&turn)shader.vertexShader='attribute vec3 jointTurn;\n'+shader.vertexShader.replace(
+    if(normal&&knit){
+      shader.vertexShader='attribute vec3 knitNormal;\n'+shader.vertexShader.replace(
+        '#include <skinnormal_vertex>',`$&
+        if(dot(knitNormal,knitNormal)>.5){
+          float bend=dot(knitNormal,normalize(objectNormal));
+          objectNormal=normalize(mix(knitNormal,objectNormal,.50*smoothstep(.22,.96,bend)));
+        }`);
+      // The unperturbed normal can be grazing at an armhole. Do not
+      // reflect an entire bright sky from an inward-facing fibre.
+      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`$&
+        vec3 knitView=normalize(vViewPosition);
+        float fibreView=dot(normal,knitView);
+        normal=normalize(normal+knitView*max(0.,.20-fibreView));
+        roughnessFactor=max(roughnessFactor,.58);`);
+    }else if(normal&&turn)shader.vertexShader='attribute vec3 jointTurn;\n'+shader.vertexShader.replace(
       '#include <skinnormal_vertex>',`$&
       vec3 jointSwing=cross(jointTurn,objectNormal);
       objectNormal+=2.*(jointSwing+cross(jointTurn,jointSwing))/(1.+dot(jointTurn,jointTurn));`);
@@ -196,7 +210,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
     }
     for(const material of [mesh.material,mesh.customDepthMaterial,mesh.customDistanceMaterial]){
       if(decorated.has(material))continue;
-      dress(material,texture,material===mesh.material,!!offset,!!fingerOffset,!!jointOffset,!!jointTurn);
+      dress(material,texture,material===mesh.material,!!offset,!!fingerOffset,!!jointOffset,!!jointTurn,!!mesh.geometry.attributes.knitNormal);
       decorated.add(material);
     }
     // CPU probes and raycasts use precisely the same interpolated offsets.

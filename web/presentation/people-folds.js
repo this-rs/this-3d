@@ -58,22 +58,9 @@ vec3 skinOffset(vec3 p, vec3 n, vec2 st){
 }
 `;
 
-export const skinFunctions=pose+/* glsl */`
-uniform float softAge,softMaturity,skinMapView;
-uniform vec4 skinTraits,skinEffort;
-uniform vec2 skinOrigin;
-varying vec3 skinRest,skinMoved;
-#ifdef PEOPLE_ADAPTED
-  varying vec3 skinBind;
-#else
-  #define skinBind skinRest
-#endif
-varying vec4 blood;
-#ifdef PEOPLE_BODY
-  varying vec4 digitFold;
-  varying vec4 printFrame;
-  varying vec4 printMetrics;
-#endif
+// Only material-coordinate operations belong here. The macro vertex,
+// depth and fragment stages must agree even at the cuts of the loop.
+const printFunctions=/* glsl */`
 vec3 skinHash(vec2 xy){
   vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
   h+=dot(h,h.yzx+19.19);
@@ -227,13 +214,62 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
   float fineLine=exposed*(tissue+.95*fold)+.79*palmar*fissure;
   float ridge=palmar*((1.+.37*small+.32*fissure)*crest-.69*sweat)*(1.-.56*pressure);
   float cornified=flakes*(.63+.52*palmar+.31*softMaturity)*(1.-.46*pressure);
-  float height=(.016+.011*softMaturity)*fineLine+.020*ridge+.015*small+.006*cornified;
+  float height=(.016+.011*softMaturity)*fineLine+(.026-.004*softMaturity)*ridge+.015*small+.006*cornified;
   float hue=skinHue+.073*fineLine+.045*ridge-.037*sweat*palmar+.128*cornified;
   float rough=.093*tint+.088*small-.067*fineLine-.054*ridge+.028*sweat*palmar+.104*cornified;
   return vec4(height,hue,rough*broad,variance);
 }
 #endif
 
+`;
+
+// The fitted pad supplies a feather weight (zero at its perimeter).
+// Evaluate the same phase in the colour, solar and lamp passes. Only
+// the resolvable part of the wave moves the surface. The fragment
+// pass keeps pore openings, flakes and fissures at full resolution.
+export const papillaryShape=/* glsl */`
+#ifdef PEOPLE_RAISED
+uniform float softMaturity;
+uniform vec4 skinEffort;
+uniform vec2 skinOrigin;
+varying vec3 printShift;
+${printFunctions}
+vec3 raisedPad(){
+  float weight=digitPad.x;
+  float palmar=smoothstep(-.4,.62,digitFold.z);
+  float load=position.x>0.?skinEffort.x:skinEffort.y;
+  float squeeze=.54*load*palmar;
+  float height=0.;
+  if(weight>0. && palmar>0.){
+    vec4 cell=fingerprint(printFrame.xy,.059,printFrame.z,
+      max(7.,printFrame.w),printMetrics,palmar,fract(digitFold.x+.5)-.5,squeeze,0.);
+    height=clamp(cell.x,-.039,.028)*weight;
+  }
+  return normalize(normal)*(.001*height);
+}
+#endif
+`;
+
+export const skinFunctions=pose+/* glsl */`
+uniform float softAge,softMaturity,skinMapView;
+uniform vec4 skinTraits,skinEffort;
+uniform vec2 skinOrigin;
+varying vec3 skinRest,skinMoved;
+#ifdef PEOPLE_RAISED
+  varying vec3 printShift;
+#endif
+#ifdef PEOPLE_ADAPTED
+  varying vec3 skinBind;
+#else
+  #define skinBind skinRest
+#endif
+varying vec4 blood;
+#ifdef PEOPLE_BODY
+  varying vec4 digitFold;
+  varying vec4 printFrame;
+  varying vec4 printMetrics;
+#endif
+${printFunctions}
 // A continuous chart in bind-space millimetres. In the exported People
 // geometry, most of the front of the neck belongs to the face chart,
 // the lateral part to the head and the base to the torso.
@@ -327,7 +363,13 @@ openness=sheet.r;
 #ifdef PEOPLE_ARM_AO
   openness=mix(openness,1.,.95*armFree);
 #endif
-vec3 dx=dFdx(-vViewPosition)*1000.,dy=dFdy(-vViewPosition)*1000.;
+vec3 tangentPlane=-vViewPosition*1000.;
+#ifdef PEOPLE_RAISED
+  // Subtract the interpolated displacement before measuring material
+  // strain. The analytic slope below then shades the full ridge once.
+  tangentPlane-=printShift;
+#endif
+vec3 dx=dFdx(tangentPlane),dy=dFdy(tangentPlane);
 float mm=max(length(dx),length(dy));
 vec3 rx=dFdx(skinBind),ry=dFdy(skinBind);
 float restArea=max(1.e-6,length(cross(rx,ry)));
