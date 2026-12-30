@@ -161,17 +161,41 @@ vec2 printFlow(vec2 z,vec2 span,float pitch,float family,vec3 code){
     float rise=(.26+.54*code.x)*(length(vec2(z.x,w))-w);
     distanceMM=z.y+rise;
   }else if(family<.39){
-    // Whorl. The core is narrower than the surrounding bands.
-    vec2 v=z*vec2(1.,.89+.08*code.x);
-    axisDistance=distanceMM=length(v);
-    delta=distanceMM>.00001?atan(v.y,v.x):0.;
+    // Two counter-facing recurves share a swept axis. Measure the
+    // distance to the finite spine, so the return bends around each
+    // of two cores instead of producing rings around a single pole.
+    vec2 axis=normalize(vec2(span.x*(.32+.54*code.z),span.y));
+    float u=dot(z,axis),v=dot(z,vec2(-axis.y,axis.x));
+    float halfSpan=clamp(.53*length(span),4.4*pitch,7.8*pitch);
+    float hand=code.y<.5?-1.:1.;
+    // The return path twists across the pad. Vary orientation with
+    // distance without changing either radius or the winding count.
+    float q2=dot(z,z)/(halfSpan*halfSpan);
+    float turn=hand*(.30+.24*code.x)*(q2-.84)/(1.46+q2);
+    vec2 arc=vec2(u-turn*v,v+turn*u)*inversesqrt(1.+turn*turn);
+    u=arc.x;
+    v=arc.y;
+    float t=u+(.5-code.x)*.5*halfSpan;
+    // Relax the S towards the periphery. Avoid repeating its waist
+    // along the outer crest of every band.
+    v+=hand*((.74+.37*code.z)*t*inversesqrt(1.7+t*t)-.084*u)
+       *inversesqrt(1.+.22*v*v);
+    float end=abs(u)-halfSpan;
+    axisDistance=length(vec2(end,v));
+    distanceMM=length(vec2(max(0.,end),v))*.967;
+    // arg((u+iv-h)(u+iv+h)) gives each end a full turn. Apply
+    // it after the metric warp so the phase cut is invisible.
+    vec2 turns=vec2(u*u-v*v-halfSpan*halfSpan,2.*u*v);
+    delta=axisDistance>.00001?hand*atan(turns.y,turns.x):0.;
   }else{
     // Loop. Unroll towards the lower delta along the digit's own
     // oblique axis. Match phase and slope where both limbs join.
-    vec2 axis=normalize(span);
+    vec2 axis=normalize(span*vec2(.55+.84*code.y,1.));
     vec2 local=vec2(dot(z,axis),dot(z,vec2(-axis.y,axis.x)));
     float tail=min(0.,local.x);
-    float sweep=(.018+.016*code.z)*tail*tail;
+    float sweep=(.017+.025*code.z)*tail*tail;
+    // A mobile shoulder near the head and a wider, flatter tail.
+    sweep+=(code.x-.5)*.49*tail*inversesqrt(1.+.21*tail*tail);
     vec2 arc=vec2(max(0.,local.x),local.y+sweep);
     distanceMM=length(arc);
     axisDistance=arc.y;
@@ -284,7 +308,7 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       // changes stay local and the print cannot slide as the hand bends.
       vec2 wander=vec2(shift,livingNoise(.34*p+offset.yx-.53));
       vec2 grain=vec2(livingNoise(.82*p+offset+.15*shift),tint);
-      z+=.207*wander+.065*grain+vec2(.015,-.012)*small;
+      z+=.204*wander+.055*grain+vec2(.015,-.012)*small;
       // Compression of wavelengths close to the core calls for an
       // earlier cutoff. Broad lateral fields keep their resolution.
       float pixel=(footprint/pitch)*(1.+.67*bell(length(z)/(.33*radius)));
@@ -293,7 +317,20 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       float family=fract(phase*17.73);
       vec2 flow=printFlow(z,metrics.zw,pitch,family,code);
       if(family>=.1&&family<.39)resolved*=smoothstep(.05,.46,flow.y/pitch);
+      // At the last flexion crease the ridges run across the finger.
+      // Let the two fields meet in a staggered band, with short ridge
+      // endings where their phases disagree. Continue this flow on
+      // the middle and proximal segments, away from the core.
+      float slope=.27*(code.x-.5);
+      float basal=p.y/extent+.013*(shift+grain.x);
+      float distalFlow=smoothstep(.015,.102,basal);
       float wave=ridgeWave(flow,p*.259+offset,resolved);
+      if(distalFlow<1.){
+        float crossMM=p.y+z.x*(slope+.06*shift)+.016*z.x*z.x+.17*shift+.046*tint;
+        float crossPhase=6.2831853*(crossMM/pitch+.29*livingNoise(.51*p+offset));
+        float low=ridgeWave(vec2(crossPhase,1.),p*.284+offset.yx,resolved);
+        wave=mix(low,wave,distalFlow);
+      }
       sweat=sweatDuct(4.3*offset+p+.033*tint,wave,footprint)*resolved;
       float across=p.y+.021*p.x*p.x+(.33-.47*code.x)*p.x+.18*shift+.051*tint;
       vec2 lines=vec2(.31*p.x,1.14*across)+offset.yx;
@@ -802,6 +839,22 @@ float visibility=1.-.56*skinTraits.x;
       float exposure=mix(.56,1.,smoothstep(.20,.57,skinTraits.x));
       vec3 adjusted=palmarPigment(pigment,skinTraits.x,skinTraits.y,volarSide,state);
       pigment=mix(pigment,adjusted,exposure*reach);
+      // The connective tissue stretches over the dorsal joint. Model
+      // blanching over its apex and a more perfused rim on both sides.
+      // Keep these changes on the bind surface, even on a UV border.
+      float fromHinge=abs(knuckleDistance(digitFold.x));
+      float knuckle=bell(fromHinge/.24);
+      float rim=bell((fromHinge-.24)/.16);
+      float draw=hingeFrame.w*distal*(1.-volar);
+      float influx=(.54*rim-.83*knuckle)*draw;
+      vec3 plexus=tissueCloud((skinBind+vec3(skinOrigin,0.))*.39,911u);
+      float mottling=.44*state.y+.22*plexus.z;
+      float beds=(.13+.16*region)*state.x+.09*plexus.y;
+      // Apply spectral changes relative to the diffuse atlas, so
+      // veins and regional melanin survive changes of illumination.
+      pigment*=exp(reach*visibility*(beds*vec3(.09,.26,.38)
+                            -mottling*vec3(.035,.19,.16)));
+      perfusion+=influx+.12*draw*plexus.y;
     }
   #endif
   pressure=max(distal*mix(.19,1.,volar),.69*handPalm)*grip*smoothstep(-.04,.34,compressed);
@@ -821,7 +874,7 @@ float visibility=1.-.56*skinTraits.x;
   float palmarAO=exposedHand*pulpSide;
   float clearance=.87+.10*exposedPad-.29*pressure-.08*grip*palmarChart.w;
   openness=mix(openness,clearance+.045*(openness-.80),palmarAO);
-  perfusion+=distal*grip*(.32-.23*volar)-.46*pressure;
+  perfusion+=distal*grip*(.22-.15*volar)-.50*pressure;
   perfusion+=.12*pad+.068*fingerArea*(1.-volar)*bell((digitFold.x-3.)/.38);
   #if defined(PEOPLE_VASCULAR) && !defined(PEOPLE_SURFACE_VESSELS)
     // The rest pigment and normal already contain this vascular bed.
@@ -855,6 +908,9 @@ float visibility=1.-.56*skinTraits.x;
     fingerDetail+=palmVisible*palmDetail(palmarChart.xy,palmPixel,scale,leftHand,grip,compressed);
   }
   fingerGloss=vec2(handArea,pad);
+  #ifdef PEOPLE_HAND_LIGHT
+    handBlock=handCover(tangentPlane,nonPerturbedNormal,handArea*nearSkin);
+  #endif
 #endif
 #ifdef PEOPLE_SURFACE_VESSELS
   // The atlas already holds the rest absorption and displacement. The
@@ -903,6 +959,10 @@ film=0.;
     surfaceNet=skinNetwork(grainPoint,footprintMM,pad,pressure,compressed,softMaturity,skinOrigin);
     surfaceNet.xyz*=band;
     film=surfaceNet.w;
+    // The thin film is discontinuous in the dry flexion grooves.
+    film*=1.-.33*handArea+.17*pressure;
+    surfaceNet.x*=1.+.29*handArea;
+    surfaceNet.y*=1.+.22*handArea;
   }
 #endif
 float oil=.18;

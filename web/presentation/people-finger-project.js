@@ -1,4 +1,5 @@
-import {BufferAttribute,DynamicDrawUsage,Matrix4,Vector3} from 'three';
+import {BufferAttribute,DynamicDrawUsage,MathUtils,Matrix4,Vector3} from 'three';
+import {palmFrames} from './people-knuckles.js';
 
 const v=()=>new Vector3();
 const ab=v(),ac=v(),axis=v(),ga=v(),gb=v(),gc=v(),temp=v();
@@ -75,7 +76,8 @@ function bind(mesh){
     for(const u of [a,b,c])u.faces.push(face);
   }
   const active=points.filter(p=>p.faces.length);
-  return {palette,points:active,faces,first,last,joints:jointSleeves(mesh,palette,active)};
+  return {palette,points:active,faces,first,last,arches:palmArches(mesh,palette,active),
+    joints:jointSleeves(mesh,palette,active)};
 }
 
 // Position and linear part of the same blended transform. Hand vertices
@@ -161,6 +163,98 @@ function project({a,b,c,rest,min,max,normal}){
   const step=.9*error/norm;
   move(a,ga,step);move(b,gb,step);move(c,gc,step);
   return true;
+}
+
+// A reduced deformation basis in the metacarpal frame. The palmar
+// eminences lift either side of the central trough as the
+// thumb opposes and the little finger flexes. The dorsal extensor
+// tracks fan from the wrist to the individual metacarpal heads.
+// Fit in bind space only once, including on the compact pedestrian rig.
+function palmArches(mesh,palette,points){
+  const normal=mesh.geometry.attributes.normal;
+  if(!normal)return [];
+  const arches=[];
+  for(const frame of palmFrames(mesh)){
+    if(!frame)continue;
+    const {id,origin,forward,radial,length,dorsal}=frame;
+    const wrist=palette[id],side=wrist.side;
+    const digits=['Thumb','Index','Middle','Ring','Pinky'].map(name=>{
+      const part=k=>palette.find(t=>t.b.name===wrist.b.name+name+k);
+      const a=part(1),b=part(2),c=part(3);
+      if(!a||!b||!c)return;
+      const at=t=>v().setFromMatrixPosition(t.inverse.clone().invert());
+      const base=at(a),middle=at(b),end=at(c);
+      const axis=middle.clone().sub(base).normalize();
+      const tip=end.clone().sub(middle).setLength(.136*length).add(end);
+      base.sub(origin);
+      return {axis,tip,pad:v(),a:a.matrix,b:b.matrix,c:c.matrix,
+        x:base.dot(radial),y:base.dot(forward),load:0};
+    });
+    if(!digits.every(Boolean))continue;
+    const width=digits[1].x-digits[4].x;
+    if(width<.012)continue;
+    const nodes=[];
+    for(const u of points){
+      if(u.side!==side||u.arm||!u.free||u.digit&&!u.digit.endsWith('Thumb'))continue;
+      const p=ab.subVectors(u.base,origin),t=p.dot(forward)/length,x=p.dot(radial)/width;
+      const facing=temp.fromBufferAttribute(normal,u.i).dot(dorsal);
+      const edge=MathUtils.smoothstep(t,.06,.24)*(1-MathUtils.smoothstep(t,.74,1.04));
+      if(!edge||Math.abs(x)>.92)continue;
+      const volar=edge*MathUtils.smoothstep(-facing,.05,.70);
+      const back=edge*MathUtils.smoothstep(facing,.18,.81);
+      if(!volar&&!back)continue;
+      // The trough between the two cushions deepens with the arch.
+      const centre=Math.exp(-((x+.08)**2/.06+(t-.51)**2/.11));
+      const weights=digits.map(({x:head,y},i)=>{
+        let cushion=0;
+        if(i===0||i===4){
+          const lateral=i===0?head/width*(.58+.67*t):head/width*(.64+.54*t);
+          const belly=Math.exp(-(((x-lateral)/.24)**2+((t-.43)/.33)**2));
+          if(i===0)return volar*(1.68*belly-.38*centre);
+          cushion=volar*(1.53*belly-.38*centre);
+        }
+        const along=t*length/Math.max(.3*length,y);
+        const across=(x-head/width*(.27+.73*along))/.098;
+        // Redistribute the surface on either side of the tendon.
+        const ridge=Math.exp(-across*across)-.42*Math.exp(-.22*across*across);
+        return cushion-1.22*back*ridge;
+      });
+      nodes.push({u,weights,volar});
+    }
+    arches.push({side,nodes,digits,dorsal,length,hand:wrist.matrix});
+  }
+  return arches;
+}
+
+function cupPalm(arches,sides){
+  let changed=false;
+  for(const {side,nodes,digits,dorsal,length,hand} of arches){
+    if(!(side&sides))continue;
+    // Chord lengths of relative rotations measure excursion without
+    // responding to a rigid swing of the wrist or the whole arm.
+    for(const d of digits){
+      ab.copy(d.axis).transformDirection(hand);
+      ac.copy(d.axis).transformDirection(d.a);
+      const basal=ab.distanceTo(ac);
+      ab.copy(d.axis).transformDirection(d.b);
+      d.load=MathUtils.smoothstep(.86*basal+.44*ab.distanceTo(ac),0,1.08);
+      d.pad.copy(d.tip).applyMatrix4(d.c);
+    }
+    axis.copy(dorsal).transformDirection(hand);
+    for(const {u,weights,volar} of nodes){
+      let rise=0,clearance=Infinity;
+      for(let i=0;i<digits.length;i++){
+        rise+=weights[i]*digits[i].load;
+        if(volar)clearance=Math.min(clearance,u.source.distanceToSquared(digits[i].pad));
+      }
+      // Yield to fingertip contact before the area and strain solve.
+      if(volar)rise*=MathUtils.smoothstep(clearance/(length*length),.045,.13);
+      if(Math.abs(rise)<1e-5)continue;
+      move(u,axis,-rise*length*.0127);
+      changed=true;
+    }
+  }
+  return changed;
 }
 
 // The linear blend of two phalanx rotations narrows the joint. On
@@ -249,11 +343,12 @@ export function bindFingerProjection(mesh,linkDelta){
   }
   let model,dirty=false;
   function solve(values,sides){
-    const {palette,points,faces,joints}=model??=bind(mesh);
+    const {palette,points,faces,joints,arches}=model??=bind(mesh);
     for(const {b,inverse,matrix} of palette)
       matrix.multiplyMatrices(mesh.bindMatrixInverse,b.matrixWorld).multiply(inverse).multiply(mesh.bindMatrix);
     for(const u of points)if(u.side&sides)skin(u,linkDelta(links,u.i,values,0,p).add(u.base));
     dirty=restoreRadius(joints,sides);
+    if(cupPalm(arches,sides))dirty=true;
     // Sweep once, then revisit only the one-ring of changed triangles.
     let sweep=faces;
     for(let i=0;i<64&&sweep.length;i++){

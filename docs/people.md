@@ -507,3 +507,31 @@ before GPU displacement. It still decreases on closure. The optional
 [CrossMatch sample](https://www.neurotechnology.com/download/CrossMatch_Sample_DB.zip)
 uses the first impression of each finger at 500 ppi. Compare in-plane
 spacing and orientation only. A contact image cannot validate ridge height.
+
+### From the metacarpals to the visible surface
+
+A power grip rolls the proximal phalanges into a converging fan. The thumb
+crosses after the fingers have gathered. Its pad and shaft are checked
+against the curled index and middle fingers. In the live solver, relative
+bone rotations raise the thenar and hypothenar eminences and the dorsal
+extensor tracks in each wrist frame. The palm yields near the estimated
+tips before triangle area and strain projection. This is a reduced model
+of tissue motion. Individual muscles and their forces are not resolved.
+The visible close mesh rounds the two adjacent rings at the hinges. The
+nail fit rechecks the actual support after tilting a rigid plate, limiting
+a second correction when a probe has crossed onto a steep flank.
+
+Skin and keratin share a view-space approximation of the solid angle
+blocked by the posed hand. It drives ambient visibility and a directional
+estimate per light. Transmission uses the measured bind thickness with
+a local compression correction, an effective skin IOR of 1.4 and a
+two-term RGB attenuation. This slab approximation does not trace curved
+paths or multiple scattering inside the hand.
+
+Whorls turn around two offset cores. The phase accumulates one rotation
+at each end of a bent finite axis, after the spacing perturbation. The
+`--charts` check reports radial alignment before and under load. It searches
+for a common centre across three full annuli from 0.77 to 3.54 mm and
+flags a score above 0.8. This visual regression threshold separates the
+synthetic circular controls from open loops. It is not a classification
+rule for human fingerprints.

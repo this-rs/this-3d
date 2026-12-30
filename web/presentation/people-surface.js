@@ -1,3 +1,4 @@
+import {bindHandLight,handLightGLSL} from './people-hand-light.js';
 import {atlasSpans} from './people-epidermis.js';
 import {expressionNormals,livingShader} from './people-flesh.js';
 import {lidContact} from './people-lid.js';
@@ -28,7 +29,7 @@ export function prepareFace(g,blink){
   return refineFace(g);
 }
 
-const skinLight=faceSunGLSL+/* glsl */`
+const skinLight=faceSunGLSL+handLightGLSL+/* glsl */`
 vec3 pigment,dermis;
 float openness,curvature,lipFilm,film;
 #ifdef PEOPLE_FACE
@@ -88,8 +89,21 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
     // A transmitted ray must meet the back of a thin finger. Fade
     // grazing incidence and opaque samples at the measurement limit.
     float back=saturate(-cosine);
-    if(digitDepth<20.&&back>0.)
-      entry=.88*back*skinFilter(digitDepth/mix(.62,1.,back));
+    if(digitDepth<20.&&back>0.){
+      // Snell at the far interface, effective tissue IOR 1.4.
+      // Path length along the refracted ray in a local slab. The
+      // measured distance already traverses the finger once.
+      float internal=sqrt(1.-(1.-back*back)/(1.4*1.4));
+      float fresnel=.027778+.972222*pow(1.-back,5.);
+      entry=.88*back*(1.-fresnel)*skinFilter(digitDepth/internal);
+    }
+    #ifdef PEOPLE_HAND_LIGHT
+      // First angular moment of the solid angle hidden by the other
+      // fingers. Some lost flux returns through nearby tissue.
+      float sun=handBeam(l);
+      beam.rgb*=mix(vec3(sun),vec3(1.),(1.-sun)*pigment*vec3(.39,.20,.12));
+      entry*=sqrt(handSky());
+    #endif
   #endif
   // Light returned by nearby skin in concavities. Transfer only part
   // of the energy hidden from this point, weighted by albedo twice.
@@ -129,6 +143,15 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
 // Incoming sky on the far side is independent of the receiving side's
 // occlusion. Add after the AO pass. No ambient source means zero flux.
 const throughSky=/* glsl */`
+#ifdef PEOPLE_HAND_LIGHT
+  float sky=handSky();
+  // A rough, partly occluded stratum corneum sees only a fraction of
+  // the sky at a grazing angle. Suppress the bright rim inside a fold.
+  float limb=1.-saturate(dot(normal,geometryViewDir));
+  float broad=mix(.80,.43,limb*limb);
+  reflectedLight.indirectSpecular*=sky*sky*mix(1.,broad,fingerGloss.x);
+  reflectedLight.indirectDiffuse*=sky*(1.+.69*(1.-sky)*pigment);
+#endif
 // One diffuse return from the nearby tissue, strongest in the red.
 // AO has already limited the available incoming energy here.
 // Include the broad, multiply scattered return in deep recesses.
@@ -554,7 +577,14 @@ export function dressSurface(mesh,lid,field,personal){
       if(personal?.atlas)m.defines.PEOPLE_VASCULAR=1;
       const hands=bindKnuckles(mesh);
       prints=digitalFrames(mesh,personal?.seed,hands);
-      if(prints)m.defines.PEOPLE_DIGIT_FRAME=1;
+      if(prints){
+        m.defines.PEOPLE_DIGIT_FRAME=1;
+        const light=bindHandLight(mesh,prints);
+        if(light){
+          m.defines.PEOPLE_HAND_LIGHT=1;
+          prints.handNodes=light.uniform;
+        }
+      }
     }
     const position=skinLandmarks(mesh);
     const adapted=position!==g.attributes.position;
@@ -685,6 +715,12 @@ export function dressSurface(mesh,lid,field,personal){
             roughnessFactor=mix(roughnessFactor,.57,nailBlend);
           #endif
           `+skinDetail)
+        .replace('#include <lights_physical_fragment>',`$&
+          #ifdef PEOPLE_HAND_LIGHT
+            // Dielectric F0 from the same IOR as the transmitted ray.
+            material.specularColor=mix(material.specularColor,vec3(.027778),fingerGloss.x);
+            material.specularColorBlended=mix(material.specularColorBlended,vec3(.027778),fingerGloss.x);
+          #endif`)
         .replace('#include <opaque_fragment>',`
           #ifdef PEOPLE_SURFACE_VESSELS
             if(skinMapView>.5){

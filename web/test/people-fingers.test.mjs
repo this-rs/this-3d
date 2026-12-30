@@ -197,7 +197,7 @@ test('all 15 hand-region pairs and joint patches on the calibrated body stay mea
         // Pinching the radial edge can satisfy index contact while
         // leaving the thumb alongside the fingers instead of across.
         if(full&&c.a==='Thumb'&&c.b==='Middle')
-          ok(c.mm>.03&&c.mm<10,detail+' '+c.mm+' mm');
+          ok(c.mm>.03&&c.mm<3,detail+' '+c.mm+' mm');
       }
       for(const j of row.joints){
         ok(j.faces>0&&Number.isFinite(j.max)&&j.min>0,message);

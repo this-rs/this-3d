@@ -74,3 +74,32 @@ test('both hands carry finite geometric ridges that flatten under closure',{skip
     ok(cross>.80*Math.sqrt(rest*loaded));
   }
 });
+
+test('a whorl does not become a radial target on either rig or under load',{skip:!browser},async()=>{
+  // The reported left index (31), a thumb and a ring finger on the
+  // opposite layouts. Use the actual displacement field at 500 ppi.
+  const charts=await samplePulp(browser,{seeds:[31,817]});
+  let tested=0;
+  for(const {values,width,height,phase,radius,length,seed,i} of charts){
+    const family=(17.73*phase)%1;
+    if(family<.1||family>=.39)continue;
+    tested++;
+    const cx=width/2+(phase<.5?-1:1)*.245*radius*Math.sin(31.3*phase)/.0508;
+    const cy=height/2+.06*length*Math.sin(43.2*phase)/.0508;
+    for(const channel of [0,1]){
+      // A circular pattern has almost no tangential gradient. Compare
+      // energies on a complete 0.8–2.4 mm band, away from the core.
+      let radial=0,total=0;
+      for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+        const dx=x-cx,dy=y-cy,r2=dx*dx+dy*dy;
+        if(r2<16*16||r2>47*47)continue;
+        const j=(y*width+x)*2+channel;
+        const gx=values[j+2]-values[j-2],gy=values[j+2*width]-values[j-2*width];
+        radial+=(gx*dx+gy*dy)**2/r2;
+        total+=gx*gx+gy*gy;
+      }
+      ok(total>0&&radial/total<.86,seed+'/'+i+' radial fraction '+radial/total);
+    }
+  }
+  ok(tested>=5);
+});

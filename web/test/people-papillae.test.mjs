@@ -65,6 +65,7 @@ test('one optical target at a time, pose transfer, raycasts, shadow layers and c
   const base=g.index.array;
   mesh.raycast=()=>equal(g.index.array,base);
   const original=mesh.raycast;
+  mesh.material.onBeforeRender=()=>{};
   const pad=createPapillae(root);
   function view(z){
     camera.position.set(0,0,z);camera.lookAt(0,0,0);
@@ -79,6 +80,7 @@ test('one optical target at a time, pose transfer, raycasts, shadow layers and c
   equal(pad.active,'LeftHandMiddle3');
   const render=mesh.children[0];
   ok(render.material.defines.PEOPLE_RAISED);
+  equal(render.material.onBeforeRender,mesh.material.onBeforeRender);
   ok(render.customDepthMaterial.defines.PEOPLE_RAISED);
   ok(render.customDistanceMaterial.defines.PEOPLE_RAISED);
   equal(render.layers.mask,mesh.layers.mask);
@@ -301,6 +303,55 @@ test('a hinge follows the posed chord, including its limit at full flexion',()=>
       if(!angle)ok(displacement.length()<1e-8);
       else ok(displacement.length()>1e-7);
     }
+  }
+  detail.dispose();
+  plan.geometry.dispose();
+});
+
+test('both joint rings round across split UV charts in a moving hand',()=>{
+  const {root,mesh,g,bones}=setup();
+  const {position,normal,skinIndex}=g.attributes;
+  const radius=.003;
+  for(let i=0;i<position.count;i++){
+    const angle=position.getX(i)/radius;
+    skinIndex.setX(i,position.getY(i)>0?2:1);
+    position.setX(i,radius*Math.sin(angle));
+    position.setZ(i,radius*(Math.cos(angle)-1));
+    normal.setXYZ(i,Math.sin(angle),0,Math.cos(angle));
+  }
+  g.setAttribute('fingerTurn',new BufferAttribute(new Float32Array(3*position.count),3));
+  const split=mesh.geometry=g.toNonIndexed();
+  split.setIndex(Array.from({length:split.attributes.position.count},(_,i)=>i));
+  const plan=tessellatePad(split,new Set([0,1,2]),1.06,bones.map(b=>b.name.slice(0,-1)));
+  const lens=new PerspectiveCamera(15,1,.01,8);
+  lens.position.set(0,0,.8);
+  const detail=createPapillae(root);
+  for(const angle of [0,.83,1.37,0]){
+    bones[2].rotation.x=-angle;
+    root.updateMatrixWorld(true);
+    detail.update(lens,1200);
+    const render=mesh.children[0];
+    const get=i=>render.getVertexPosition(i,new Vector3()).add(
+      new Vector3().fromBufferAttribute(render.geometry.attributes.fingerOffset,i));
+    const edges=new Map();
+    for(const {i,j,k,near,far} of plan.moves){
+      if(i>=plan.source.length||j>=plan.source.length)continue;
+      const a=g.index.getX(plan.source[i]),b=g.index.getX(plan.source[j]);
+      if(position.getY(a)!==position.getY(b))continue;
+      const key=Math.min(a,b)*position.count+Math.max(a,b);
+      const mid=get(k);
+      if(edges.has(key))ok(mid.distanceTo(edges.get(key))<1e-8,'UV copies must stay joined');
+      edges.set(key,mid);
+      const start=get(i),chord=get(j).sub(start);
+      const sag=radius-Math.sqrt(radius*radius-.25*chord.lengthSq());
+      // As the two rings approach one another the outside corners
+      // run out of clearance before the rest of the cylinder does.
+      const altitude=m=>get(m).sub(start).cross(chord).length()/chord.length();
+      const expected=Math.min(sag,.084*altitude(near),.084*altitude(far));
+      const rise=mid.distanceTo(start.addScaledVector(chord,.5));
+      ok(Math.abs(rise-expected)<.02*expected,'circumferential rise '+rise);
+    }
+    equal(edges.size,8);
   }
   detail.dispose();
   plan.geometry.dispose();

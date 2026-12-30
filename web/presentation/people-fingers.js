@@ -107,14 +107,19 @@ const loose={
 // skin. A tracked pose is a reference, not a universal joint limit.
 // https://github.com/ultraleap/UnityPlugin/blob/08ea531c78d70364ae13d3a02467bbcb6404d582/Packages/Tracking/Core/Runtime/Prefabs/Pose%20Detection/HandPoses/Fist.asset
 const power={
-  index:[-.04,.154,.203,.12,.033],middle:[-.465,.4215,.3525,.235,0],
+  index:[-.04,.154,.203,.12,-.101],middle:[-.465,.4215,.3525,.235,0],
   ring:[-.50,.394,.389,.24,-.02],pinky:[-.42,.29,.195,.255,-.09],
 };
+// The finger fan converges longitudinally towards the scaphoid.
+// Axial MCP roll reorients the flexion plane before the smaller PIP
+// correction. A single rotation about the palm normal leaves the distal
+// segments splayed even when the interdigital webs already touch.
+const gather={index:[.16,-.065],middle:[0,0],ring:[-.035,.025],pinky:[-.085,.04]};
 // Clearance on the unloaded contact cage, in metres. The index bears
 // on the thenar roll (which moves as the thumb opposes), the middle and
 // ring fingers enter the hollow of the palm, and the little finger rests
 // on the hypothenar rim. These margins precede the live tissue offsets.
-const margin={thumb:.00042,index:.00112,middle:.00074,ring:.00018,pinky:.00047};
+const margin={thumb:.00044,index:.00139,middle:.00057,ring:.00027,pinky:.00065};
 function flexTarget(digit,sign,profile,bias=0){
   const turn=q();
   const adjust=(axis,a)=>turn.setFromAxisAngle(axis,a);
@@ -122,14 +127,19 @@ function flexTarget(digit,sign,profile,bias=0){
   const target=digit.target.map(t=>t.clone());
   if(digit.thumb){
     if(profile===loose)return target;
-    target[0].premultiply(adjust(x,-.436)).premultiply(adjust(z,.02-bias));
-    target[1].premultiply(adjust(x,.595));
-    target[2].premultiply(adjust(y,.45)).premultiply(adjust(x,.303));
+    // The saddle joint and MCP roll the metacarpal over the index
+    // before IP flexion seats the tip towards the middle finger.
+    target[0].premultiply(adjust(x,-.431)).premultiply(adjust(z,.02-bias)).premultiply(adjust(y,.12));
+    target[1].premultiply(adjust(x,.833)).premultiply(adjust(y,-.036)).premultiply(adjust(z,-.101));
+    target[2].premultiply(adjust(y,.511)).premultiply(adjust(x,.374)).premultiply(adjust(z,.104));
   }else{
     const [base,proximal,distal,inc,aim]=profile[digit.key];
     target[0].premultiply(adjust(z,base));
     if(digit.key==='index')target[0].premultiply(adjust(y,-.10));
     if(profile===power){
+      const [roll,tilt]=gather[digit.key];
+      target[0].premultiply(adjust(y,roll));
+      target[1].premultiply(adjust(x,tilt));
       target[0].premultiply(adjust(z,inc)).premultiply(adjust(x,aim));
       target[1].premultiply(adjust(z,-.52*inc));
     }
@@ -185,7 +195,12 @@ function fitFist(root,hand,digits,sign){
       // A shorter proximal phalanx must still span the ulnar rim.
       against=patch(d.key==='pinky' ? .36 : .245);
     }
-    const scope=d.thumb ? .26 : .15;
+    // A broad radial ray bears farther from the thenar roll. Reduce
+    // the unloaded margin as the width / length ratio increases.
+    const {y,z}=d.bones[0].position;
+    const spread=Math.abs(z)/Math.max(1e-6,Math.abs(y));
+    const gap=margin[d.key]-(d.key==='index' ? .00071*smoothstep(spread,.43,.46) : 0);
+    const scope=d.thumb ? .34 : .15;
     function evaluate(delta){
       d.fist=flexTarget(d,sign,power,delta);
       apply(d);
@@ -196,12 +211,14 @@ function fitFist(root,hand,digits,sign){
       for(let i=0;i<8;i++){
         const delta=.5*(lo+hi);
         evaluate(delta);
-        let clear=padGap(points,against)>=margin[d.key];
+        let clear=padGap(points,against)>=gap;
         if(clear&&shaft?.length){
           shaft.forEach((id,j)=>skin.sample(id,proximal[j]));
-          clear=padGap(proximal,against)>=.00041;
+          // The shaft crosses the deflected PIP envelope. Reserve
+          // more space for the moving tissue than at the thumb pad.
+          clear=padGap(proximal,against)>=.0012;
         }
-        if(clear&&other?.length)clear=padGap(points,other)>=.00049;
+        if(clear&&other?.length)clear=padGap(points,other)>=.0008;
         if(clear)lo=delta;else hi=delta;
       }
       return hi===scope&&!d.thumb?null:lo;

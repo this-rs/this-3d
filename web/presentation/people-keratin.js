@@ -1,3 +1,4 @@
+import {linkHandLight,handLightGLSL} from './people-hand-light.js';
 // Two optical paths: direct reflection from the dorsal lamina, and
 // light returned by either the perfused bed or the distal air interface.
 // Effective coefficients in mm^-1, for an RGB approximation. They are
@@ -112,11 +113,15 @@ const incident=/* glsl */`
     PhysicalMaterial m=mat;
     m.diffuseContribution=nailLayer(abs(cosine));
     m.diffuseColor=m.diffuseContribution;
-    RE_Direct_Physical(light,p,n,eye,coat,m,reflected);
+    IncidentLight source=light;
+    #ifdef PEOPLE_HAND_LIGHT
+      source.color*=handBeam(light.direction);
+    #endif
+    RE_Direct_Physical(source,p,n,eye,coat,m,reflected);
     // A restrained forward-scattered component is visible at the
     // unattached edge when the distal lamina is backlit.
     float back=max(0.,-cosine)*(.24+.76*pow4(max(0.,-dot(eye,light.direction))));
-    reflected.directDiffuse+=RECIPROCAL_PI*light.color*back*nailTransmission
+    reflected.directDiffuse+=RECIPROCAL_PI*source.color*back*nailTransmission
       *exp(-nailTau/nailCosine(cosine))*vec3(.71,.49,.33);
   }
   #undef RE_Direct
@@ -346,11 +351,14 @@ const optics=/* glsl */`
   diffuseColor.rgb=nailLayer(.65);
 `;
 
-export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Array(20),matrixTraits=new Float32Array(40)){
+export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Array(20),matrixTraits=new Float32Array(40),body){
   const m=new MeshPhysicalMaterial({name:'Keratin',color:0xffffff,roughness:.36,ior:nailOptics.ior,
     anisotropy:.32,clearcoat:.19,clearcoatRoughness:.235,transparent:true,forceSinglePass:true,
     side:DoubleSide});
+  const hands=linkHandLight(m,body);
+  if(hands)m.defines.PEOPLE_HAND_LIGHT=1;
   m.onBeforeCompile=shader=>{
+    if(hands)shader.uniforms.handNodes=hands.uniform;
     shader.uniforms.matrixTraits={value:matrixTraits};
     shader.uniforms.plateScale={value:scale};
     shader.uniforms.growthAxes={value:axes};
@@ -365,14 +373,25 @@ export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Ar
       plate=uv; donor=bedUv; bed=bedShape; response=bedResponse; plateMm=bedMetric; wallMm=plateDepth; pathMm=tissueMm;`);
     shader.fragmentShader=`uniform sampler2D pigment;
       ${channels}${shader.fragmentShader}`
-      .replace('#include <lights_physical_pars_fragment>',relief+'\n$&\n'+incident)
+      .replace('#include <lights_physical_pars_fragment>',relief+'\n$&\n'+handLightGLSL+incident)
       .replace('#include <normal_fragment_begin>',`$&
         ${optics}
       `).replace('#include <normal_fragment_maps>',`$&
+        #ifdef PEOPLE_HAND_LIGHT
+          handBlock=handCover(-vViewPosition*1000.,normal,1.);
+        #endif
         normal=nailNormal(normal,-vViewPosition,microns*1.e-6);
         #ifdef USE_ANISOTROPY
           vec3 tangentNail=normalize(across-normal*dot(across,normal));
           tbn=mat3(tangentNail,cross(normal,tangentNail),normal);
+        #endif
+      `).replace('#include <aomap_fragment>',`$&
+        #ifdef PEOPLE_HAND_LIGHT
+          reflectedLight.indirectDiffuse*=handSky();
+          reflectedLight.indirectSpecular*=handSky();
+          #ifdef USE_CLEARCOAT
+            clearcoatSpecularIndirect*=handSky();
+          #endif
         #endif
       `).replace('#include <clearcoat_normal_fragment_begin>',`$&
         #ifdef USE_CLEARCOAT

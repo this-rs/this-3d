@@ -701,7 +701,7 @@ export function createNails(root,profile={}){
     scale[2*i+1]=.001/plate.lengthM;
   }
   geometry.setAttribute('plateId',new BufferAttribute(plateId,1));
-  const mesh=new Mesh(geometry,plateMaterial(body.material.map,axes,scale,matrixTraits));
+  const mesh=new Mesh(geometry,plateMaterial(body.material.map,axes,scale,matrixTraits,body.material));
   mesh.name='People fingernails';
   mesh.frustumCulled=false;mesh.castShadow=mesh.receiveShadow=true;
   mesh.renderOrder=body.renderOrder;
@@ -745,7 +745,10 @@ export function createNails(root,profile={}){
     // Register the rigid plate with the current bed. The plane fit can
     // tilt with the pad under load, never stretch the keratin.
     let lift=0;
-    for(let pass=0;pass<2;pass++){
+    // Re-evaluate the actual footprint after the initial tilt. At a steep
+    // flank the probe can change triangle, invalidating that linear fit.
+    // Only a bed with residual twist needs a second small correction.
+    for(let pass=0;pass<3;pass++){
       for(const {pos,source} of projected){
         p.subVectors(source,origin);
         pos.set(xAxis.dot(p),yAxis.dot(p),zAxis.dot(p));
@@ -757,13 +760,14 @@ export function createNails(root,profile={}){
         f.det=(B.x-A.x)*(C.y-A.y)-(B.y-A.y)*(C.x-A.x);
       }
       lift=0;
-      let xx=0,yy=0,xz=0,yz=0;
+      let xx=0,yy=0,xz=0,yz=0,low=Infinity,high=-Infinity;
       for(const h of grid){
         const height=heightAt(tri,h,h.x,h.y);
         h.base=h.z-mid;
         h.clearance=h.base+h.height-height;
         lift=Math.max(lift,.00011-h.clearance);
-        if(!pass&&Number.isFinite(height)){
+        if(pass<2&&Number.isFinite(height)){
+          low=Math.min(low,h.clearance);high=Math.max(high,h.clearance);
           xx+=h.x*h.x;yy+=h.y*h.y;
           xz+=h.x*(height-h.base);yz+=h.y*(height-h.base);
           // A tilt also slides the probe over the curved pad. Differentiate
@@ -776,8 +780,10 @@ export function createNails(root,profile={}){
           h.leverY=h.y+height*clamp(dy,-2,2);
         }
       }
-      if(pass||xx<1e-14||yy<1e-14)break;
-      let rx=clamp(xz/xx,-.075,.075),ry=clamp(yz/yy,-.075,.075);
+      if(pass===2||xx<1e-14||yy<1e-14)break;
+      const residual=pass?fraction((high-low-.00134)/.00048):1;
+      if(!residual)break;
+      let rx=pass?0:clamp(xz/xx,-.075,.075),ry=pass?0:clamp(yz/yy,-.075,.075);
       // A compressed bed can twist under one corner while the other
       // remains raised. Balance the near and far support of the rigid
       // plate without fitting the detail of a single triangle. Soften
@@ -795,7 +801,11 @@ export function createNails(root,profile={}){
         }
         if(!j)spread=fraction((hi-lo-.00058)/.00045);
         if(!spread)break;
-        const step=spread*1.55;
+        // On the second solve bound the angular step by the remaining
+        // spread and lever arm. A long nail otherwise rocks from one
+        // side to the other without narrowing the clearance interval.
+        const span2=(sx/s-tx/t)**2+(sy/s-ty/t)**2;
+        const step=spread*(pass?Math.min(.86,.30*(hi-lo)/(span2+1e-9)):1.55);
         rx=clamp(rx-step*(sx/s-tx/t),-.113,.113);
         ry=clamp(ry-step*(sy/s-ty/t),-.113,.113);
       }
@@ -803,8 +813,12 @@ export function createNails(root,profile={}){
       // shifted the free edge by up to 60 micrometres in one frame.
       const engage=fraction((Math.abs(rx)+Math.abs(ry)-.001)/.005);
       if(!engage)break;
-      const weight=engage*engage*(3-2*engage);
-      rx*=weight;ry*=weight;
+      // Trust at most half of a residual correction. Bound travel
+      // at a steep edge to a fraction of the unresolved bed depth.
+      const excursion=Math.hypot(rx*plate.widthM,ry*plate.lengthM);
+      const trust=pass?Math.min(.5,.22*(high-low)/Math.max(1e-8,excursion)):1;
+      const weight=engage*engage*(3-2*engage)*residual*residual*(3-2*residual);
+      rx*=weight*trust;ry*=weight*trust;
       zAxis.addScaledVector(xAxis,-rx).addScaledVector(yAxis,-ry).normalize();
       yAxis.crossVectors(zAxis,xAxis).normalize();
       xAxis.crossVectors(yAxis,zAxis).normalize();

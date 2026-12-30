@@ -196,6 +196,39 @@ def measure(images, ppi=500, height=False):
     return output
 
 
+def radial_alignment(image, ppi):
+    """Visual regression metric for concentric ripples in synthetic relief.
+
+    Compare the unoriented ridge normals to a radial field. A loop can
+    bend around a point locally. A target aligns over several *complete*
+    annuli about the same point, hence the weakest-band score.
+    """
+    from scipy.signal import fftconvolve
+    px = ppi/25.4
+    bands = (.77, 1.56, 2.52, 3.54)
+    radius = int(np.ceil(bands[-1]*px))
+    if min(image.shape) <= 2*radius:
+        return None
+    y, x = [ndi.gaussian_filter(image, .061*px, order=o) for o in [(1, 0), (0, 1)]]
+
+    def average(data):
+        return ndi.gaussian_filter(data, .136*px)
+
+    energy = average(x*x+y*y)
+    # Squaring doubles the angle, removing the sign of the gradient.
+    field = average((x+1j*y)**2)/(energy+.01*np.quantile(energy, .75)+1e-12)
+    axis = np.arange(-radius, radius+1)/px
+    z = axis[None, :]+1j*axis[:, None]
+    r = np.abs(z)
+    radial = np.conj(z)**2/(r*r+1e-20)
+    scores = []
+    for inner, outer in zip(bands, bands[1:]):
+        annulus = (r >= inner) & (r < outer)
+        kernel = radial*annulus/annulus.sum()
+        scores.append(fftconvolve(field, kernel, mode='same').real)
+    return float(np.minimum.reduce(scores)[radius:-radius, radius:-radius].max())
+
+
 def check():
     """Recover known spacing and orientation in uniform synthetic test strips."""
     n = 0
@@ -211,7 +244,14 @@ def check():
                 assert result["angle_change_deg_0p813mm"][3] < 0.1
                 n += 1
     assert not survey(np.ones((256, 256)), height=True)
-    return dict(known_period_cases=n, flat_rejected=True)
+    x -= 5.3
+    y -= 6.7
+    for distance in (np.hypot(x, y), np.hypot(x, y)+.48*np.arctan2(y, x)/(2*np.pi)):
+        assert radial_alignment(np.cos(2*np.pi*distance/.48), ppi) > .85
+    for distance in (y, np.hypot(x, np.maximum(0, y)), y+.48*np.hypot(x, .83)):
+        assert radial_alignment(np.cos(2*np.pi*distance/.48), ppi) < .65
+    assert radial_alignment(np.zeros((12, 12)), ppi) is None
+    return dict(known_period_cases=n, flat_rejected=True, radial_controls=5)
 
 
 if __name__ == "__main__":
@@ -237,6 +277,13 @@ if __name__ == "__main__":
         fields = np.stack(heights)
         result = measure(fields[..., 0], args.ppi, height=True)
         result["sd_um_free_loaded"] = fields.std(axis=(0, 1, 2), dtype=np.float64).tolist()
+        # Only evaluate on synthetic charts. 0.8 is a visual regression
+        # threshold between the control patterns, not a population norm.
+        for channel, label in enumerate(("free", "loaded")):
+            scores = [radial_alignment(im, args.ppi) for im in fields[..., channel]]
+            valid = [s for s in scores if s is not None]
+            result["radial_"+label] = dict(charts=len(valid), maximum=max(valid, default=None),
+                                           targets=sum(s > .8 for s in valid))
     elif args.archive:
         result = measure(first_scans(args.archive))
     elif args.height:

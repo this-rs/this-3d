@@ -92,3 +92,67 @@ test('projected skin follows the active hand between tissue ticks and in both sh
       break;
     }
   });
+
+test('palmar cushions and dorsal tendons follow their own chains in the moving wrist frame',()=>{
+  const geometry=new BufferGeometry(),wrist=new Bone();
+  wrist.name='LeftHand';
+  const bones=[wrist];
+  for(const [name,x,y] of [['Thumb',24,23],['Index',20,80],['Middle',0,79],['Ring',-19,72],['Pinky',-36,61]]){
+    let parent=wrist;
+    for(let i=1;i<=3;i++){
+      const b=new Bone();
+      b.name=wrist.name+name+i;
+      if(i===1)b.position.set(x*.001,y*.001,0);
+      else b.position.y=.033;
+      parent.add(b);
+      parent=b;
+      bones.push(b);
+    }
+  }
+  wrist.updateMatrixWorld(true);
+  const position=[],normal=[],skinIndex=[],skinWeight=[],faces=[];
+  for(const [x,z] of [[20,-16],[-28,-16],[-5,-16],[0,11]]){
+    const j=position.length/3;
+    for(const [dx,dy] of [[0,0],[3,0],[0,3]]){
+      position.push(.001*(x+dx),.001*(34+dy),.001*z);
+      normal.push(0,0,Math.sign(z));
+      skinIndex.push(0,10,0,0);
+      skinWeight.push(.96,.04,0,0);
+    }
+    faces.push(j,j+(z<0?2:1),j+(z<0?1:2));
+  }
+  geometry.setIndex(faces);
+  for(const [name,data,k] of [['position',position,3],['normal',normal,3],['skinIndex',skinIndex,4],
+    ['skinWeight',skinWeight,4],['liveLink',new Float32Array(skinWeight.length),4]]){
+    geometry.setAttribute(name,new Float32BufferAttribute(data,k));
+  }
+  const skeleton={bones,boneInverses:bones.map(b=>b.matrixWorld.clone().invert())};
+  const mesh={geometry,skeleton,bindMatrixInverse:new Matrix4(),bindMatrix:new Matrix4()};
+  const projection=bindFingerProjection(mesh,(_,i,data,k,out)=>out.set(0,0,0));
+  const pose=(thumb,little,middle)=>{
+    bones[1].rotation.x=-thumb;
+    bones[13].rotation.x=-little;
+    bones[7].rotation.x=-middle;
+    wrist.updateMatrixWorld(true);
+    projection.update();
+    return [0,3,6,9].map(i=>vec().fromBufferAttribute(geometry.attributes.fingerOffset,i)
+      .applyQuaternion(wrist.quaternion.clone().invert()).z*1000);
+  };
+  const raised=pose(.7,0,0);
+  ok(raised[0]<-.35&&Math.abs(raised[1])<.01&&raised[2]>.04&&Math.abs(raised[3])<.01);
+  ok(pose(.3,0,0)[0]>raised[0]);
+  // Bring the index pad to the thumb cushion. Tissue at this patch
+  // must yield before the normal and area projections run.
+  bones[4].rotation.x=-1.65;
+  bones[5].rotation.x=-1.72;
+  ok(Math.abs(pose(.7,0,0)[0])<.01);
+  bones[4].rotation.x=bones[5].rotation.x=0;
+  const full=pose(.7,.6,.6);
+  ok(full[1]<-.35&&full[3]>.16&&full.every(mm=>Math.abs(mm)<=1.5));
+  wrist.rotation.set(.7,-.3,1.2);
+  wrist.position.set(5032,-6487,2488);
+  const moved=pose(.7,.6,.6);
+  ok(moved.every((mm,i)=>Math.abs(mm-full[i])<1e-5));
+  ok(pose(0,0,0).every(mm=>mm===0));
+  projection.dispose();
+});

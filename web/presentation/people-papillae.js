@@ -164,49 +164,14 @@ function fairCap(p,n,size,source,faces,joints,mask,cap,palm,weld,a,guard){
   for(let i=0;i<size;i++)for(let d=0;d<3;d++)p[3*i+d]+=n[3*i+d]*delta[i];
 }
 
-// A mixed strip joins two adjacent rigid patches. Split only edges
-// crossing that joint, leaving every longitudinal boundary untouched.
-// A moving arc below will use the actual posed endpoint normals.
-function bridgeHinges(faces,strip,ids,bones,p,n,a,b,size){
-  const count=new Map(),edges=new Map(),moves=[];
-  const mixed=(i,j)=>bones.getX(ids[i])!==bones.getX(ids[j]);
-  for(let f=0;f<strip.length;f+=3)for(let k=0;k<3;k++){
-    const u=edge(strip[f+k],strip[f+(k+1)%3]);
-    count.set(u,(count.get(u)??0)+1);
-  }
-  const average=new Vector3(),q=new Vector3();
-  function split(i,j,other){
-    const key=edge(i,j);
-    if(!mixed(i,j)||count.get(key)!==2)return -1;
-    const prev=edges.get(key);
-    if(prev){prev.far=other;return prev.k;}
-    const k=size++;
-    const node={i,j,k,near:other,far:other};
-    edges.set(key,node);moves.push(node);
-    a[k]=i;b[k]=j;
-    average.fromArray(p,3*i).lerp(q.fromArray(p,3*j),.5).toArray(p,3*k);
-    average.fromArray(n,3*i).add(q.fromArray(n,3*j)).normalize().toArray(n,3*k);
-    return k;
-  }
-  for(let f=0;f<strip.length;f+=3){
-    let [i,j,k]=[strip[f],strip[f+1],strip[f+2]];
-    if(!mixed(i,j))[i,j,k]=[k,i,j];
-    if(!mixed(i,k))[i,j,k]=[j,k,i];
-    const u=split(i,j,k),v=split(i,k,j);
-    if(u>=0&&v>=0)faces.push(i,u,v,u,j,k,u,k,v);
-    else if(u>=0)faces.push(i,u,k,u,j,k);
-    else if(v>=0)faces.push(i,j,v,v,j,k);
-    else faces.push(i,j,k);
-  }
-  return moves;
-}
-
 export function tessellatePad(g,id,step=.105,groups){
   const {position,normal,skinIndex,digitChart}=g.attributes;
   const hand=id instanceof Set;
   const source=[],map=new Map(),skip=[],twins=new Map();
   const weld=[],counts=new Map();
-  const strip=[];
+  // Mark the two rings either side of a joint. Their circumference
+  // is as visible in a fist as the arcs crossing between the bones.
+  const ring=new Set(),moves=[],hinges=[];
   let faces=[];
   function take(i){
     if(map.has(i))return map.get(i);
@@ -224,11 +189,9 @@ export function tessellatePad(g,id,step=.105,groups){
     if(hand ? !id.has(lead) : lead!==id)continue;
     const u=skinIndex.getX(b),v=skinIndex.getX(c);
     if(u!==lead||v!==lead){
-      if(hand&&groups?.[lead]&&groups[u]===groups[lead]&&groups[v]===groups[lead]&&
-        Math.max(lead,u,v)-Math.min(lead,u,v)===1){
-        strip.push(take(a),take(b),take(c));skip.push(i);
-      }
-      continue;
+      if(!hand||!groups?.[lead]||groups[u]!==groups[lead]||groups[v]!==groups[lead]||
+        Math.max(lead,u,v)-Math.min(lead,u,v)!==1)continue;
+      ring.add(weld[take(a)]);ring.add(weld[take(b)]);ring.add(weld[take(c)]);
     }
     const x=take(a),y=take(b),z=take(c);
     skip.push(i);faces.push(x,y,z);
@@ -238,7 +201,7 @@ export function tessellatePad(g,id,step=.105,groups){
   if(!faces.length||source.length>(hand?15000:4096))return;
   // A seam can have two UVs. Geometric twins must use the same height
   // and subdivision on both sides. A real open edge is never split.
-  const boundary=new Set(strip.map(k=>weld[k]));
+  const boundary=new Set();
   for(const [k,n] of counts)if(n!==2){
     boundary.add(Math.floor(k/budget));boundary.add(k%budget);
   }
@@ -277,10 +240,21 @@ export function tessellatePad(g,id,step=.105,groups){
     for(let i=0;i<source.length;i++)guard[i]=guard[weld[i]];
   }
   let size=source.length;
-  const midpoints=new Map();
-  function split(i,j,pass){
+  const midpoints=new Map(),moving=[];
+  // UV cuts duplicate frontiers, including the opposite triangles
+  // used to limit the arc. Match their descendants in geometric space.
+  const mates=new Map(),physical=ring.size?weld.slice():null;
+  function split(i,j,pass,other){
     const x=i*3,y=j*3,key=edge(i,j);
-    if(midpoints.has(key))return midpoints.get(key);
+    if(midpoints.has(key)){
+      const k=midpoints.get(key);
+      if(moving[k])moving[k].far=other;
+      return k;
+    }
+    // Every descendant of a moving midpoint uses its posed parents.
+    // In particular a diagonal can inherit two different bone frames.
+    const live=ring.size&&(moving[i]||moving[j]||
+      (ring.has(weld[i])&&ring.has(weld[j])));
     const w=.5*(mask[i]+mask[j]);
     if(w===0)return -1;
     const v=.5*(palm[i]+palm[j]);
@@ -293,9 +267,25 @@ export function tessellatePad(g,id,step=.105,groups){
       step+(1-coverage)*.47)+(1-w)**2*2.7;
     const dx=p[y]-p[x],dy=p[y+1]-p[x+1],dz=p[y+2]-p[x+2];
     const d2=dx*dx+dy*dy+dz*dz;
-    if(d2<1e-6*spacing*spacing||size===budget)return -1;
+    // Bound the dynamic work at hand distance. Still put an arc
+    // across each original chord, even on a short compressed edge.
+    const target=live?Math.max(1.36,spacing):spacing;
+    if((d2<1e-6*target*target&&!(live&&pass===0))||size===budget)return -1;
     const k=size++,z=k*3;
     a[k]=i;b[k]=j;mask[k]=w;palm[k]=v;
+    if(physical){
+      const key=edge(physical[i],physical[j]);
+      const mate=mates.get(key);
+      if(mate===undefined)mates.set(key,k);
+      physical[k]=mate??k;
+    }
+    if(live){
+      const arc={i,j,k,near:other,far:other};
+      const twin=moving[physical[k]];
+      if(twin){twin.far=other;arc.far=twin.near;}
+      moves.push(arc);moving[k]=arc;
+      if(pass===0&&skinIndex.getX(source[i])!==skinIndex.getX(source[j]))hinges.push(arc);
+    }
     if(cap)cap[k]=axial;
     if(guard)guard[k]=.5*(guard[i]+guard[j]);
     const nx=n[x]+n[y],ny=n[x+1]+n[y+1],nz=n[x+2]+n[y+2];
@@ -314,7 +304,7 @@ export function tessellatePad(g,id,step=.105,groups){
       .00004+outside*.00048);
     const bend=hand ? .86 : blend*Math.max(capWeight,.89);
     const free=guard?1-ease((guard[k]-.22)/.46):1;
-    const sag=pass<(cap?5:4) ? bend*w*free*Math.max(-max,Math.min(max,curve/8)) : 0;
+    const sag=!live&&pass<(cap?5:4) ? bend*w*free*Math.max(-max,Math.min(max,curve/8)) : 0;
     p[z]=.5*(p[x]+p[y])+sag*n[z];
     p[z+1]=.5*(p[x+1]+p[y+1])+sag*n[z+1];
     p[z+2]=.5*(p[x+2]+p[y+2])+sag*n[z+2];
@@ -328,7 +318,7 @@ export function tessellatePad(g,id,step=.105,groups){
   const baseFaces=faces;
   for(let pass=0;pass<8;pass++){
     const next=[],prev=size;
-    midpoints.clear();
+    midpoints.clear();mates.clear();
     function two(i,j,k,u,v){
       next.push(i,u,v);
       if(length(u,k)<length(j,v))next.push(u,j,k,u,k,v);
@@ -336,7 +326,7 @@ export function tessellatePad(g,id,step=.105,groups){
     }
     for(let f=0;f<faces.length;f+=3){
       const i=faces[f],j=faces[f+1],k=faces[f+2];
-      const u=split(i,j,pass),v=split(j,k,pass),w=split(k,i,pass);
+      const u=split(i,j,pass,k),v=split(j,k,pass,i),w=split(k,i,pass,j);
       if(u>=0&&v>=0&&w>=0)next.push(i,u,w,u,j,v,w,v,k,u,v,w);
       else if(u>=0&&w>=0)two(i,j,k,u,w);
       else if(v>=0&&u>=0)two(j,k,i,v,u);
@@ -348,7 +338,7 @@ export function tessellatePad(g,id,step=.105,groups){
     }
     if(size===prev)break;
     // Coarsen uniformly instead of truncating one side of a UV seam.
-    if(size+strip.length>=budget){
+    if(size>=budget){
       const maxStep=hand?1.6:.19;
       return step>0&&step<maxStep?tessellatePad(g,id,step*(step<.11?1.09:1.24),groups):undefined;
     }
@@ -357,8 +347,6 @@ export function tessellatePad(g,id,step=.105,groups){
   const original=p.slice(0,source.length*3);
   if(cap)fairCap(p,n,size,source,baseFaces,skinIndex,mask,cap,palm,weld,a,guard);
   preserveOrientation(p,source.length,size,a,b,faces,weld,original,!hand,seat);
-  const hinges=bridgeHinges(faces,strip,source,skinIndex,p,n,a,b,size);
-  size+=hinges.length;
   const geometry=new BufferGeometry();
   geometry.setIndex(new BufferAttribute(new Uint32Array(faces),1));
   for(const [name,src] of Object.entries(g.attributes)){
@@ -390,7 +378,7 @@ export function tessellatePad(g,id,step=.105,groups){
         dst.setComponent(k,d,.5*(dst.getComponent(a[k],d)+dst.getComponent(b[k],d)));
     }
   }
-  return {geometry,source,skip,hinges,a:a.slice(0,size),b:b.slice(0,size),step};
+  return {geometry,source,skip,hinges,moves,a:a.slice(0,size),b:b.slice(0,size),step};
 }
 
 // Never duplicate the CPU joint or tissue solve at ridge resolution.
@@ -448,32 +436,52 @@ function follow(mesh,id,part){
     axis.toArray(fingerTurn.array,3*i);
   }
   const skin=geometry.attributes.position;
-  const from=new Vector3(),to=new Vector3(),start=new Vector3(),end=new Vector3();
-  const chord=new Vector3(),across=new Vector3();
-  function point(i,out){
-    return out.fromBufferAttribute(skin,i).applyMatrix4(frames[skinIndex.getX(i)])
-      .add(sample.fromBufferAttribute(fingerOffset,i));
+  // Encode neighbours once, in evaluation order. The first slots
+  // are the moving midpoints. A shared parent only needs its posed
+  // position and normal evaluated once per frame.
+  const offsets=new Uint32Array(5*part.moves.length),anchors=[];
+  if(part.moves.length){
+    const slot=new Uint32Array(skin.count);
+    let next=0;
+    for(const {k} of part.moves)slot[k]=++next;
+    function address(k){
+      if(!slot[k]){anchors.push(k);slot[k]=++next;}
+      return 6*(slot[k]-1);
+    }
+    let h=0;
+    for(const {i,j,k,near,far} of part.moves){
+      offsets[h++]=address(i);offsets[h++]=address(j);
+      offsets[h++]=address(near);offsets[h++]=address(far);offsets[h++]=k;
+    }
   }
-  function unit(i,out){
-    posed.fromBufferAttribute(normal,i).transformDirection(frames[skinIndex.getX(i)]);
-    rotate(fingerTurn,i);
-    return out.copy(posed);
+  const cache=new Float64Array(6*(part.moves.length+anchors.length));
+  function area(t,x,y,z,dx,dy,dz){
+    const u=cache[t]-x,v=cache[t+1]-y,w=cache[t+2]-z;
+    const a=v*dz-w*dy,b=w*dx-u*dz,c=u*dy-v*dx;
+    return Math.sqrt(a*a+b*b+c*c);
   }
-  function arc({i,j,k,near,far}){
-    unit(i,from);unit(j,to);
-    point(i,start);point(j,end);
-    chord.subVectors(end,start);
-    posed.addVectors(from,to).normalize();
+  function arc(h){
+    const t=h*5,i=offsets[t],j=offsets[t+1],k=offsets[t+4];
+    const x=cache[i],y=cache[i+1],z=cache[i+2];
+    const dx=cache[j]-x,dy=cache[j+1]-y,dz=cache[j+2]-z;
+    const d=Math.max(1e-10,Math.sqrt(dx*dx+dy*dy+dz*dz));
     // Bound the offset by the smaller incident altitude, including
     // when the inside of a knuckle collapses down to a thin sliver.
-    const d=Math.max(1e-10,chord.length());
     const limit=Math.min(.00062,d*.124,
-      point(near,across).sub(start).cross(chord).length()*.11/d,
-      point(far,across).sub(start).cross(chord).length()*.11/d);
-    const rise=chord.dot(to.sub(from))*.125;
+      area(offsets[t+2],x,y,z,dx,dy,dz)*.084/d,
+      area(offsets[t+3],x,y,z,dx,dy,dz)*.084/d);
+    const rise=(dx*(cache[j+3]-cache[i+3])+dy*(cache[j+4]-cache[i+4])+
+      dz*(cache[j+5]-cache[i+5]))*.125;
+    const sag=Math.max(-limit,Math.min(limit,rise));
+    posed.set(cache[i+3]+cache[j+3],cache[i+4]+cache[j+4],cache[i+5]+cache[j+5]).normalize();
     const frame=frames[skinIndex.getX(k)];
-    start.lerp(end,.5).addScaledVector(posed,Math.max(-limit,Math.min(limit,rise)))
-      .sub(p.fromBufferAttribute(skin,k).applyMatrix4(frame)).toArray(fingerOffset.array,3*k);
+    p.fromBufferAttribute(skin,k).applyMatrix4(frame);
+    const target=fingerOffset.array,l=6*h;
+    cache[l]=x+.5*dx+posed.x*sag;
+    cache[l+1]=y+.5*dy+posed.y*sag;
+    cache[l+2]=z+.5*dz+posed.z*sag;
+    posed.toArray(cache,l+3);
+    target[3*k]=cache[l]-p.x;target[3*k+1]=cache[l+1]-p.y;target[3*k+2]=cache[l+2]-p.z;
     if(fingerTurn){
       dominant.fromBufferAttribute(normal,k).transformDirection(frame);
       axis.crossVectors(dominant,posed).divideScalar(Math.max(.01,1+dominant.dot(posed)));
@@ -494,7 +502,15 @@ function follow(mesh,id,part){
     if(updateLoad)updateLoad(frames[id]);
     prolong(fingerOffset,source.length,a,b);
     if(fingerTurn)prolong(fingerTurn,source.length,a,b);
-    for(const edge of part.hinges)arc(edge);
+    for(let i=0;i<anchors.length;i++){
+      const k=anchors[i],frame=frames[skinIndex.getX(k)],offset=6*(part.moves.length+i);
+      p.fromBufferAttribute(skin,k).applyMatrix4(frame)
+        .add(sample.fromBufferAttribute(fingerOffset,k)).toArray(cache,offset);
+      posed.fromBufferAttribute(normal,k).transformDirection(frame);
+      rotate(fingerTurn,k);
+      posed.toArray(cache,offset+3);
+    }
+    for(let i=0;i<part.moves.length;i++)arc(i);
   };
 }
 
@@ -502,6 +518,7 @@ function raisedMaterial(src){
   const m=src.clone();
   m.defines={...src.defines,PEOPLE_RAISED:1,PEOPLE_DIGIT_FRAME:1};
   m.onBeforeCompile=src.onBeforeCompile;
+  m.onBeforeRender=src.onBeforeRender;
   m.customProgramCacheKey=()=>src.customProgramCacheKey()+'-papillae';
   return m;
 }
