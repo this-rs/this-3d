@@ -3,8 +3,10 @@ import {ok,equal,deepEqual,throws} from 'node:assert/strict';
 import {worldFrame} from '../examples/descent/world.js';
 import {createLake} from '../examples/descent/wake-surface.js';
 import {openOcean,oceanSpectrum} from '../src/ocean.js';
-import {oceanGeometry} from '../examples/descent/ocean-surface.js';
+import {oceanGrid} from '../examples/descent/ocean-grid.js';
+import {createOcean,oceanGeometry} from '../examples/descent/ocean-surface.js';
 import {groundRenderer} from '../examples/descent/software-ground.js';
+import {createSoftwareBiome} from '../examples/descent/software-biome.js';
 import {lunarSky} from '../src/lunar-sky.js';
 import {createAvatar} from '../examples/descent/avatar.js';
 import {createSwimmer} from '../examples/descent/swimmer.js';
@@ -74,6 +76,56 @@ test('the displacement mesh faces up and closes every ring with a 16-bit index',
   geometry.dispose();
 });
 
+test('adaptive ocean rings meet edge to edge and resolve the dominant train at one kilometre',()=>{
+  for(const half of [false,true]){
+    const {points,triangles}=oceanGrid(half),vertices=points.length/3;
+    ok(vertices<(half?145**2:65536));
+    ok(triangles.length/3<=(half?18000:65000));
+    const counts=new Map();
+    for(let i=0;i<triangles.length;i++){
+      const a=triangles[i],b=triangles[i%3===2?i-2:i+1];
+      // The software wedge culls only beyond this guard distance.
+      if(half&&a){
+        const distance=Math.hypot(points[3*a]-points[3*b],points[3*a+2]-points[3*b+2]);
+        ok(distance<=2*points[3*a+1]);
+      }
+      const edge=Math.min(a,b)*vertices+Math.max(a,b);
+      counts.set(edge,(counts.get(edge)??0)+1);
+    }
+    const radius=i=>Math.hypot(points[3*i],points[3*i+2]);
+    for(const [edge,count] of counts){
+      if(count===2)continue;
+      const a=Math.floor(edge/vertices),b=edge%vertices;
+      equal(count,1);
+      ok((radius(a)>2000&&radius(b)>2000)||(half&&!points[3*a]&&!points[3*b]));
+    }
+    let nearest=0;
+    for(let i=1;i<vertices;i++){
+      if(Math.abs(radius(i)-1000)<Math.abs(radius(nearest)-1000))nearest=i;
+    }
+    const span=points[3*nearest+1],field=oceanSpectrum('storm');
+    let full=0,filtered=0;
+    for(let i=0;i<400;i++){
+      full+=field.sample(0,1000,i*.47).wave**2;
+      filtered+=field.sample(0,1000,i*.47,undefined,span).wave**2;
+    }
+    ok(Math.sqrt(filtered/full)>(half?.4:.6));
+  }
+});
+
+test('Canvas lights opposing ocean faces and masks reflections beneath whitecaps',()=>{
+  const {water}=createSoftwareBiome(worldFrame(-50,-45),{sun:[.8,.6,0]});
+  function face(nx,nz,compression){
+    const out=[];
+    water(0,0,180,0,-1,0,.8,4,out,1.68,nx,nz,compression);
+    return out;
+  }
+  ok(face(.2,0,0)[1]>face(-.2,0,0)[1]+10);
+  const flat=face(0,0,0),crest=face(0,0,.24);
+  ok(crest[0]>flat[0]+35&&crest[4]<flat[4]);
+  ok(face(0,-.2,.12)[0]>face(0,.2,.12)[0]+5);
+});
+
 test('a passive swimmer rides the long swell while a dive moves relative to the water',t=>{
   const groundAt=()=>-1600;
   const wake=createSurfaceWake({size:48,span:6,groundAt});
@@ -113,4 +165,33 @@ test('the Canvas ocean responds to its own clock and to cloud extinction of luna
   ok(storm.some((v,i)=>Math.abs(v-clear[i])>50));
   ok(shot('storm',2).some((v,i)=>Math.abs(v-storm[i])>50));
   deepEqual(shot('calm',1),clear);
+});
+
+test('spray stays with breaking seas, out of the mirror and below the high-altitude cutoff',()=>{
+  for(const mode of ['calm','swell','storm']){
+    const uniforms={oceanParams:{value:{w:oceanSpectrum(mode).params[3]}},
+      seconds:{value:0},mirrorEye:{value:false},clearance:{value:5}};
+    const surface=createOcean(uniforms,'','');
+    surface.select(false);
+    const points=surface.mesh.children.find(o=>o.isPoints);
+    equal(!!points,mode==='storm');
+    let disposed=0;
+    if(points){
+      ok(points.geometry.attributes.position.count<=16384);
+      equal(points.material.uniforms.sprayTime,uniforms.seconds);
+      ok(points.visible);
+      for(const source of [points.geometry,points.material])source.addEventListener('dispose',()=>disposed++);
+      surface.select(true);
+      ok(!points.visible);
+      uniforms.mirrorEye.value=true;
+      surface.select(false);
+      ok(!surface.mesh.visible);
+      uniforms.mirrorEye.value=false;
+      uniforms.clearance.value=101;
+      surface.select(false);
+      ok(surface.mesh.visible&&!points.visible);
+    }
+    surface.dispose();
+    equal(disposed,points?2:0);
+  }
 });

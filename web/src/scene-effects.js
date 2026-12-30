@@ -2,6 +2,7 @@ import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DataTexture, DepthTexture, DoubleSide, DynamicDrawUsage, FloatType, Group, HalfFloatType, InstancedBufferGeometry, InstancedInterleavedBuffer,
   Frustum, InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
+import {breakerLags,driftRatio} from './ocean.js';
 import {gameGlintGLSL} from './water-optics.js';
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
 import {meshesOf, wholeOf} from './scene-assets.js';
@@ -336,6 +337,16 @@ function water(spec, {shared}) {
     uWaterWind: {value: new Vector4(Math.cos(wind), Math.sin(wind), 2 * Math.PI / (spec.waveLength ?? 4), spec.waveSpeed ?? 1)},
     uWaterOverrides: {value: new Vector2(Number(spec.skyColor !== undefined), Number(spec.horizonColor !== undefined))},
     ...shared.waterLight};
+  // Authored waves use +omega*t, so travel towards the negative
+  // wind axis. The speed factor is shared by phase and drift clocks.
+  const windChart = uniforms.uWaterWind.value;
+  const rotations = waves.map(([x, z]) => {
+    const frequency = Math.sqrt(Math.hypot(x, z) / windChart.z);
+    const drift = driftRatio * (x * windChart.x + z * windChart.y) / windChart.z;
+    return breakerLags.map(lag => lag * (frequency - drift));
+  });
+  uniforms.uBreakCos = {value: rotations.map(turn => new Vector3(...turn.map(Math.cos)))};
+  uniforms.uBreakSin = {value: rotations.map(turn => new Vector3(...turn.map(Math.sin)))};
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
   // Physics may take several steps per frame, with many contacts at each
   // step. Keep a single set of scratch phases separate from the uniforms.
@@ -346,7 +357,9 @@ function water(spec, {shared}) {
   const vertex = `uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
     #ifdef FX_WATER_LIGHT
       uniform vec4 uWaterWind;
-      varying vec3 vWaterField, vWaterWind;
+      uniform vec3 uBreakCos[${waves.length}], uBreakSin[${waves.length}];
+      varying vec3 vWaterField, vWaterWind, vPastSea;
+      varying vec2 vSeaOrbit;
     #endif
     void main() {
       vHigh = 0.; vec2 slope = vec2(0.);
@@ -354,13 +367,18 @@ function water(spec, {shared}) {
         // Keep short crests attached to the local water chart. The
         // compression is the first-order convergence of orbital motion.
         vWaterField = vec3(dot(position.xz, uWaterWind.xy), dot(position.xz, vec2(-uWaterWind.y, uWaterWind.x)), 0.);
+        vPastSea = vec3(0.);
+        vSeaOrbit = vec2(0.);
         vWaterWind = mat3(modelMatrix) * vec3(uWaterWind.x, 0., uWaterWind.y);
       #endif
       for (int k = 0; k < ${waves.length}; k++) {
         vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w;
         vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy;
         #ifdef FX_WATER_LIGHT
-          vWaterField.z += length(q.xy) * q.z * sin(turn);
+          float freq = length(q.xy), h = q.z * sin(turn), tangent = q.z * cos(turn);
+          vWaterField.z += freq * h;
+          vPastSea += freq * (h * uBreakCos[k] - tangent * uBreakSin[k]);
+          vSeaOrbit += (tangent / freq) * vec2(dot(q.xy, uWaterWind.xy), dot(q.xy, vec2(-uWaterWind.y, uWaterWind.x)));
         #endif
       }
       vUp = normalize(mat3(modelMatrix) * vec3(-slope.x, 1., -slope.y));

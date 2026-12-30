@@ -254,3 +254,34 @@ test('the shortest new wave has to fit on the mesh and the transition is continu
   a.forEach((wave, i) => wave.forEach((value, k) => ok(Math.abs(value - b[i][k]) < 1e-5)));
   ok(b.slice(3).every(wave => wave[2] < 1e-12));
 });
+
+test('whitewater history backtraces the same prescribed train at every wind angle', t => {
+  for (const windDirection of [-104, 0, 58, 90]) {
+    const spec = {id: 'bay', kind: 'water', waveLength: 18, waveSpeed: .74, waveHeight: 1, windDirection, foam: .85};
+    const {effects, camera, dispose} = scene(spec);
+    t.after(dispose);
+    let u;
+    effects.object.traverse(child => {
+      if (child.material?.defines?.FX_WATER_LIGHT) u = child.material.uniforms;
+    });
+    const k = 2 * Math.PI / spec.waveLength, omega = Math.sqrt(9.81 * k) * spec.waveSpeed;
+    const wind = windDirection * Math.PI / 180, velocity = .052 * omega / k;
+    const waves = wavesOf(spec), x = -6.5, z = 2.2;
+    for (const time of [14.3, 0, 321.2, 14.3]) {
+      effects.update(time, camera);
+      for (const [j, lag] of [.4, 1.05, 2.1].entries()) {
+        const age = lag / omega;
+        let direct = 0, rotated = 0;
+        for (const [i, [kx, kz, a, phase]] of waves.entries()) {
+          const length = Math.hypot(kx, kz);
+          const turn = kx * x + kz * z + u.uWaves.value[i].w;
+          rotated += length * a * (Math.sin(turn) * u.uBreakCos.value[i].getComponent(j)
+            - Math.cos(turn) * u.uBreakSin.value[i].getComponent(j));
+          direct += length * a * Math.sin(kx * (x + Math.cos(wind) * velocity * age)
+            + kz * (z + Math.sin(wind) * velocity * age) + phase + (time - age) * spec.waveSpeed * Math.sqrt(9.81 * length));
+        }
+        ok(Math.abs(direct - rotated) < 1e-10);
+      }
+    }
+  }
+});

@@ -707,6 +707,19 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
                vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(chart.x),abs(chart.y))));
   vec3 waterLight=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
   water*=waterLight;
+  #ifdef OCEAN_SURFACE
+    // Light enters the steep face of a crest, while less sky reaches
+    // the hollow behind it. Resolve the long wave separately from its
+    // short reflecting facets so whitewater keeps the trough's relief.
+    float gale=smoothstep(.78,1.68,oceanParams.w)*oceanEnvelope(p);
+    vec3 face=normalize(vec3(oceanFace.x,1.,oceanFace.y));
+    float exposure=clamp(.65+2.7*oceanFace.z+1.6*dot(face.xz,sun.xz),.19,1.46);
+    water*=mix(1.,exposure,gale);
+    float rim=smoothstep(.01,.29,oceanFace.z);
+    float throughWave=.37+.63*max(0.,dot(ray.xz,sun.xz));
+    water+=dayFill(sun.y)*waterLight*(vec3(.008,.102,.107)*rim*throughWave*gale
+           +vec3(.038,.148,.143)*oceanAir.y);
+  #endif
   // A millimetre of water sits on the same sand as the retreating
   // edge. Expose the local material continuously through the thin film.
   water=mix(water,shoreColour,weight*(1.-smoothstep(.0,.09,sheet.x)));
@@ -758,6 +771,9 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   // Surface whitewater masks the reflection, unlike submerged bubbles.
   if(crest>.0001){
     vec3 scatter=dayAmbient(n,vis)+dayBeam*vis.r*max(0.,dot(n,sun));
+    #ifdef OCEAN_SURFACE
+      scatter*=mix(.34,.72,smoothstep(.19,1.26,exposure));
+    #endif
     c=mix(c,scatter*vec3(.69,.78,.79),min(.91,crest));
   }
   #ifndef WIND_ONLY

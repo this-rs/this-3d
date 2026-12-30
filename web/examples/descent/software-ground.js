@@ -5,6 +5,8 @@ import {createSoftwareBiome} from './software-biome.js';
 import {drawDiscs,initialSun} from './software-light.js';
 import {projectSun} from '../../src/solar-position.js';
 import {oceanSpectrum} from '../../src/ocean.js';
+import {oceanGrid} from './ocean-grid.js';
+import {smooth} from '../../presentation/planet-rings.js';
 
 export function groundHeight(frame,x,z){
   return frame.height(x,z);
@@ -41,7 +43,7 @@ function sample(tile,i,j){
 // quadrant boundary both workers see the same triangles and edge ties.
 export function groundRenderer(clouds=createCloudField()){
   let frame,biome,rings,depths,slopes,sky,pose,terrainDepth,lighting;
-  let state,spectrum,waves;
+  let state,spectrum,waves,seaGrid;
   const vertices=new Float64Array(stride*(side*side+2));
   const starts=new Int16Array(side),ends=new Int16Array(side);
   const color=new Float64Array(6),sampleAir=new Float64Array(4);
@@ -160,30 +162,36 @@ export function groundRenderer(clouds=createCloudField()){
       // only its own half-disc. The central meridian is shared exactly.
       if(waves?.length!==3*size)waves=new Float32Array(3*size);
       drawingSea=true;
-      const seconds=view.waveTime??0,segments=56,sign=id&1?1:-1;
+      const seconds=view.waveTime??0,sign=id&1?1:-1;
       const follow=spectrum.sample(x,z,seconds).wave*clamp(1-eyeY/12);
-      const altitude=clamp((1800-eyeY)/850);
+      const altitude=smooth((1800-eyeY)/850);
       const wave={};
-      let row=0;
-      for(let r=0;r<2100;r+=Math.max(.15,.06*r)){
-        const horizon=clamp((2000-r)/1000);
-        for(let i=0;i<=segments;i++){
-          const front=r*Math.cos(i*Math.PI/segments),right=sign*r*Math.sin(i*Math.PI/segments);
-          const a=sy*front+cy*right,c=-cy*front+sy*right;
-          wave.wave=wave.slopeX=wave.slopeZ=wave.vertical=wave.currentX=wave.currentZ=0;
-          spectrum.sample(x+a,z+c,seconds,wave,.06*r);
-          const b=(wave.wave-follow)*horizon*altitude-eyeY-r*r*sag;
-          const k=(row+i)*stride;
-          const gain=horizon*altitude;
-          put(k,focal*right,focal*(sp*front-cp*b),cp*front+sp*b,
-            -wave.slopeX*gain,-wave.slopeZ*gain,wave.compression*gain);
-          if(row&&i){
-            const last=k-(segments+1)*stride;
-            triangle(last-stride,last,k);
-            triangle(last-stride,k,k-stride);
-          }
+      const {points,triangles}=seaGrid??=oceanGrid(true);
+      // The visible horizontal wedge is independent of wave height.
+      // As for the terrain, keep a full diagonal of padding so a vertex
+      // outside the wedge can still support a triangle on its edge.
+      const lo=cp-Math.max(sp*oy,sp*(oy-height))/focal;
+      const hi=cp-Math.min(sp*oy,sp*(oy-height))/focal;
+      const sideLimit=lo>=0?lo:hi<=0?-hi:0;
+      const forwardLimit=lo>=0?width/focal:hi<=0?-width/focal:0;
+      const guard=2*Math.hypot(sideLimit,forwardLimit);
+      for(let i=0,k=0;i<points.length;i+=3,k+=stride){
+        const right=sign*points[i],front=points[i+2],r2=front*front+right*right;
+        if(forwardLimit*front+guard*points[i+1]<sideLimit*points[i]){
+          P[k+8]=32;
+          continue;
         }
-        row+=segments+1;
+        const gain=altitude*smooth((2000-Math.sqrt(r2))/1000);
+        const a=sy*front+cy*right,c=-cy*front+sy*right;
+        wave.wave=wave.slopeX=wave.slopeZ=wave.vertical=wave.currentX=wave.currentZ=0;
+        spectrum.sample(x+a,z+c,seconds,wave,points[i+1]);
+        const b=(wave.wave-follow)*gain-eyeY-r2*sag;
+        put(k,focal*right,focal*(sp*front-cp*b),cp*front+sp*b,
+          -wave.slopeX*gain,-wave.slopeZ*gain,wave.compression*gain);
+      }
+      for(let i=0;i<triangles.length;i+=3){
+        const a=stride*triangles[i],b=stride*triangles[i+1],c=stride*triangles[i+2];
+        if(!((P[a+8]|P[b+8]|P[c+8])&32))triangle(a,b,c);
       }
     }
 

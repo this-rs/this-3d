@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
 import {inBrowser} from './harness.mjs';
 import {lakeSurface} from './wake-surface.js';
-import {oceanSpectrum} from '../../src/ocean.js';
+import {breakerLags,driftRatio,oceanSpectrum} from '../../src/ocean.js';
 
-// Read actual GPU height, both normal components and compression at the
+// Read actual GPU height, both normal components and crest history at the
 // swimmer's probes, independently of screen-space rasterization and tone.
 async function probe(page){
   const cases=['calm','swell','storm'].map(state=>{
     const field=oceanSpectrum(state);
+    const [,k,omega]=field.params,drift=driftRatio*omega/k;
     const samples=[];
-    for(const [x,z,time,span] of [[0,0,0,0],[-7,12,17,.4],[5,18,3,0],[61,-42,30,4]]){
+    for(const [x,z,time,span] of [[0,0,0,0],[-7,12,17,.4],[5,18,3,0],[61,-42,30,4],
+                                  [0,0,33,.08],[123,-200,41,12],[0,0,33,500]]){
       const s=field.sample(x,z,time,undefined,span);
-      samples.push({x,z,time,span,expected:[-s.slopeX,-s.slopeZ,s.wave,s.compression]});
+      // Follow each parcel back against its +Z drift. The lags are in
+      // radians of the dominant wave, so each sea has a different clock.
+      const history=breakerLags.map(lag=>{
+        const dt=lag/omega;
+        return field.sample(x,z-drift*dt,time-dt,undefined,span).compression;
+      });
+      samples.push({x,z,time,span,expected:[-s.slopeX,-s.slopeZ,s.wave,s.compression,...history]});
     }
     return {params:field.params,samples};
   });
@@ -28,20 +36,22 @@ async function probe(page){
     attach(gl.VERTEX_SHADER,source+`
       uniform vec3 probe;
       out vec4 result;
+      out vec3 history;
       void main(){
         gl_Position=vec4(0.,0.,0.,1.);
-        result=oceanWave(probe.xy,probe.z);
+        vec2 orbit;
+        result=oceanWave(probe.xy,probe.z,history,orbit);
       }`);
     attach(gl.FRAGMENT_SHADER,'out vec4 color; void main(){color=vec4(0.);}');
-    gl.transformFeedbackVaryings(program,['result'],gl.INTERLEAVED_ATTRIBS);
+    gl.transformFeedbackVaryings(program,['result','history'],gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(program);
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const output=gl.createBuffer();
     gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,0,output);
-    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER,16,gl.STREAM_READ);
+    const measured=new Float32Array(7),errors={field:0,history:0};
+    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER,measured.byteLength,gl.STREAM_READ);
     gl.enable(gl.RASTERIZER_DISCARD);
-    const measured=new Float32Array(4),errors=[];
     const location=name=>gl.getUniformLocation(program,name);
     for(const {params,samples} of cases){
       gl.uniform4fv(location('oceanParams'),params);
@@ -52,16 +62,20 @@ async function probe(page){
         gl.drawArrays(gl.POINTS,0,1);
         gl.endTransformFeedback();
         gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER,0,measured);
-        errors.push(Math.max(...expected.map((v,i)=>Math.abs(v-measured[i]))));
+        for(let i=0;i<measured.length;i++){
+          const key=i<4?'field':'history';
+          errors[key]=Math.max(errors[key],Math.abs(expected[i]-measured[i]));
+        }
       }
     }
     if(gl.getError())throw Error('WebGL ocean probe');
     return errors;
   },{source:lakeSurface,cases});
-  console.log('Maximum ocean field error',Math.max(...errors));
+  console.log('Maximum ocean field error',errors.field,'history error',errors.history);
   // SwiftShader and hardware use different trigonometric approximations.
   // Budget one millimetre in height and 1e-3 in the unitless derivatives.
-  assert.ok(Math.max(...errors)<.001);
+  assert.ok(errors.field<.001);
+  assert.ok(errors.history<.001);
 }
 
 await inBrowser(async page=>{

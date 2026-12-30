@@ -100,6 +100,9 @@ export function createSoftwareBiome(frame,sky){
   const daylight=.2+.8*day*Math.sqrt(1-.99*(sky?.solarEclipse??0))+(1-day)*.17*(sky?.moonlight??0);
   const [moonx,moony,moonz]=sky?.moon??[0,-1,0];
   const moonlight=moony>0?(1-smooth((sy+.16)/.185))*(sky?.moonlight??0):0;
+  const beamX=sy>0?sx/sunLength:moonx,beamY=sy>0?sy/sunLength:moony;
+  const beamZ=sy>0?sz/sunLength:moonz;
+  const beamWeight=sy>0?smooth(sy/.12)*(1-(sky?.solarEclipse??0)):moonlight;
   const moonRGB=sky?.spectrum?.lunarTint??[1,.97,.91];
   const sunRGB=sky?.spectrum?.solarTint??[1,1,1];
   const polar=smooth(((.32*m[3]+.33*m[4]-m[5])/Math.hypot(.32,.33,1)-.63)/.26);
@@ -225,16 +228,34 @@ export function createSoftwareBiome(frame,sky){
     const bed=noise(u*.71+v*.18+a,v*.53-u*.29)+.5*ripple;
     const shallow=Math.exp(-.32*Math.max(0,depth)/(.62+.38*incidence));
     const foam=34*(1-smooth((depth+.035*a)/.1))*clamp(.65+b+ripple);
-    const cap=smooth((compression-.094)/.133)*clamp(.65+.34*b+.32*ripple);
+    // Shade the moving face relative to a flat receiver. Use the
+    // resolved slope for light, leaving small ripples to the reflection.
+    let face=1,cap=0;
+    if(slopeX||slopeZ||compression){
+      const incidence=(beamY+slopeX*beamX+slopeZ*beamZ)/Math.sqrt(1+slopeX*slopeX+slopeZ*slopeZ);
+      const direct=beamWeight*(sy>0?1:moonTransmission);
+      const slopeLight=direct*(clamp(incidence)-clamp(beamY));
+      face=Math.max(.56,Math.min(1.47,1+1.28*slopeLight+.72*compression));
+      // The dominant train travels towards +Z. Let compressed water
+      // on its rear face retain a broken edge of bubbles. Reuse the
+      // advected ripple field, with no foam in an uncompressed trough.
+      if(compression>.045){
+        const crest=smooth((compression-.094)/.133);
+        const tail=.42*smooth((compression-.045)/.113)*smooth((-slopeZ-.025)/.16);
+        const bubbles=smooth((.31+.35*swell+.37*b+.24*ripple+.12*capillary)/.67);
+        cap=Math.max(crest,tail)*(.25+.68*bubbles);
+      }
+    }
     const gloss=foam+wind*(6*a+4*ripple+5*capillary);
-    out[0]=(mix(8+shallow*(132+25*bed),67+123*haze,fresnel)+gloss)*daylight;
-    out[1]=(mix(50+shallow*(93+23*bed),125+80*haze,fresnel)+gloss)*daylight;
-    out[2]=(mix(67+shallow*(47+17*bed),176+44*haze,fresnel)+gloss)*daylight+4;
+    out[0]=(mix(face*(8+shallow*(132+25*bed)),67+123*haze,fresnel)+gloss)*daylight;
+    out[1]=(mix(face*(50+shallow*(93+23*bed)),125+80*haze,fresnel)+gloss)*daylight;
+    out[2]=(mix(face*(67+shallow*(47+17*bed)),176+44*haze,fresnel)+gloss)*daylight+4;
     for(let i=0;i<3;i++){
       const reflected=out[i]+sparkle*sunRGB[i]*daylight;
-      out[i]=mix(glitter?Math.sqrt(reflected*reflected+glitter*moonRGB[i]):reflected,(207+12*i)*daylight,cap);
+      const white=(207+12*i)*daylight*(.78+.22*face);
+      out[i]=mix(glitter?Math.sqrt(reflected*reflected+glitter*moonRGB[i]):reflected,white,cap);
     }
-    out[3]=y;out[4]=fresnel;out[5]=daylight;
+    out[3]=y;out[4]=fresnel*(1-cap);out[5]=daylight;
   }
 
   function prepare(x,z){

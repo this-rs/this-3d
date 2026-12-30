@@ -733,12 +733,22 @@ applies in sufficiently deep water away from nearby banks.
 | `storm` | `mer=tempete` | 6.4 m | 8.9 s |
 
 Significant height is four times the standard deviation of surface
-elevation. Individual waves can be taller. Twelve directional components
-obey deep-water dispersion. Second harmonics sharpen the crests.
-The swimmer and displaced surface sample the same field. The surface
-slopes spread the Moon's reflection into a moving trail. The software
-renderer simplifies the water. The sea setting leaves the weather
-unchanged and does not simulate coastal breaking or storm surge.
+elevation. Individual waves can be taller. Sixteen directional components
+obey deep-water dispersion. Bound harmonics and interactions between
+crossing trains steepen storm crests. The swimmer and displaced surface
+sample the same field. The mesh redistributes its rings with distance
+and the pixel footprint filters finer slopes in the Moon's reflection.
+
+At `?jour=1&heure=15&mer=tempete&meteo=0#vol=-50,-45,0.74`, look
+across the crests and follow the trails as you descend. WebGL reconstructs
+three earlier values of compression along the mean surface drift, covering
+about three seconds in a storm. The resulting whitewater is a visual
+estimate. Wind stretches the trails, and short-lived spray follows a
+ballistic arc from the crest at launch. Only the near storm view adds
+a spray pass. Canvas uses a simpler slope-based trail.
+
+The sea setting leaves the weather unchanged. The height field cannot
+overturn, and the model does not resolve coastal breaking or storm surge.
 
 These are [model dates](../../../docs/explorer.md#the-moon-light-and-water).
 The chosen instant stays fixed in the explorer. A game can continuously

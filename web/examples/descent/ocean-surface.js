@@ -1,24 +1,13 @@
 import * as T from 'three';
+import {spindrift} from './spindrift.js';
 import {lakeSurface} from './wake-surface.js';
+import {oceanGrid} from './ocean-grid.js';
 
-// Radially graded mesh. Rings follow the eye while *phase* remains fixed
-// in the tangent chart. Keep triangles in nearest-first order to let the
-// depth buffer reject water hidden behind a crest before shading it.
 export function oceanGeometry(){
-  const sectors=160,points=[0,0,0],triangles=[];
-  let base=1;
-  for(let r=.08;r<2100;r+=Math.max(.08,.042*r)){
-    for(let i=0;i<sectors;i++){
-      const a=i*2*Math.PI/sectors,u=base+i,v=base+(i+1)%sectors;
-      points.push(r*Math.sin(a),.042*r,r*Math.cos(a));
-      if(base===1)triangles.push(0,u,v);
-      else triangles.push(u-sectors,u,v,u-sectors,v,v-sectors);
-    }
-    base+=sectors;
-  }
+  const {points,triangles}=oceanGrid();
   const geometry=new T.BufferGeometry();
-  geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
-  geometry.setIndex(triangles);
+  geometry.setAttribute('position',new T.BufferAttribute(points,3));
+  geometry.setIndex(new T.BufferAttribute(triangles,1));
   return geometry;
 }
 
@@ -46,12 +35,16 @@ export function createOcean(uniforms,above,below){
   const mesh=new T.Mesh(oceanGeometry(),air);
   mesh.frustumCulled=mesh.visible=false;
   mesh.renderOrder=-3;
+  const spray=uniforms.oceanParams.value.w>1.5?spindrift(uniforms):null;
+  if(spray)mesh.add(spray.points);
   return {mesh,air,water,
     select(under){
       mesh.visible=!uniforms.mirrorEye.value&&uniforms.clearance.value<1800;
       mesh.material=under?water:air;
+      if(spray)spray.points.visible=!under&&uniforms.clearance.value<100;
     },
     dispose(){
+      spray?.dispose();
       mesh.geometry.dispose();
       air.dispose();
       water.dispose();

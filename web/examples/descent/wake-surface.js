@@ -1,3 +1,4 @@
+import {whitewaterGLSL} from '../../src/whitewater.js';
 import {oceanGLSL} from '../../src/ocean.js';
 
 // Short-crested gravity waves in metres. Nearby wave numbers interfere
@@ -364,27 +365,41 @@ vec3 reflectedBank(vec3 r){
 ${wakeIntersection}
 ${windOptics}
 ${rainOptics}
+#ifdef OCEAN_SURFACE
+// Two channels of the existing periodic wind spectrum. The 64-cell mip
+// gives correlated eddies without adding a sampler to the lake shader.
+float seaNoise(vec2 p){
+  vec2 rg=textureLod(field,p/64.,2.).rg-128./255.;
+  return clamp(.5+dot(rg,vec2(1.95,1.58)),0.,1.);
+}
+${whitewaterGLSL}
+vec2 oceanAir;
+vec3 oceanFace;
+#endif
 vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken,out float crest){
   #ifdef OCEAN_SURFACE
   // The actual displaced mesh already gives the nearest hit, including
   // crests which occlude the horizon. Derivatives follow that same facet.
   dp=mat2(dFdx(p),dFdy(p));
   float span=sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1])));
-  vec4 swell=oceanWave(p,span)*oceanEnvelope(p);
-  vec2 windSlope=swell.xy;
+  vec3 history;
+  vec2 orbit;
+  float envelope=oceanEnvelope(p);
+  vec4 swell=oceanWave(p,span,history,orbit)*envelope;
+  float gale=smoothstep(.78,1.68,oceanParams.w)*envelope;
+  vec2 parcel=(p-orbit).yx;
+  vec3 chop=gale>0.?seaChop(parcel,span,seconds)*gale:vec3(0.);
+  vec2 windSlope=swell.xy+chop.yx;
+  oceanFace=vec3(swell.xy,swell.w);
   wake=vec4(0.);
   crest=0.;
   if(wakeChart.z>0.)wake=contactWaves((p-wakeChart.xy)*wakeChart.z,crest);
   wake.z+=swell.z;
-  // Whitecaps begin where several crests compress the same patch of
-  // water. Fine, advected bubbles break up the continuous foam front.
-  float cap=smoothstep(.094,.227,swell.w);
-  if(cap>0.){
-    vec2 uv=(p-vec2(.17,1.72)*seconds)/vec2(4.2,2.1);
-    mat2 duv=mat2(dp[0]/vec2(4.2,2.1),dp[1]/vec2(4.2,2.1));
-    float air=textureGrad(field,uv,duv[0],duv[1]).b;
-    crest=max(crest,cap*(.23+.72*smoothstep(.27,.67,air+.11*cap)));
-  }
+  // The passing wave creates bubbles, the material chart carries
+  // them away. Suppress capillary bubbles in unresolved troughs.
+  vec4 compression=vec4(swell.w+.62*chop.z,history*envelope);
+  oceanAir=seaFoam(parcel,span,seconds,oceanParams.y,compression,windSlope.yx);
+  float cap=oceanAir.y;
   broken=max(cap,smoothstep(.011,.14,length(wake.xy)+.72*wake.a));
   #else
   // A single screen pixel may cover hundreds of metres on the lake
@@ -404,7 +419,19 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   // Widen the existing wind mips at grazing footprints only. Keep the
   // original metric for bed, shadows, contact and the optical path.
   mat2 windPixel=dp*(1.+.55*smoothstep(.06,.65,span));
-  vec2 slope=windSlope+wake.xy+windFacets(p,windPixel,broken);
+  vec2 small=windFacets(p,windPixel,broken);
+  #ifdef OCEAN_SURFACE
+    // At short range the resolved capillary spectrum breaks up the
+    // reflected image and ruptures the film. Sample in the advected
+    // material frame. Hardware mip filtering integrates unresolved pores.
+    vec2 slip=p-orbit-vec2(.11,.73)*seconds;
+    vec2 spraySlope=textureGrad(field,slip/6.7,dp[0]/6.7,dp[1]/6.7).xy-128./255.;
+    small+=(.32+.54*broken)*gale*spraySlope;
+    float pores=textureGrad(field,slip/2.1,dp[0]/2.1,dp[1]/2.1).r-128./255.;
+    float burst=clamp(1.05+3.1*spraySlope.x+2.2*spraySlope.y+3.6*pores,0.,1.24);
+    oceanAir.x*=burst;
+  #endif
+  vec2 slope=windSlope+wake.xy+small;
   if(rainSurface.x>0.){
     float rain=sqrt(rainSurface.x/(rainSurface.x+13.));
     float resolved=1.-smoothstep(.021,.062,span);
@@ -427,6 +454,9 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
     slope+=jitter*(.7*crest);
     crest*=clamp(.88+2.7*jitter.x+1.6*jitter.y,0.,1.5);
   }
+  #ifdef OCEAN_SURFACE
+    crest=max(crest,oceanAir.x);
+  #endif
   return normalize(vec3(slope.x,1.,slope.y));
 }
 vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken){

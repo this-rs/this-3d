@@ -1,3 +1,5 @@
+import {whitewaterGLSL} from './whitewater.js';
+
 // What the effects of a document are, for a shader: the marks of particles, decals and signs, water, mist and rims. One law, for
 // a page that draws them with Three (`scene-effects.js`), for the rays that go through them (`rays-shader.js`), and for Rust,
 // that works the same out with a processor (crates/optics/src/layers.rs).
@@ -52,7 +54,10 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
   uniform sampler2D uWaterEnvironment;
   uniform bool uWaterHasEnvironment;
   uniform vec2 uWaterOverrides;
-  varying vec3 vWaterField, vWaterWind;
+  varying vec3 vWaterField, vWaterWind, vPastSea;
+  varying vec2 vSeaOrbit;
+  float seaNoise(vec2 p) { return fxNoise(p); }
+  ${whitewaterGLSL}
 
   vec3 fxWaterSky(FxSea s, vec3 ray) {
     float rise = clamp(ray.y, 0., 1.);
@@ -90,7 +95,14 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     // A long low swell still carries capillary waves. Rest water
     // (zero height) alone remains a mirror.
     float wind = sqrt(steepness / (steepness + .034)) * (.68 + .68 * smoothstep(.06, .2, steepness));
-    float crest = smoothstep(.07, .235, vWaterField.z) * smoothstep(-.15, .95, high / max(.0001, s.tall));
+    float exposed = smoothstep(.048, .146, steepness) * smoothstep(.13, .78, s.foam);
+    vec2 parcel = vSeaOrbit - p;
+    vec3 chop = exposed > 0. ? seaChop(parcel, span, time) * exposed : vec3(0.);
+    vec3 across = normalize(cross(vWaterWind, normal));
+    vec2 tilt = -vec2(dot(normal, vWaterWind), dot(normal, across));
+    vec2 air = seaFoam(parcel, span, time, uWaterWind.z,
+      vec4(vWaterField.z + .62 * chop.z, vPastSea), tilt + chop.xy);
+    float crest = air.y;
     float gust = fxNoise(p * vec2(.13, .22) + vec2(.57, .08) * time);
     vec2 slope = .026 * fxShortWaves(p, pixel, time, vec4(3.79, 5.37, 7.12, 9.83),
       vec4(.32, -.71, .18, .92), vec4(.84, 2.71, 4.36, 1.43));
@@ -99,7 +111,10 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     slope += .014 * fxShortWaves(p, pixel, time, vec4(55.8, 77.3, 125.58, 237.11),
       vec4(.74, -.79, -.35, 1.25), vec4(3.61, .57, 2.04, 5.3));
     slope *= wind * (.54 + .87 * gust + .47 * crest);
-    vec3 across = normalize(cross(vWaterWind, normal));
+    // The projected short-wave tail and film share the same cutoff.
+    // The surface averages back to continuous coverage in the distance.
+    air.x *= clamp(1. + 4.1 * slope.x + 3.2 * slope.y, .04, 1.24);
+    slope -= chop.xy;
     vec3 n = normalize(normal + cross(normal, across) * slope.x + across * slope.y);
     float nv = clamp(dot(n, view), 0., 1.);
     // Unpolarised air-to-water Fresnel, also giving the refracted
@@ -110,22 +125,22 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     float f = .5 * (rs * rs + rp * rp);
     vec3 through = exp(-(1. - s.deep) * vec3(.43, .23, .17) * (s.depth / ct));
     vec3 body = mix(s.deep, s.color, through) * uWaterLight.w;
+    float entry = dot(normal, uWaterDirection);
+    float face = clamp(.65 + 2.7 * vWaterField.z + 1.6 * (entry - uWaterDirection.y), .19, 1.46);
+    body *= mix(1., face, exposed);
+    float rim = smoothstep(.01, .29, vWaterField.z);
+    float transmitted = .37 + .63 * max(0., dot(-view.xz, uWaterDirection.xz));
+    body += uWaterLight.w * (vec3(.008,.102,.107) * rim * transmitted * exposed
+            + vec3(.038,.148,.143) * air.y * s.foam);
     vec3 ray = reflect(-view, n);
     float rough = .009 + wind * (.039 + .064 * smoothstep(.02, .75, span)) + .024 * crest;
     vec3 light = mix(body, fxWaterSky(s, ray), f)
       + uWaterLight.rgb * gameGlint(n, view, uWaterDirection, nv, rough);
     float opacity = mix(s.opacity * (1. - .6 * through.g), 1., f);
-    if (crest * s.foam > 0.) {
-      // Air entrainment follows compressed high crests, with bright
-      // streaks and finer bubbles drifting just behind the wave front.
-      vec2 q = p + vec2(.82 * sqrt(9.81 / uWaterWind.z), .027) * time;
-      vec2 swirled = mat2(.8, -.6, .6, .8) * q;
-      float patches = mix(fxNoise(q * vec2(1.63, .82)), .5, smoothstep(.15, .56, span));
-      float flecks = fxNoise(swirled * vec2(5.8, 3.1));
-      float bubbles = mix(fxNoise(q * 21.), flecks, smoothstep(.014, .06, span));
-      bubbles = mix(bubbles, .5, smoothstep(.05, .18, span));
-      float foam = s.foam * crest * smoothstep(.19, .74, .62 * patches + .38 * bubbles + .17 * crest);
+    if (air.x * s.foam > 0.) {
+      float foam = min(1., s.foam * air.x);
       vec3 white = vec3(.68, .78, .81) * (uWaterLight.w + .043 * uWaterLight.rgb * max(0., dot(n, uWaterDirection)));
+      white *= mix(.48, .93, smoothstep(.19, 1.26, face));
       light = mix(light, white, foam);
       opacity = mix(opacity, 1., foam);
     }
