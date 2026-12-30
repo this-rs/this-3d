@@ -302,7 +302,35 @@ function assemble(source,assets,{high,instanceLod},measure=false){
     require(Number.isFinite(width)&&width>0&&Number.isFinite(height)&&height>0,'instanceLod','expected positive drawing buffer dimensions');
     return batches.length>0&&updateLevels(batches,camera,width,height,shade?.[0].shadow,observer);
   };
-  return {scene,camera,target,objects,environment,syncCommittedBox,updateInstanceLod,...(effects?{effects}:{}),
+  // An external player camera can opt into the same subpixel criterion for
+  // individual primitives. The host owns the temporary levels, separate
+  // from assembly. Repeated radii share their coarser buffers.
+  const createPrimitiveLod=()=>{
+    require(!disposed,'scene','disposed');
+    const managed=[],cache=new Map();
+    for(const {id,primitive:p,instances:rows} of source.nodes){
+      if(!['sphere','capsule','cylinder'].includes(p?.kind)||rows&&instanceLod)continue;
+      const mesh=objects.get(id),geometry=mesh?.geometry;
+      if(!geometry||!geometries.has(geometry)||mesh.material?.wireframe)continue;
+      const key=[p.kind,p.radius,p.height,p.halfHeight].join('/');
+      if(!cache.has(key))cache.set(key,Array.from({length:detailOf(high)},(_,i)=>makePrimitive(p,high,i)));
+      if(!geometry.boundingSphere)geometry.computeBoundingSphere();
+      managed.push({mesh,levels:[...cache.get(key),geometry],radius:geometry.boundingSphere.radius,current:-1});
+    }
+    return {
+      update(view,width,height,shadow){
+        require(!disposed,'scene','disposed');
+        require(Number.isFinite(width)&&width>0&&Number.isFinite(height)&&height>0,'primitiveLod','expected positive drawing buffer dimensions');
+        return managed.length>0&&updateLevels(managed,view,width,height,shadow);
+      },
+      dispose(){
+        for(const {mesh,levels} of managed)if(levels.includes(mesh.geometry))mesh.geometry=levels[levels.length-1];
+        for(const levels of cache.values())for(const level of levels)level.dispose();
+        managed.length=0;cache.clear();
+      },
+    };
+  };
+  return {scene,camera,target,objects,environment,syncCommittedBox,updateInstanceLod,createPrimitiveLod,...(effects?{effects}:{}),
     ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values(),geometries)}:{}),
     dispose(){
     if(disposed)return;disposed=true;environment.dispose();

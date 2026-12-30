@@ -2,7 +2,7 @@ import {Matrix3,Matrix4,PerspectiveCamera} from 'three';
 import {createOrbit} from './orbit.js';
 import {worldFrame,globalHeight} from './world.js';
 import {landing} from './software-walk.js';
-import {sceneStart} from './scene-start.js';
+import {atlasRoute,sceneStart} from './scene-start.js';
 import {smooth} from '../../presentation/planet-rings.js';
 import {fov,radius,orbitHeight,cloudFloor,eyeHeight,route as flightRoute} from './site.js';
 import {planetKernel} from './planet-kernel.js';
@@ -17,6 +17,7 @@ import {sightline} from './observations.js';
 import {nightFrame} from '../../src/stellar-atlas.js';
 import {lightSpectrum} from '../../src/light-spectrum.js';
 import {openOcean} from '../../src/ocean.js';
+import {waterMoon} from './water-moon.js';
 
 // Four independent views meet at the optical axis. Keep the last complete
 // image visible until all its replacements are ready, including on resize.
@@ -133,6 +134,7 @@ export function resumeFlight(orbit,site,pose){
 // rasterisation. Only this reduced renderer uses adaptive sampling.
 export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172,seaState='auto'}={}){
   const solar=solarAtTime(solarHour,solarDay);
+  const lunarSea=waterMoon(solarDay,solarHour,solar,seaState);
   const main=document.querySelector('main');
   const root=document.querySelector('#software-flight').content.firstElementChild.cloneNode(true);
   const $=selector=>root.querySelector(selector);
@@ -249,7 +251,8 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172,
       sprint:!!down('e'),run:down('shift')||clamp((Math.hypot(forward,right)-.8)*5),
     },dt);
   }
-  const animated=v=>v.floor>cloudFloor||v.groundWeight===1;
+  const animated=v=>v.floor>cloudFloor||v.groundWeight>0||
+    (v.floor<=v.altitude&&lunarSea.power>0&&previous?.sky.moon[1]>0&&previous.sky.sun[1]<.025);
   function schedule(){
     clearTimeout(wake);
     if(!ended&&!document.hidden)raf??=requestAnimationFrame(step);
@@ -324,7 +327,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172,
       sky.spectrum=lightSpectrum(sky);
       if(previous&&previous.lens!==lens)updateMoonLink(lens,target);
       previous={...view,solar,sky,lens,width,height,focal,reference,time,version:orbit.version,aspect,moving,
-        sea:ground?sea:'lake',waveTime};
+        sea:ground?sea:'lake',waveTime,lunarSea};
       lastDraw=now;
       renderer.draw(previous);
     }
@@ -498,7 +501,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172,
   });
   function navigate(initial){
     const hash=location.hash;
-    const route=/^#(monde|sol|traversee-nuage)=(-?[0-9.]+),(-?[0-9.]+)$/.exec(hash);
+    const route=atlasRoute.exec(hash);
     let frame=initial?worldFrame(site.lat,site.lon):home;
     if(hash==='#neige')frame=worldFrame(-49,-20.5);
     if(route&&Math.abs(Number(route[2]))<=90&&Math.abs(Number(route[3]))<=180)
@@ -507,6 +510,12 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172,
     visit=undefined;
     orbit.focus(frame);
     seek(route?.[1]==='sol'||hash==='#sol'||hash==='#horizon'||hash==='#neige'?1:0);
+    if(route?.[1]==='vol'){
+      // Share a paused WebGL observation at its actual altitude rather
+      // than jumping back to orbit on a software-only device.
+      if(route[4])seek(level(flightRoute(Number(route[4])).clearance));
+      else fly();
+    }
     if(hash==='#horizon'){
       const start=sceneStart(hash);
       visit=landing(frame,frame.basis,{...start,pitch:flightRoute(1).pitch+start.pitch});

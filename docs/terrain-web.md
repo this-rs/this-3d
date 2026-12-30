@@ -1,5 +1,8 @@
 # Terrain tiles on the web
 
+For the checked terrain path, scale descent, forest and projection selector,
+see [Multi-scale generation in a worker](generation-web.md).
+
 `@this-rs/3d/terrain` is the JavaScript entry point of the Rust terrain tile
 kernel (`this_3d_world::terrain_tile`, over `chunks`, `terrain_relief` and
 `terrain_lod`). A [relief recipe](terrain-relief.md) and a tile coordinate go

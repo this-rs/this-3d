@@ -111,7 +111,7 @@ pub extern "C" fn terrain_fingerprint() -> u64 {
     })
 }
 
-fn request(x: i32, z: i32, cells: u32, cell_size: f64, lod: u32, flags: u32) -> TileRequest {
+pub fn request(x: i32, z: i32, cells: u32, cell_size: f64, lod: u32, flags: u32) -> TileRequest {
     TileRequest {
         x,
         z,
@@ -142,6 +142,32 @@ pub extern "C" fn terrain_tile_key(
         let relief = state.relief;
         let result = relief.map(|relief| request(x, z, cells, cell_size, lod, flags).key(&relief));
         settle(state, result)
+    })
+}
+
+/// Bridge for a domain that qualifies the actual tile before exposing it
+/// through this same ABI. A refusal clears the previous result, including
+/// the key. Passing ownership lets the producer reuse the tile's buffers.
+pub fn generate_checked<E: core::fmt::Display>(
+    solve: impl FnOnce(ReliefRecipe, TerrainTile) -> Result<(TerrainTile, ChunkKey), E>,
+) -> u32 {
+    with(|state| {
+        let buffers = core::mem::take(&mut state.tile);
+        let Some(relief) = state.relief else {
+            return settle(state, None);
+        };
+        match solve(relief.recipe(), buffers) {
+            Ok((tile, key)) => {
+                state.tile = tile;
+                settle(state, Some(Ok(key)))
+            }
+            Err(why) => {
+                state.key.clear();
+                state.error.clear();
+                let _ = write!(state.error, "{why}");
+                0
+            }
+        }
     })
 }
 

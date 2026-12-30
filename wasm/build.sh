@@ -11,14 +11,17 @@ if [[ "${1:-}" == --optics ]]; then
   cp "$target/wasm32-unknown-unknown/release/this_3d_optics.wasm" "$out"
   exit
 fi
-if [[ "${1:-}" == --terrain ]]; then
-  out="${2:-"$root/web/build/terrain.wasm"}"
+if [[ "${1:-}" == --terrain || "${1:-}" == --generation ]]; then
+  name="${1#--}"
+  crate=this-3d-world
+  if [[ "$name" == generation ]]; then crate=this-3d-generation; fi
+  out="${2:-"$root/web/build/$name.wasm"}"
   target="${CARGO_TARGET_DIR:-"$root/target"}"
   mkdir -p "$(dirname "$out")"
   # The crate stays an rlib for Rust consumers: only this build links a module.
   cargo rustc --manifest-path "$root/Cargo.toml" --locked --release --target-dir "$target" \
-    -p this-3d-world --lib --features web --target wasm32-unknown-unknown --crate-type cdylib
-  cp "$target/wasm32-unknown-unknown/release/this_3d_world.wasm" "$out"
+    -p "$crate" --lib --features web --target wasm32-unknown-unknown --crate-type cdylib
+  cp "$target/wasm32-unknown-unknown/release/${crate//-/_}.wasm" "$out"
   exit
 fi
 module=motion

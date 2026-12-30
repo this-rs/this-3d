@@ -19,8 +19,8 @@ export type SceneEffects={
   object:Group;objects:ReadonlyMap<string,Object3D>;
   /** Particles each enabled emitter asked for and was given; absent when the scene declares no limit. */
   quota?:readonly {id:string;requested:number;granted:number}[];
-  /** Advances every enabled effect to `time` seconds; pure in (document, time) for all but trails. A third argument is no longer read. */
-  update(time:number,camera:Camera,options?:{viewportHeight?:number}):void;
+  /** Advances every enabled effect to `time` seconds. For a single view, cullWater omits offscreen cells from large grids until the next update. */
+  update(time:number,camera:Camera,options?:{viewportHeight?:number;cullWater?:boolean}):void;
   /** Whether one of them has to know how far what it is drawn over is, and whether any of them showed at the last `update`. */
   readonly misty:boolean;readonly shows:boolean;
   /** Update reflected sky in linear RGB. Explicit skyColor and horizonColor still take precedence. */

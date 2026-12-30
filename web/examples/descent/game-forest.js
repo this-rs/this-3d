@@ -1,10 +1,12 @@
-import {BufferGeometry,Color,DataTexture,DoubleSide,Float32BufferAttribute,Group,InstancedMesh,
+import {BufferGeometry,Color,DataTexture,DoubleSide,Float32BufferAttribute,Group,InstancedMesh,InstancedBufferAttribute,
   LinearFilter,LinearMipmapLinearFilter,Matrix4,MeshStandardMaterial} from 'three';
 import {bakeForest,standIndex} from './forest.js';
 import {growingSun} from './plant-light.js';
 import {slopesAround} from './treeline.js';
 import {each,formOf} from './timber.js';
 import {width,height} from './game-growth.js';
+import {forestReach as reach} from './game-detail.js';
+import {settleStand} from './game-stand.js';
 
 // The three projections of each grown tree have a common scale and
 // origin. Cross them in the frame of the actual trunk, including its
@@ -28,7 +30,7 @@ function pictures(text){
   return views;
 }
 
-function treeMesh({half,planes},family,count){
+function treeMesh({half,planes},family,{matrices,colours:tones}){
   const pad=4,w=3*(width+2*pad),h=height+2*pad;
   const rgba=new Uint8Array(4*w*h),position=[],uv=[],colours=[],indices=[];
   const leaf=[[.048,.096,.033],[.078,.115,.033],[.070,.101,.042]][family];
@@ -84,14 +86,15 @@ function treeMesh({half,planes},family,count){
         #include <normal_fragment_begin>
         normal=normalize(crown+.67*normalize(vViewPosition));`);
   };
-  const trees=new InstancedMesh(g,material,count);
+  const trees=new InstancedMesh(g,material,matrices.length/16);
+  trees.instanceMatrix.array.set(matrices);
+  trees.instanceColor=new InstancedBufferAttribute(tones,3);
   trees.raycast=()=>{};
   return trees;
 }
 
 // Keep one site's resolved forest for repeated starts. Neither the
 // authored level's size nor the camera enters the ecological simulation.
-const reach=760;
 let previous,projections;
 function roots(site){
   const key=[site.lat,site.lon,site.generation].join(',');
@@ -130,14 +133,51 @@ function project(site,geometry,edge,views){
       if(Math.max(Math.abs(X),Math.abs(Z))<edge+radius+2)return;
       const y=p[3*a+1]*u+p[3*b+1]*s+p[3*c+1]*t;
       chosen.add(k);
-      out.push({data,k,form,size,wide,y});
+      out.push({data,k,form,size,wide,y,distance:X*X+Z*Z});
     });
   }
   return out;
 }
 
-export function gameForest(site,geometry,extent){
-  const group=new Group(),edge=Math.max(16,extent);
+// Everything up to the instance buffers can run in a worker. None of the
+// returned arrays alias the site's cache, even when transferred to a page.
+export function bakeGameForest(site,geometry,extent,solver,detail){
+  const edge=Math.max(16,extent),result={batches:[]};
+  if(typeof __NADIR_GROWTH__==='undefined'||!__NADIR_GROWTH__||edge>=reach)return result;
+  const views=projections??=pictures(__NADIR_GROWTH__),byForm=views.map(()=>[]);
+  const records=project(site,geometry,edge,views);
+  // Keep the near stand intact, then sample the rest by distance.
+  // Never mutate the site cache: several games may share the same trees.
+  const count=Math.min(detail?.trees??13333,records.length);
+  const near=Math.min(detail?.near??0,count);
+  if(near||count<records.length)records.sort((a,b)=>a.distance-b.distance||a.k-b.k);
+  if(near)result.stand=settleStand(solver,site,records.slice(0,near));
+  for(let i=0;i<count;i++){
+    const rank=i<near?i:near+Math.floor((i-near)*(records.length-near)/(count-near));
+    const tree=records[rank];
+    if(!tree.omit)byForm[tree.form].push(tree);
+  }
+  const matrix=new Matrix4(),colour=new Color();
+  for(const [form,stand] of byForm.entries()){
+    if(!stand.length)continue;
+    const family=Math.floor(form/each);
+    const matrices=new Float32Array(16*stand.length),colours=new Float32Array(3*stand.length);
+    for(const [i,{data:d,k,size,wide,y,angle}] of stand.entries()){
+      // Same basis, width, tilt and tint as the detailed timber shader.
+      const c=(angle===undefined?d[k+4]:Math.cos(angle))*wide;
+      const s=(angle===undefined?d[k+5]:Math.sin(angle))*wide,tint=d[k+11]-2*family;
+      matrix.set(c,d[k+9]*size,-s,d[k], 0,size,0,y, s,d[k+10]*size,c,d[k+2], 0,0,0,1);
+      matrix.toArray(matrices,16*i);
+      colour.setRGB(1+.36*tint,1,1-.28*tint).multiplyScalar(d[k+6]);
+      colour.toArray(colours,3*i);
+    }
+    result.batches.push({form,matrices,colours});
+  }
+  return result;
+}
+
+export function gameForest({batches}){
+  const group=new Group();
   group.name='Nadir · forêt';
   const result={group,dispose(){
     group.removeFromParent();
@@ -146,28 +186,12 @@ export function gameForest(site,geometry,extent){
     }
     group.clear();
   }};
-  if(typeof __NADIR_GROWTH__==='undefined'||!__NADIR_GROWTH__||edge>=reach)return result;
-  const views=projections??=pictures(__NADIR_GROWTH__),byForm=views.map(()=>[]);
-  const records=project(site,geometry,edge,views);
-  // Thin only over budget, retaining the native distribution on all slopes.
-  const count=Math.min(13333,records.length);
-  for(let i=0;i<count;i++){
-    const tree=records[Math.floor(i*records.length/count)];
-    byForm[tree.form].push(tree);
-  }
-  const matrix=new Matrix4(),colour=new Color();
-  for(const [form,stand] of byForm.entries()){
-    if(!stand.length)continue;
-    const family=Math.floor(form/each),trees=treeMesh(views[form],family,stand.length);
-    for(const [i,{data:d,k,size,wide,y}] of stand.entries()){
-      // Same basis, width, tilt and tint as the detailed timber shader.
-      const c=d[k+4]*wide,s=d[k+5]*wide,tint=d[k+11]-2*family;
-      matrix.set(c,d[k+9]*size,-s,d[k], 0,size,0,y, s,d[k+10]*size,c,d[k+2], 0,0,0,1);
-      trees.setMatrixAt(i,matrix);
-      colour.setRGB(1+.36*tint,1,1-.28*tint).multiplyScalar(d[k+6]);
-      trees.setColorAt(i,colour);
+  if(batches.length){
+    const views=projections??=pictures(__NADIR_GROWTH__);
+    for(const batch of batches){
+      const family=Math.floor(batch.form/each);
+      group.add(treeMesh(views[batch.form],family,batch));
     }
-    group.add(trees);
   }
   return result;
 }

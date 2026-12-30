@@ -12,6 +12,36 @@ const sphere = {id: 'balls', primitive: {kind: 'sphere', radius: .5}, instances:
 const ortho = {version: '2', camera: {kind: 'orthographic', position: [0, 0, 5], left: -1, right: 1, top: 1, bottom: -1}, nodes: [sphere]};
 const segments = view => view.objects.get('balls').geometry.parameters.widthSegments;
 
+test('a player camera adapts loose and repeated primitives without replacing authored shapes', t => {
+  const view = buildSceneV2({...ortho, nodes: [
+    {id: 'balls', primitive: sphere.primitive}, {...sphere, id: 'group'}, {id: 'box', primitive: {kind: 'box'}},
+  ]}, {quality: 'high'});
+  const player = view.camera.clone();
+  const [ball, group, box] = view.objects.values();
+  const original = ball.geometry, cubes = box.geometry, matrices = group.instanceMatrix.array.slice();
+  const detail = view.createPrimitiveLod();
+  t.after(() => {detail.dispose(); view.dispose();});
+  equal(segments(view), 128);
+  equal(detail.update(player, 16, 16), true);
+  equal(segments(view), 12);
+  equal(ball.geometry, group.geometry);
+  const small = ball.geometry;
+  let releases = 0;
+  small.addEventListener('dispose', () => releases++);
+  player.zoom = 40;
+  player.updateProjectionMatrix();
+  equal(detail.update(player, 16, 16), true);
+  equal(ball.geometry, original);
+  equal(detail.update(view.camera, 16, 16), true);
+  equal(ball.geometry, small);
+  equal(box.geometry, cubes);
+  deepEqual(group.instanceMatrix.array, matrices);
+  throws(() => detail.update(player, 0, 0), /primitiveLod/);
+  detail.dispose(); detail.dispose();
+  equal(releases, 1);
+  equal(ball.geometry, original);
+});
+
 test('detail follows physical pixels, with hysteresis, projection zoom and a fixed quality ceiling', t => {
   const view = buildSceneV2(ortho, high), fixed = buildSceneV2(ortho, {quality: 'high'});
   const standard = buildSceneV2(ortho, {instanceLod: true});

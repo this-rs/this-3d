@@ -9,6 +9,7 @@ import {createDecisionScheduler} from '@this-rs/3d/decisions';
 import {createFluid3D} from '@this-rs/3d/fluid3d';
 import {beamResponse, beamSection} from '@this-rs/3d/structures';
 import {createOpticsRenderer, type OpticsOptions} from '@this-rs/3d/optics';
+import {createGeneration, type Question} from '@this-rs/3d/generation';
 import {createTerrainTiles, defaultReliefRecipe, terrainTileTransferList,
   type TerrainTile, type TerrainTileRequest} from '@this-rs/3d/terrain';
 import {createGrip} from '@this-rs/3d/grip';
@@ -63,6 +64,9 @@ await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
 // The light of glowing surfaces is asked for by an option of a render, with the most rays that it may cost.
 const glow: OpticsOptions = {emissive: {quality: 64, maxSecondaryRays: 1_327_104, area: true}};
 assert.equal(glow.emissive?.quality, 64);
+const choices: Question = {worth: [2, 1], apart: [[0, 1]], oneOf: [[0, 1]]};
+assert.equal(choices.worth[0], 2);
+await assert.rejects(createGeneration(Uint8Array.of(0,1,2,3)));
 await assert.rejects(createTerrainTiles(Uint8Array.of(0,1,2,3)));
 const tileRequest: TerrainTileRequest = {recipe: {...defaultReliefRecipe, seed: 7n, ridge: 0.5},
   x: -3, z: 5, cells: 128, cellSize: 2, lod: 1, heightOrder: 'column-major'};

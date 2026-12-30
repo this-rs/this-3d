@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import {equal,ok,throws} from 'node:assert/strict';
 import {worldFrame} from '../examples/descent/world.js';
 import {lunarSky} from '../src/lunar-sky.js';
-import {createGameSky} from '../examples/descent/game-sky.js';
-import {PerspectiveCamera} from 'three';
+import {createGameSky,createSkyProbe} from '../examples/descent/game-sky.js';
+import {Color,PerspectiveCamera,WebGLCoordinateSystem} from 'three';
 import {distantRelief,gameMeadow} from '../examples/descent/game-landscape.js';
 
 test('a game and the explorer share lunar cloud cover, even after seeking or pausing',()=>{
@@ -35,7 +35,72 @@ test('a game and the explorer share lunar cloud cover, even after seeking or pau
     fail=false;
     equal(air.update(sky,600),true);
     equal(frame,5);
+    const texture=air.texture;
+    throws(()=>air.setHeight(NaN),RangeError);
+    equal(air.setHeight(128),false);
+    equal(air.update(sky,600),false);
+    equal(air.update(sky,606),true);
+    equal(air.texture,texture);
+    equal(texture.image.width,512);
+    equal(texture.image.height,128);
+    equal(air.setHeight(192),true);
+    equal(air.update(sky,606),true);
+    equal(texture.image.height,192);
+    equal(air.setHeight(128),false);
+    equal(air.update(sky,606),false);
+    equal(texture.image.height,192);
+    equal(frame,7);
   }finally{air.dispose();}
+});
+
+test('the sky probe filters one panorama into reusable, energy-preserving roughness levels',()=>{
+  let target='game',face=2,mip=1,frames=0,fail=false,disposed=0;
+  const renderer={
+    extensions:{has:()=>true},coordinateSystem:WebGLCoordinateSystem,xr:{enabled:true},
+    getRenderTarget:()=>target,getActiveCubeFace:()=>face,getActiveMipmapLevel:()=>mip,
+    setRenderTarget(t,f,m){target=t;face=f;mip=m;},
+    render(mesh){
+      if(fail)throw new Error('device lost');
+      if(!frames)target.addEventListener('dispose',()=>disposed++);
+      equal(target.texture,probe.texture);
+      equal(face,frames%6);
+      equal(mip,Math.floor(frames/6)%6);
+      equal(target.viewport.z,128>>mip);
+      equal(target.viewport.w,128>>mip);
+      const {kernel,ground,sharp,nadirSky}=mesh.material.uniforms;
+      equal(nadirSky.value,panorama);
+      equal(sharp.value,mip===0);
+      ok(ground.value.equals(sol));
+      let total=0;
+      const k=kernel.value;
+      for(let i=0;i<k.length;i+=4){
+        ok(k[i+2]>=0&&k[i+3]>=0);
+        ok(Math.abs(Math.hypot(k[i],k[i+1],k[i+2])-1)<1e-6);
+        total+=k[i+3];
+      }
+      ok(Math.abs(total-1)<1e-6);
+      frames++;
+    },
+  };
+  const sol=new Color(.2,.3,.4),panorama={},probe=createSkyProbe(renderer,panorama);
+  try{
+    const texture=probe.texture;
+    equal(texture.isPMREMTexture,true);
+    equal(texture.mipmaps.length,6);
+    probe.update(sol);
+    fail=true;
+    throws(()=>probe.update(sol),/device lost/);
+    equal(target,'game');
+    equal(renderer.xr.enabled,true);
+    equal(face,2);
+    equal(mip,1);
+    fail=false;
+    probe.update(sol.multiplyScalar(.5));
+    equal(probe.texture,texture);
+    equal(frames,72);
+    equal(disposed,0);
+  }finally{probe.dispose();}
+  equal(disposed,1);
 });
 
 test('the distant landscape leaves the player area open and follows the planetary survey',()=>{

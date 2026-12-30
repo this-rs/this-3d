@@ -1,7 +1,7 @@
 import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {DataTexture, CubeTexture} from 'three';
+import {Box3, CubeTexture, DataTexture, Frustum, Matrix4, OrthographicCamera, PerspectiveCamera} from 'three';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {wavesOf} from '../src/scene-water.js';
 
@@ -36,6 +36,49 @@ function waterData(effects) {
   effects.layers({sea(_frame, data) { water = data; }});
   return water;
 }
+
+test('offscreen water culling preserves every visible cell, wave and contact through camera changes', t => {
+  const {effects, dispose} = scene({id: 'lake', kind: 'water', size: [80, 48], segments: 40, waveHeight: 1.2});
+  t.after(dispose);
+  const sheet = effects.objects.get('lake');
+  sheet.position.set(1, 3, -5);
+  sheet.rotation.set(.1, -.4, .05);
+  const passes = [];
+  effects.object.traverse(child => { if (child.isMesh) passes.push(child.geometry); });
+  equal(passes.length, 2);
+  equal(passes[0], passes[1]);
+  const [g] = passes, all = g.index.array.slice();
+  for (const camera of [new PerspectiveCamera(50, 1.5, .1, 80), new OrthographicCamera(-8, 8, 5, -5, .1, 80)]) {
+    camera.position.set(2, 8, 3);
+    camera.lookAt(0, 0, -6);
+    effects.update(2, camera);
+    const sea = waterData(effects), point = effects.sampleWater('lake', 28, 17);
+    effects.update(2, camera, {cullWater: true});
+    ok(g.drawRange.count > 0 && g.drawRange.count < all.length * .65);
+    const indices = g.index.array.slice(0, g.drawRange.count);
+    const crest = sea.waves.reduce((sum, q) => sum + Math.abs(q[2]), 0);
+    const frustum = new Frustum().setFromProjectionMatrix(new Matrix4()
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(sheet.matrixWorld));
+    const box = new Box3(), kept = new Set();
+    for (let k = 0; k < indices.length; k += 6) kept.add(indices[k]);
+    for (let k = 0; k < all.length; k += 6) {
+      box.min.fromBufferAttribute(g.attributes.position, all[k]).y = -crest;
+      box.max.fromBufferAttribute(g.attributes.position, all[k + 4]).y = crest;
+      if (frustum.intersectsBox(box)) ok(kept.has(all[k]), 'a crest or trough might enter this cell');
+    }
+    const version = g.index.version;
+    effects.update(3, camera, {cullWater: true});
+    equal(g.index.version, version);
+    camera.lookAt(2, 20, 3);
+    effects.update(2, camera, {cullWater: true});
+    equal(g.drawRange.count, 0);
+    deepEqual(effects.sampleWater('lake', 28, 17), point);
+    deepEqual(waterData(effects), sea);
+    effects.update(2, camera);
+    equal(g.drawRange.count, Infinity);
+    deepEqual(g.index.array, all);
+  }
+});
 
 test('physics steps can sample before and between frames without changing the displayed waves', () => {
   for (const {water, x, z, time} of rows) {

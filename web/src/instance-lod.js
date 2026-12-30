@@ -21,13 +21,16 @@ export function updateLevels(batches, camera, width, height, shadow, observer) {
   let changed = false;
   for (const batch of batches) {
     const {mesh, levels, radius, current} = batch;
-    if (!mesh.count || !levels.includes(mesh.geometry)) continue;
+    const count = mesh.isInstancedMesh ? mesh.count : 1;
+    if (!count || !levels.includes(mesh.geometry)) continue;
     mesh.updateWorldMatrix(true, false);
     view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
     let size = 0;
-    for (let i = 0; i < mesh.count; i++) {
-      mesh.getMatrixAt(i, row);
-      row.premultiply(view);
+    for (let i = 0; i < count; i++) {
+      if (mesh.isInstancedMesh) {
+        mesh.getMatrixAt(i, row);
+        row.premultiply(view);
+      } else row.copy(view);
       bound.center.setFromMatrixPosition(row);
       // Use the same conservative bound as frustum culling under parent shear.
       bound.radius = radius * stretch(row.elements);

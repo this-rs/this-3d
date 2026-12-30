@@ -587,9 +587,10 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // The projected width of a pixel is much smaller in a nearby bank.
     // Resolve the lighting of its turbulent edges separately, retaining
     // the clipped optical mass and the same fixed nodes on every ray.
+    float slope=facing+flanks;
+    #if !defined(GLOBE) && !defined(REGIONAL)
     float close=(1.-smoothstep(1000.,4200.,distanceRay))*
                 (1.-smoothstep(6.,21.,angular))*(1.-smoothstep(310.,610.,support));
-    float slope=facing+flanks;
     if(close>0.){
       // Tiny eddies travel with the air but deform much less than a
       // kilometre-wide billow. Cascading its entire displacement into
@@ -610,6 +611,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
           (1.-.62*broad)*(.46*small+.87*side+.32*(tuft.r-cloudMean));
       slope=mix(slope,localSlope,close);
     }
+    #endif
     float fill=sat(.05+.27*h+.14*detail.r+.07*edge.r-.19*density+.43*slope*sky);
     vec3 cloud=mix(vec3(.003,.006,.014)+moonlight*vec3(.012,.018,.032),
                    (vec3(.057,.097,.166)+fill)*dayScatter(),sky);
@@ -674,6 +676,12 @@ vec4 cloudLayer(vec3 ray,float distanceLimit) {
   if(min(span,limit)<=front)return clearAir;
   vec3 start=eye+path.x*ray;
   float incidence=abs(dot(normalize(start+vec3(0.,cloudR,0.)),ray));
+  #if defined(GLOBE) || defined(REGIONAL)
+  // Both terrain passes start above 155 km. The visible shell is
+  // always in front of this eye (front == 0), even at the limb.
+  // Avoid compiling a second copy of the marcher for an in-cloud eye.
+  return cloudMarch(ray,start,entry,span,limit,true,smoothstep(.055,.32,incidence));
+  #else
   // Near the horizon the part of the shell behind the eye can be
   // hundreds of km long. Begin the short grazing steps at the lens.
   // Blend the two integrals in the overlap, never slide the distant
@@ -687,5 +695,6 @@ vec4 cloudLayer(vec3 ray,float distanceLimit) {
   if(grazing<=0.)return column;
   vec4 nearAir=cloudMarch(ray,cameraPosition,0.,span-front,limit-front,downward,0.);
   return mix(column,nearAir,grazing);
+  #endif
 }
 `;

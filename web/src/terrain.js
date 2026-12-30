@@ -39,7 +39,12 @@ export async function createTerrainTiles(wasm) {
   if (wasm instanceof WebAssembly.Module) instance = await WebAssembly.instantiate(wasm);
   else if (wasm instanceof Uint8Array) ({instance} = await WebAssembly.instantiate(new Uint8Array(wasm)));
   else throw new TypeError('Expected terrain WASM bytes or a WebAssembly.Module');
-  let api = instance.exports;
+  return bindTerrain(instance.exports);
+}
+
+// Internal entry point for the solver, sharing the same instance and
+// marshaling. Only the measured path can issue a generation receipt.
+export function bindTerrain(api, checked = false) {
   if (!(api.memory instanceof WebAssembly.Memory) ||
       required.some(name => typeof api[name] !== 'function') || api.terrain_abi() !== 1)
     throw new TypeError('Unsupported terrain WASM ABI');
@@ -95,7 +100,7 @@ export async function createTerrainTiles(wasm) {
       return call('terrain_tile_key', request);
     },
     generateTile(request) {
-      const key = call('terrain_generate', request);
+      const key = call(checked ? 'generation_generate' : 'terrain_generate', request);
       const {buffer} = api.memory;
       const floats = name => new Float32Array(buffer, api[name](), api[name + '_len']()).slice();
       const ints = name => new Uint32Array(buffer, api[name](), api[name + '_len']()).slice();
@@ -113,6 +118,12 @@ export async function createTerrainTiles(wasm) {
         minHeight: api.terrain_min_height(),
         maxHeight: api.terrain_max_height(),
       };
+      if (checked) {
+        const samples = api.generation_samples(), triangles = api.generation_triangles();
+        if (!samples || samples !== tile.heights.length || 3 * triangles !== tile.indices.length)
+          throw new Error('Missing native terrain receipt');
+        tile.receipt = {key, samples, triangles};
+      }
       if (coarseView) {
         tile.coarseIndices = ints('terrain_coarse_indices');
         tile.coarseError = api.terrain_coarse_error();

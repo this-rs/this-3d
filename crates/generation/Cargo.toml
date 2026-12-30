@@ -1,0 +1,24 @@
+[package]
+name = "this-3d-generation"
+version = "0.1.0"
+edition = "2024"
+description = "Checked, reusable native generation stages for independent 3D domains"
+publish = false
+
+[features]
+default = []
+native-cook = ["dep:this-3d-clusters"]
+terrain = ["dep:this-3d-world"]
+web = ["terrain", "this-3d-world/web", "dep:this-3d-flora", "dep:glam"]
+
+[dependencies]
+this-3d-flora = { path = "../flora", optional = true }
+glam = { version = "0.33", optional = true }
+this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "46551c3c7768ef4cabefac72b1bc27a21f130500" }
+this-3d-mesh-edit = { path = "../mesh-edit" }
+this-3d-measured-asset = { path = "../measured-asset" }
+this-3d-clusters = { path = "../clusters", default-features = false, optional = true }
+this-3d-world = { path = "../world", optional = true }
+sha2 = "0.11.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

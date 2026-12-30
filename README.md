@@ -258,6 +258,12 @@ using the same options and a matching [engine checkpoint producer](docs/checkpoi
 Checkpoints are trusted local data; same-runtime replay is tested, but
 cross-platform bitwise equality is not claimed.
 
+## Multi-scale generation (web)
+
+[Build and use the generation module](docs/generation-web.md) from
+`@this-rs/3d/generation`. One WASM instance serves discrete scale descent,
+measured terrain, projected detail and root-aware forest placement.
+
 ## Scene v2 renderer (web)
 
 `@this-rs/3d/scene-v2` accepts a deliberately strict, data-only subset of the

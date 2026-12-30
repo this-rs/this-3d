@@ -885,6 +885,23 @@ version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
  "miniz_oxide 0.8.9",
+ "this-inert-generator 0.1.0 (git+https://github.com/this-rs/this.git?rev=46551c3c7768ef4cabefac72b1bc27a21f130500)",
+]
+
+[[package]]
+name = "this-3d-generation"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "serde",
+ "serde_json",
+ "sha2",
+ "this-3d-clusters",
+ "this-3d-flora",
+ "this-3d-measured-asset",
+ "this-3d-mesh-edit",
+ "this-3d-world",
+ "this-inert-generator 0.1.0 (git+https://github.com/this-rs/this.git?rev=46551c3c7768ef4cabefac72b1bc27a21f130500)",
 ]
 
 [[package]]
@@ -918,6 +935,14 @@ dependencies = [
  "this-3d-json",
  "this-3d-lattice",
  "this-3d-optics",
+]
+
+[[package]]
+name = "this-3d-measured-asset"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -969,7 +994,7 @@ dependencies = [
  "jpeg-encoder",
  "serde_json",
  "this-3d-clusters",
- "this-inert-generator",
+ "this-inert-generator 0.1.0 (git+https://github.com/this-rs/this.git?rev=7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d)",
 ]
 
 [[package]]
@@ -995,6 +1020,16 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "this-3d",
+]
+
+[[package]]
+name = "this-inert-generator"
+version = "0.1.0"
+source = "git+https://github.com/this-rs/this.git?rev=46551c3c7768ef4cabefac72b1bc27a21f130500#46551c3c7768ef4cabefac72b1bc27a21f130500"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

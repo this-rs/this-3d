@@ -11,6 +11,7 @@ pub mod bark;
 pub mod far;
 #[cfg(feature = "glb")]
 pub mod glb;
+pub mod ground;
 pub mod grow;
 pub mod leaf;
 pub mod light;

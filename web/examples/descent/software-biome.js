@@ -3,6 +3,7 @@
 import {noise,radius as R,trailDistance} from './site.js';
 import {regionalClimate,tall,trunkRadius} from './ecology.js';
 import {highlight,initialSun} from './software-light.js';
+import {waterGlint,lunarSlope} from './water-moon.js';
 import {projectSun} from '../../src/solar-position.js';
 import {worldFrame} from './world.js';
 import {createPlacement,randomStream,climate,grade,woodStems} from './placement.js';
@@ -98,7 +99,7 @@ export function createSoftwareBiome(frame,sky){
   const day=smooth((sy+.18)/.36);
   const daylight=.2+.8*day*Math.sqrt(1-.99*(sky?.solarEclipse??0))+(1-day)*.17*(sky?.moonlight??0);
   const [moonx,moony,moonz]=sky?.moon??[0,-1,0];
-  const moonlight=moony>0?(1-day)*(sky?.moonlight??0):0;
+  const moonlight=moony>0?(1-smooth((sy+.16)/.185))*(sky?.moonlight??0):0;
   const moonRGB=sky?.spectrum?.lunarTint??[1,.97,.91];
   const sunRGB=sky?.spectrum?.solarTint??[1,1,1];
   const polar=smooth(((.32*m[3]+.33*m[4]-m[5])/Math.hypot(.32,.33,1)-.63)/.26);
@@ -219,11 +220,7 @@ export function createSoftwareBiome(frame,sky){
       const inv=1/Math.sqrt(Math.max(.000001,2-2*(moonx*dx+moony*dy+moonz*dz)));
       const nl=Math.max(0,(nx*moonx+moony+nz*moonz)*norm);
       const nh=clamp((nx*(moonx-dx)+moony-dy+nz*(moonz-dz))*norm*inv);
-      const a2=(.012+wind*(.018+.046*smooth((pixel-.03)/2.37)))**2;
-      const masking=.5/Math.max(.001,nl*Math.sqrt(incidence*incidence*(1-a2)+a2)
-        +incidence*Math.sqrt(nl*nl*(1-a2)+a2));
-      const f=.0204+.9796*clamp(1-.5/inv)**5;
-      glitter=230*Math.sqrt(moonTransmission*moonlight*Math.min(1.65,.0026*nl*f*a2*masking/(nh*nh*(a2-1)+1)**2));
+      glitter=65025*moonTransmission*moonlight*waterGlint(nl,incidence,nh,.5/inv,lunarSlope(wind,pixel));
     }
     const bed=noise(u*.71+v*.18+a,v*.53-u*.29)+.5*ripple;
     const shallow=Math.exp(-.32*Math.max(0,depth)/(.62+.38*incidence));
@@ -234,8 +231,8 @@ export function createSoftwareBiome(frame,sky){
     out[1]=(mix(50+shallow*(93+23*bed),125+80*haze,fresnel)+gloss)*daylight;
     out[2]=(mix(67+shallow*(47+17*bed),176+44*haze,fresnel)+gloss)*daylight+4;
     for(let i=0;i<3;i++){
-      const reflected=sparkle*sunRGB[i]*daylight+glitter*moonRGB[i];
-      out[i]=mix(out[i]+reflected,(207+12*i)*daylight,cap);
+      const reflected=out[i]+sparkle*sunRGB[i]*daylight;
+      out[i]=mix(glitter?Math.sqrt(reflected*reflected+glitter*moonRGB[i]):reflected,(207+12*i)*daylight,cap);
     }
     out[3]=y;out[4]=fresnel;out[5]=daylight;
   }

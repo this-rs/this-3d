@@ -1,7 +1,8 @@
 import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DataTexture, DepthTexture, DoubleSide, DynamicDrawUsage, FloatType, Group, HalfFloatType, InstancedBufferGeometry, InstancedInterleavedBuffer,
-  InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
+  Frustum, InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
+import {gameGlintGLSL} from './water-optics.js';
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
 import {meshesOf, wholeOf} from './scene-assets.js';
 import {sorter} from './rays-sheet.js';
@@ -80,7 +81,7 @@ vec4 fxFront(float z) {
 `;
 /** `body` sets `sent`, light and the share of it that is seen, and `adds` where that hides nothing. `veiled` is whether what is before it is over it. */
 const material = (shared, vertexShader, body, {veiled = true, faint = true, uniforms, ...rest}) => new ShaderMaterial({transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader, ...rest, defines: {FX_LATTICE: 1, MISTS: shared.mists, ...(shared.wet ? {WATER: 1} : {}), ...rest.defines}, uniforms: {...shared.uniforms, uOver: {value: [0, 0]}, ...uniforms},
-  fragmentShader: EFFECTS + FRONT + body.replace('void main() {', 'void main() {\n  vec4 sent; bool adds = false;').replace(/\}\s*$/, `${faint ? `  if (sent.a < ${FAINT}) discard;` : ''}
+  fragmentShader: (rest.defines?.FX_WATER_LIGHT ? gameGlintGLSL : '') + EFFECTS + FRONT + body.replace('void main() {', 'void main() {\n  vec4 sent; bool adds = false;').replace(/\}\s*$/, `${faint ? `  if (sent.a < ${FAINT}) discard;` : ''}
   ${veiled ? 'vec4 front = fxFront(gl_FragCoord.z);' : 'const vec4 front = vec4(0., 0., 0., 1.);'}
   gl_FragColor = vec4(front.a * sent.rgb + (adds ? vec3(0.) : front.rgb), 1.);
   #include <tonemapping_fragment>
@@ -272,6 +273,59 @@ function reflectedSky(source) {
   return {zenith, horizon: horizon.multiplyScalar(.25)};
 }
 
+// A large grid can straddle the camera. Clip whole cells from the two
+// water passes without resampling the waves or changing any triangle
+// seen by contacts, the renderer or reflections. PlaneGeometry stores
+// consecutive cells in rows along local X, with Z increasing by row.
+function waterRows(geometry, waves) {
+  const {width, height, widthSegments: n} = geometry.parameters;
+  const crest = waves.reduce((sum, q) => sum + Math.abs(q[2]), 0);
+  const index = geometry.index.setUsage(DynamicDrawUsage), source = index.array.slice();
+  const cuts = new Int32Array(n * 2).fill(-1), clip = new Matrix4(), frustum = new Frustum();
+  return (camera, frame) => {
+    if (!camera) {
+      if (geometry.drawRange.count !== Infinity) {
+        index.array.set(source);
+        index.clearUpdateRanges();
+        index.needsUpdate = true;
+        geometry.setDrawRange(0, Infinity);
+        cuts.fill(-1);
+      }
+      return;
+    }
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(frame);
+    frustum.setFromProjectionMatrix(clip, camera.coordinateSystem, camera.reversedDepth);
+    let changed = false;
+    for (let j = 0; j < n; ++j) {
+      let left = 0, right = n;
+      for (const {normal: {x, y, z}, constant} of frustum.planes) {
+        // Maximum signed distance over this strip's Z and vertical
+        // displacement. Round outwards and allow for vertex precision.
+        const edge = height * ((j + (z > 0 ? 1 : 0)) / n - .5);
+        const limit = constant + z * edge + Math.abs(y) * crest + (width + height + crest) * 1e-6;
+        if (x > 0) left = Math.max(left, Math.floor(n * (.5 - limit / (width * x))));
+        else if (x < 0) right = Math.min(right, Math.ceil(n * (.5 - limit / (width * x))));
+        else if (limit < 0) right = 0;
+        if (left >= right) { left = right = 0; break; }
+      }
+      if (cuts[2 * j] !== left || cuts[2 * j + 1] !== right) changed = true;
+      cuts[2 * j] = left; cuts[2 * j + 1] = right;
+    }
+    if (!changed) return;
+    let count = 0;
+    for (let j = 0; j < n; ++j) {
+      const first = 6 * (j * n + cuts[2 * j]), last = 6 * (j * n + cuts[2 * j + 1]);
+      if (first === last) continue;
+      index.array.set(source.subarray(first, last), count);
+      count += last - first;
+    }
+    geometry.setDrawRange(0, count);
+    index.clearUpdateRanges();
+    if (count) index.addUpdateRange(0, count);
+    index.needsUpdate = true;
+  };
+}
+
 function water(spec, {shared}) {
   const [w, d] = spec.size ?? [20, 20], segments = spec.segments ?? 64, g = new PlaneGeometry(w, d, segments, segments).rotateX(-Math.PI / 2), time = {value: 0}, waves = wavesOf(spec), handle = new Object3D();
   const sky = spec.skyColor === undefined ? shared.sky.zenith : lightOf(spec.skyColor);
@@ -285,7 +339,7 @@ function water(spec, {shared}) {
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
   // Physics may take several steps per frame, with many contacts at each
   // step. Keep a single set of scratch phases separate from the uniforms.
-  let scratch, sampledAt;
+  let scratch, sampledAt, clipRows;
   function advance(target, t) {
     for (let k = 0; k < waves.length; k++) target[k].w = (waves[k][3] + t * rates[k]) % (2 * Math.PI);
   }
@@ -325,9 +379,11 @@ function water(spec, {shared}) {
   const first = new ShaderMaterial({transparent: true, colorWrite: false, vertexShader: vertex, fragmentShader: 'void main() { gl_FragColor = vec4(0.); }', uniforms}), over = drawn(true), alone = drawn(false);
   handle.position.fromArray(spec.position ?? [0, 0, 0]);
   return {handle, first: new Mesh(g, first), mesh: new Mesh(g, over), alone: [new Mesh(g, first), new Mesh(g, alone)], geometries: [g], materials: [first, over, alone],
-    update(t) {
+    update(t, {camera, cullWater}) {
       time.value = t;
       advance(uniforms.uWaves.value, t);
+      if (cullWater && segments >= 32) clipRows ??= waterRows(g, waves);
+      clipRows?.(cullWater ? camera : null, handle.matrixWorld);
     },
     sample(x, z, t) {
       if (t === time.value) return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z);
@@ -572,13 +628,14 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
     },
     // What each emitter asked for and was given; absent when the scene declares no limit.
     ...(shares ? {quota: [...shares.values()].map(({id, requested, granted}) => ({id, requested, granted}))} : {}),
-    update(time, camera) {
+    update(time, camera, options) {
       if (disposed) return;
       moment = time; seen = camera; known();
+      const cullWater = options?.cullWater === true;
       if (camera.parent === null) camera.updateMatrixWorld();
       for (const item of items) {
         item.shows = shown(item.handle);
-        if (item.shows) { item.handle.updateWorldMatrix(true, false); item.update?.(time, {camera, target: item.target}); }
+        if (item.shows) { item.handle.updateWorldMatrix(true, false); item.update?.(time, {camera, target: item.target, cullWater}); }
         for (const mesh of [item.first, item.mesh]) if (mesh) { mesh.visible = item.shows; mesh.matrix.copy(item.handle.matrixWorld); mesh.matrixWorldNeedsUpdate = true; }
       }
       dips = arrange(camera);

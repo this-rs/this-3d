@@ -40,6 +40,7 @@ function orbital(x,y,z,t,u,v,light,rgb,k,weights,amount){
   rgb[k]=mix(rgb[k],mix(r*gain,49*sky+12,air),amount);
   rgb[k+1]=mix(rgb[k+1],mix(g*(gain+.025),128*sky+18,air),amount);
   rgb[k+2]=mix(rgb[k+2],mix(b*(gain+.085)+7,237*sky+33,air),amount);
+  return 1-land;
 }
 
 // For a point on the ocean sphere, solve (R+H-t)^2 + t^2*r2=R^2.
@@ -94,7 +95,7 @@ function surface(h,dx,dz,x,y,z,pitch,u,v,light,out,k){
 
 // Perspective-correct interpolation of RGB and axial depth. With the
 // samples centred on half pixels, shared edges have no uncovered slots.
-function triangle(P,a,b,c,width,height,rgb,depths){
+function triangle(P,a,b,c,width,height,rgb,depths,water){
   const ax=P[a],ay=P[a+1],bx=P[b],by=P[b+1],cx=P[c],cy=P[c+1];
   const left=Math.max(0,Math.ceil(Math.min(ax,bx,cx)-.5));
   const top=Math.max(0,Math.ceil(Math.min(ay,by,cy)-.5));
@@ -115,15 +116,19 @@ function triangle(P,a,b,c,width,height,rgb,depths){
       if(z>=depths[i])continue;
       depths[i]=z;
       for(let j=0;j<3;j++)rgb[3*i+j]=(P[a+3+j]*A+P[b+3+j]*B+P[c+3+j]*C)*z;
+      if(water)water[i]=255*(P[a+6]*A+P[b+6]*B+P[c+6]*C)*z;
     }
   }
 }
 
-export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,basis:m,solar=initialSun,sky},id){
+export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,basis:m,solar=initialSun,sky,lunarSea},id){
   const right=id&1?1:-1,down=id&2?1:-1;
   const ox=m[3]*(R+H),oy=m[4]*(R+H),oz=m[5]*(R+H);
   const pixels=w*h,depths=new Float64Array(pixels).fill(Infinity);
   const rgb=new Uint8ClampedArray(3*pixels),rays=new Float32Array(3*pixels);
+  // Cache only the visible water fraction. A wind or cloud update
+  // can then change the lunar glitter without rebuilding the terrain.
+  const water=lunarSea?.power>0?new Uint8ClampedArray(pixels):null;
   // Parallax for the eye in flight, in the same frame as the rays.
   if(sky?.positionKm){
     const [x,y,z]=sky.positionKm,dy=y-(R+H)*.001,range=Math.hypot(x,dy,z);
@@ -149,7 +154,8 @@ export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,b
       elevation[(j+1)*stride+i+1]=globalHeight(x,y,z,true);
     }
   }
-  const P=mesh?new Float32Array((w+1)*(h+1)*6):null;
+  const record=water?7:6;
+  const P=mesh?new Float32Array((w+1)*(h+1)*record):null;
   const end=mesh?1:0;
   for(let j=0;j<h+end;j++){
     const v=down*(j+offset)/focal;
@@ -162,7 +168,8 @@ export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,b
       if(map===1){
         const p=j*w+i;
         depths[p]=t;
-        orbital(x,y,z,t,u,v,light,rgb,3*p,weights,1);
+        const area=orbital(x,y,z,t,u,v,light,rgb,3*p,weights,1);
+        if(water)water[p]=255*area;
         continue;
       }
       const k=(j+1)*stride+i+1,alt=elevation[k],pitch=t/focal;
@@ -171,22 +178,25 @@ export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,b
       const lift=morph*Math.max(0,alt),near=Math.max(2,t-lift*(1+(H-t)/R));
       if(mesh){
         const scale=t*(1+lift/R)/near;
-        const a=6*(j*(w+1)+i);
+        const a=record*(j*(w+1)+i);
         P[a]=i*scale;P[a+1]=j*scale;P[a+2]=1/near;
         surface(alt,dx,dz,x,y,z,pitch,u,v,light,P,a+3);
+        if(water)P[a+6]=alt<=0?1:0;
       }else{
         const pixel=j*w+i;
         depths[pixel]=near;
         surface(alt,dx,dz,x,y,z,pitch,u,v,light,rgb,3*pixel);
-        if(map)orbital(x,y,z,t,u,v,light,rgb,3*pixel,weights,map);
+        let area=alt<=0?1:0;
+        if(map)area=mix(area,orbital(x,y,z,t,u,v,light,rgb,3*pixel,weights,map),map);
+        if(water)water[pixel]=255*area;
       }
     }
   }
   if(mesh){
     for(let j=0;j<h;j++)for(let i=0;i<w;i++){
-      const a=6*(j*(w+1)+i),b=a+6,c=a+6*(w+1),d=c+6;
-      triangle(P,a,b,d,w,h,rgb,depths);
-      triangle(P,d,c,a,w,h,rgb,depths);
+      const a=record*(j*(w+1)+i),b=a+record,c=a+record*(w+1),d=c+record;
+      triangle(P,a,b,d,w,h,rgb,depths,water);
+      triangle(P,d,c,a,w,h,rgb,depths,water);
     }
   }
   for(let j=0;j<h;j++){
@@ -209,5 +219,5 @@ export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,b
       if(tangent>cloudCeiling)depths[p]=-1;
     }
   }
-  return {rgb,depths,rays,ox,oy,oz};
+  return {rgb,depths,rays,ox,oy,oz,water};
 }

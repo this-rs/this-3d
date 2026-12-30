@@ -84,7 +84,7 @@ export const daylightGLSL=daylightFieldGLSL+lunarGLSL+/* glsl */`
 uniform float dayExposure;
 uniform vec3 moonPositionKm;
 uniform float moonRadius,sunRadius,lunarEclipse;
-vec3 daySky(vec3 ray,float resolvedDisc) {
+vec3 daySky(vec3 ray,float resolvedDisc,float resolvedMoon) {
   float a=clamp(dot(ray,sun),0.,1.);
   float y=max(0.,ray.y);
   float sky=smoothstep(-.188,.255,sun.y);
@@ -98,10 +98,11 @@ vec3 daySky(vec3 ray,float resolvedDisc) {
   // The unresolved solar beam has already been attenuated for a local
   // eclipse. The uncovered part of the resolved Sun keeps its radiance.
   vec3 direct=dayLocalSun()*(16.*resolvedDisc*(1.-dayObscuration));
-  float moon=mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
+  float moon=resolvedMoon*mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
   c+=resolvedDisc*solarCorona(ray,sun,moonDirection,sunRadius,moonRadius,solarEclipse);
   return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon,moonPositionKm,dayLunarTint());
 }
+vec3 daySky(vec3 ray,float resolvedDisc) {return daySky(ray,resolvedDisc,1.);}
 vec3 daySky(vec3 ray) {return daySky(ray,1.);}
 float dayFresnel(float cosine,float normal) {
   float f=1.-clamp(cosine,0.,1.);

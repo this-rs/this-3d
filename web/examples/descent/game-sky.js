@@ -1,7 +1,8 @@
 // The same planetary air mass as the explorer, rendered once for all
 // views, surface reflections and indirect lighting in a play session.
-import {HalfFloatType,Matrix3,Mesh,OrthographicCamera,PlaneGeometry,RepeatWrapping,
-  Scene,ShaderMaterial,Vector2,Vector3,Vector4,WebGLRenderTarget} from 'three';
+import {BackSide,BoxGeometry,Color,CubeCamera,HalfFloatType,LinearMipmapLinearFilter,
+  LinearSRGBColorSpace,Matrix3,Mesh,OrthographicCamera,PlaneGeometry,PMREMGenerator,RepeatWrapping,
+  Scene,ShaderMaterial,Vector2,Vector3,Vector4,WebGLCubeRenderTarget,WebGLRenderTarget} from 'three';
 import {daylightGLSL} from '../../src/daylight.js';
 import {lightSpectrum} from '../../src/light-spectrum.js';
 import {atmosphere,cloudDetail,weatherField,weatherGLSL} from './weather.js';
@@ -16,6 +17,103 @@ vec4 nadirAir(vec3 r){
   return texture2D(nadirSky,vec2(u,v));
 }
 `;
+
+// Only the smoothly varying radiance of the air and ground is indirect
+// light. The sun and moon are direct lights, so the sky probe never has
+// to resolve their discs. Integrate the panorama itself, without capturing
+// and resampling a second, larger cubemap for every change in sunlight.
+const samples=48;
+function skyKernel(roughness){
+  // GGX importance sampling for V=N, restricted to the visible hemisphere.
+  // For a half vector H, dot(N,L) = 2*dot(N,H)^2 - 1. The remaining
+  // cosine weight gives the diffuse irradiance at roughness one.
+  const kernel=new Float32Array(samples*4);
+  const alpha2=roughness**4;
+  let total=0;
+  for(let i=0;i<samples;i++){
+    const t=(i+.5)/(samples*(1+alpha2));
+    const z=2*(1-t)/(1-(1-alpha2)*t)-1;
+    const r=Math.sqrt(1-z*z),angle=i*Math.PI*(3-Math.sqrt(5));
+    kernel.set([r*Math.cos(angle),r*Math.sin(angle),z,z],4*i);
+    total+=z;
+  }
+  for(let i=3;i<kernel.length;i+=4)kernel[i]/=total;
+  return kernel;
+}
+
+const probeFragment=panoramaGLSL+/* glsl */`
+uniform vec3 ground;
+uniform vec4 kernel[${samples}];
+uniform bool sharp;
+varying vec3 direction;
+vec3 environmentAt(vec3 ray){
+  return mix(ground,nadirAir(ray).rgb,smoothstep(-.22,0.,ray.y));
+}
+void main(){
+  vec3 n=normalize(direction);
+  vec3 c=vec3(0.);
+  if(sharp)c=environmentAt(n);
+  else {
+    // Orthonormal frame without a pole at the zenith.
+    float s=n.z<0.?-1.:1.,a=-1./(s+n.z),b=n.x*n.y*a;
+    vec3 u=vec3(1.+s*n.x*n.x*a,s*b,-s*n.x);
+    vec3 v=vec3(b,s+n.y*n.y*a,-n.y);
+    for(int i=0;i<${samples};i++){
+      vec4 k=kernel[i];
+      c+=k.w*environmentAt(k.x*u+k.y*v+k.z*n);
+    }
+  }
+  gl_FragColor=vec4(c,1.);
+}`;
+
+export function createSkyProbe(renderer,panorama){
+  // Keep the six roughness levels of Three's physical materials. A single
+  // target serves the full session, including time seeks and eclipses.
+  const size=128,maxLod=5;
+  const target=new WebGLCubeRenderTarget(size,{depthBuffer:false,generateMipmaps:false,
+    minFilter:LinearMipmapLinearFilter,colorSpace:LinearSRGBColorSpace,
+    ...(renderer.extensions.has('EXT_color_buffer_float')?{type:HalfFloatType}:{})});
+  const kernels=[];
+  for(let lod=0;lod<=maxLod;lod++){
+    target.texture.mipmaps.push({width:size>>lod,height:size>>lod});
+    kernels.push(skyKernel(PMREMGenerator.lodToRoughness(lod,maxLod)));
+  }
+  target.texture.isPMREMTexture=true;
+  target.texture.name='Nadir · sky probe';
+  const camera=new CubeCamera(.1,10,target);
+  const uniforms={nadirSky:{value:panorama},ground:{value:new Color()},
+    kernel:{value:kernels[0]},sharp:{value:true}};
+  const mesh=new Mesh(new BoxGeometry(2,2,2),new ShaderMaterial({
+    uniforms,side:BackSide,depthTest:false,depthWrite:false,toneMapped:false,
+    vertexShader:'varying vec3 direction; void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:probeFragment,
+  }));
+  mesh.frustumCulled=false;
+  return {
+    texture:target.texture,
+    update(ground){
+      uniforms.ground.value.copy(ground);
+      const previous=renderer.getRenderTarget(),face=renderer.getActiveCubeFace();
+      const mip=renderer.getActiveMipmapLevel(),xr=renderer.xr.enabled;
+      try{
+        for(let lod=0;lod<=maxLod;lod++){
+          uniforms.sharp.value=lod===0;
+          uniforms.kernel.value=kernels[lod];
+          camera.activeMipmapLevel=lod;
+          target.viewport.set(0,0,size>>lod,size>>lod);
+          camera.update(renderer,mesh);
+        }
+      }finally{
+        // CubeCamera restores these on success. A failed render must also
+        // leave the game's framebuffer available to the fallback lighting.
+        renderer.xr.enabled=xr;
+        if(renderer.getRenderTarget()!==previous)renderer.setRenderTarget(previous,face,mip);
+        target.viewport.set(0,0,size,size);
+      }
+    },
+    dispose(){mesh.material.dispose();mesh.geometry.dispose();target.dispose();},
+  };
+}
 
 const panorama=daylightGLSL+'float sat(float v){return clamp(v,0.,1.);}\n'+weatherGLSL+/* glsl */`
 varying vec2 chart;
@@ -64,7 +162,7 @@ export function createGameSky(renderer,basis){
   sheet.frustumCulled=false;
   world.add(sheet);
   const beam=new Vector3();
-  let stamp,transmission=1;
+  let stamp,transmission=1,requested=height;
   function update(sky,seconds){
     const time=41200+seconds;
     const sun=u.sun.value;
@@ -75,6 +173,10 @@ export function createGameSky(renderer,basis){
       Math.abs(u.solarEclipse.value-sky.solarEclipse)<.018&&
       Math.abs(u.moonlight.value-sky.moonlight)<.05)return false;
     stamp=undefined;
+    if(requested!==target.height){
+      target.setSize(4*requested,requested);
+      u.cloudPixelAngle.value=Math.PI/(2*requested);
+    }
     sun.fromArray(sky.sun);
     u.moonDirection.value.fromArray(sky.moon);
     u.moonlight.value=sky.moonlight;
@@ -91,7 +193,16 @@ export function createGameSky(renderer,basis){
     }finally{renderer.setRenderTarget(previous);}
     return true;
   }
-  return {update,density:cloudDensity,texture:target.texture,get transmission(){return transmission;},dispose(){
+  function setHeight(pixels){
+    if(!Number.isFinite(pixels)||pixels<1)throw new RangeError('invalid sky height');
+    requested=Math.min(height,Math.floor(pixels));
+    // A larger capture needs a sharper sky now. Reuse it until the next
+    // cloud update when restoring the smaller live view.
+    if(requested<=target.height)return false;
+    stamp=undefined;
+    return true;
+  }
+  return {update,setHeight,density:cloudDensity,texture:target.texture,get transmission(){return transmission;},dispose(){
     sheet.geometry.dispose();sheet.material.dispose();weather.dispose();cloudDensity.dispose();target.dispose();
   }};
 }

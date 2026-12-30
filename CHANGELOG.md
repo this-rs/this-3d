@@ -12,6 +12,13 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- [Multi-scale generation](docs/generation-web.md) from `@this-rs/3d/generation`.
+  Build the WebAssembly module with `bash wasm/build.sh --generation`. A worker
+  can resolve discrete questions, check a terrain tile, select its projected
+  detail and place trees against measured root shapes.
+- The Nadir game adapter shares sky, materials, vegetation and the planetary
+  survey. The lunar reflection follows the water from ground level to orbit.
+
 - [Nadir](web/examples/descent/README.md) shows 8,834 HYG stars and seven
   moving planets, with a telescope and calm, swell and storm settings at sea.
   `celestial`, `night-sky` and `light-spectrum` expose the [astronomy

@@ -2,6 +2,7 @@ import {districtSite} from './district-site.js';
 import {sunMapGLSL} from './sun-map.js';
 import {surfaceMaterials as surfaces} from '../../src/material-impact.js';
 import {orbitalWaterGLSL} from './orbital-water.js';
+import {moonGlitterGLSL} from './water-moon.js';
 import {transmissionGLSL} from './transmission.js';
 import {lakeSurface,lakeOptics,windHeightBound} from './wake-surface.js';
 import {causticLight} from './caustics.js';
@@ -567,24 +568,11 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
 ${lakeOptics}
 // The local water and orbital pass share one slope integration. Compute
 // it before branching on the shoreline so a dry lane has valid gradients.
-vec2 seaState=vec2(1.,0.);
+vec3 seaState=vec3(1.,0.,0.);
 float integratedSea=0.;
+vec3 lunarSea=vec3(0.);
 uniform float moonTransmission;
-// The resolved disc lives in the mirror. Integrate the unresolved
-// glitter path over the slopes inside the pixel using a GGX distribution
-// with Smith masking. At low elevations the half-vector naturally makes
-// a long, narrow trail towards the eye.
-float moonGlitter(vec3 n,vec3 ray,float facing,float roughness){
-  float nl=max(0.,dot(n,moonDirection));
-  vec3 halfVector=moonDirection-ray;
-  halfVector*=inversesqrt(max(.000001,dot(halfVector,halfVector)));
-  float nh=sat(dot(n,halfVector)),a2=roughness*roughness;
-  float d=nh*nh*(a2-1.)+1.;
-  float masking=.5/max(.001,nl*sqrt(facing*facing*(1.-a2)+a2)
-                              +facing*sqrt(nl*nl*(1.-a2)+a2));
-  float f=dayFresnel(dot(halfVector,moonDirection),.0204);
-  return smoothstep(0.,.04,facing)*min(1.65,.0026*nl*f*a2*masking/(d*d));
-}
+${moonGlitterGLSL}
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
 #endif
@@ -704,7 +692,9 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   // Both the edge of the mirror and its altitude blend use the same
   // reflected sky. Keep the two mixes in order and sample the sky once.
   vec3 sky=vec3(0.);
-  if(tap.a>0.||planar<1.)sky=daySky(r,1.-integratedSea);
+  // Fade both discs as the slope distribution takes over. The fallback
+  // sky must also respect clouds along the incoming lunar path.
+  if(tap.a>0.||planar<1.)sky=daySky(r,1.-integratedSea,(1.-integratedSea)*moonTransmission);
   vec3 bank=tap.rgb+sky*tap.a;
   reflection=planar==1.?bank:mix(sky,bank,planar);
   // Neighbouring lanes on the bank may not enter inlet(). Using
@@ -745,12 +735,14 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   // including the solar disc that was removed from the sky sample.
   glint=mix(glint,.33*seaState.y,integratedSea);
   c+=dayBeam*glint*vis.r;
-  if(moonlight>0. && moonDirection.y>0.){
+  vec3 lunarPath=vec3(0.);
+  if(integratedSea<1.&&moonlight>0.&&moonDirection.y>0.){
     float wind=oceanParams.x>0.?oceanParams.w:1.;
     float span=sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1])));
-    float rough=.012+wind*(.018+.046*smoothstep(.03,2.4,span))+.042*broken;
-    c+=dayLunarTint()*(moonlight*moonTransmission*vis.g*moonGlitter(n,ray,facing,rough));
+    float rough=lunarSlope(wind,span,broken);
+    lunarPath=dayLunarTint()*(moonlight*moonTransmission*vis.g*waterGlint(n,ray,moonDirection,facing,rough));
   }
+  c+=mix(lunarPath,lunarSea,integratedSea);
   // Only short, fast, shallow flows can whiten along the sand.
   float foam=0.;
   #if defined(LITTORAL) && !defined(WIND_ONLY)
@@ -834,7 +826,15 @@ void main(){
       ray=normalize(mix(ray,beam,world));
     #endif
     integratedSea=smoothstep(1300.,5400.,clearance);
-    if(integratedSea>0.)seaState=orbitalGlitter(planetBasis*up,planetBasis*(sun-ray),seconds);
+    if(integratedSea>0.){
+      // The local column follows the ray to the Moon. Once above the
+      // weather, the same unresolved column covers both legs at the
+      // specular point. The outgoing leg is applied by the sky pass.
+      float beam=mix(moonTransmission,layer.a,smoothstep(3100.,10800.,clearance));
+      bool moonlit=beam*lunarPower>0.&&dot(up,sun)<.025&&dot(up,moonPositionKm)>6371.;
+      seaState=orbitalGlitter(planetBasis*up,planetBasis*(sun-ray),seconds,moonlit);
+      if(moonlit)lunarSea=broadMoon(up,ray,.012+seaWind*seaState.z)*beam;
+    }
   #endif
   #if !defined(GLOBE) && !defined(REGIONAL)
   if(overhead<1.) {
@@ -994,6 +994,12 @@ void main(){
     vec3 beamColour=daySolar(light)/vec3(2.2,1.81,1.42);
     vec3 tint=sqrt(.51*beamColour+.49*dayFill(light));
     orbital*=mix(vec3(.028,.05,.106),tint*vec3(1.,.997,.974),lit);
+    // The Moon has its own terminator. Combine radiances before
+    // encoding the display, never painting over the land fraction.
+    if(lunarSea.r>.000001&&landArea<1.){
+      float water=(1.-landArea)*(1.-sat(airMass*1.13));
+      orbital=dayDisplay(sRGBTransferEOTF(vec4(orbital,1.)).rgb+water*lunarSea);
+    }
     float opacity=1.-layer.a;
     vec3 cloudColour=dayDisplay(layer.rgb/max(opacity,.0001));
     orbital=mix(orbital,cloudColour,opacity*(1.-.78*airMass));

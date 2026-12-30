@@ -1,4 +1,4 @@
-import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
+import type {AnimationClip, Camera, DirectionalLightShadow, Mesh, Object3D, Scene, Vector3} from 'three';
 import type {AssetCatalog} from './asset-catalog.js';
 import type {SceneAssetOptions} from './scene-schema.js';
 import type {SceneEffects} from './scene-effects.js';
@@ -19,6 +19,8 @@ export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;
   /** Select geometry from the current camera and drawing buffer size in pixels. Returns true if any batch changed. Mounts call this before drawing. */
   updateInstanceLod(width:number,height:number,observer?:import('./three.js').ObserverLod):boolean;
+  /** Host-owned curved primitive detail for an external camera. Dispose before the scene to restore its original geometry. */
+  createPrimitiveLod():{update(camera:Camera,width:number,height:number,shadow?:DirectionalLightShadow):boolean;dispose():void};
   /** Update one opt-in root box from the exact authored world's committed collider sample. */
   syncCommittedBox(world: Awaited<ReturnType<typeof createWorld>>,id:string,expectedTick?:number):WorldBoxGeometry;
   /** Atmosphere applied to the scene. skyMesh draws a sky that is not of one colour, behind everything and from wherever the camera is. */

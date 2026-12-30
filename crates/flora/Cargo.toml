@@ -6,6 +6,7 @@ description = "Trees that grow, from their roots to the veins of a leaf: shoots 
 publish = false
 
 [dependencies]
+this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "46551c3c7768ef4cabefac72b1bc27a21f130500" }
 glam = "0.33"
 miniz_oxide = { version = "0.8", optional = true }
 

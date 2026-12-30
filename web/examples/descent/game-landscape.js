@@ -1,23 +1,52 @@
 // A distant ring for authored stages. Sample the planet in the same
 // east/up/south chart as the observer. The landscape never enters ray queries,
 // the physics world or the local shadow map.
-import {BufferAttribute,BufferGeometry,Float32BufferAttribute,Group,Mesh,ShaderMaterial,Vector3,Vector4} from 'three';
+import {BufferAttribute,BufferGeometry,Group,Mesh,ShaderMaterial,Vector3,Vector4} from 'three';
 import {worldFrame} from './world.js';
+import {gameGlintGLSL} from '../../src/water-optics.js';
 import {oceanGLSL,oceanSpectrum} from '../../src/ocean.js';
 import {grid} from './site.js';
 import {groundForm,groundMix} from './ground-form.js';
 import {createMeadow} from './meadow.js';
 import {growingSun,plantLight} from './plant-light.js';
-import {gameForest} from './game-forest.js';
+import {bakeGameForest,gameForest} from './game-forest.js';
+import {landscapeDetail,ringLevels} from './game-detail.js';
 import {buildRings,smooth,stride} from '../../presentation/planet-rings.js';
 import {surfaceDetailGLSL} from '../../presentation/surface-detail.js';
 
+// A single terrain classification from the player's feet to the horizon.
+// Tiled games supply their own local elevation relative to the landing site.
+// Keep the original slope colours for levels with an authored, fixed sky.
+export function gameGround(sky){
+  const site=sky?worldFrame(sky.latitude,sky.longitude):null;
+  const datum=site?Math.max(0,site.height(0,0)):0;
+  if(site)site.home=false; // the trail belongs to the explorer, not the authored level
+  return (positions,normals)=>{
+    const colours=new Uint8Array(normals.length);
+    for(let i=0;i<normals.length;i+=3){
+      const up=normals[i+1];
+      if(site){
+        const {rock,earth,sand,grass,snow}=groundMix(site,positions[i],positions[i+2],datum+positions[i+1],up);
+        colours[i]=128*rock+104*earth+176*sand+92*grass+225*snow;
+        colours[i+1]=122*rock+78*earth+152*sand+128*grass+230*snow;
+        colours[i+2]=112*rock+52*earth+111*sand+70*grass+240*snow;
+      }else{
+        const k=smooth((.86-up)/.22);
+        colours[i]=92+36*k;
+        colours[i+1]=128-6*k;
+        colours[i+2]=70+42*k;
+      }
+    }
+    return colours;
+  };
+}
+
 // This is the explorer's mesh producer. Keep the annuli and leave the
 // central patch to the authored level or the live WASM terrain tiles.
-export function distantRelief(site,extent,sea=false,stage=false){
+export function distantRelief(site,extent,sea=false,stage=false,half=grid.half){
   const guard=Math.max(16,extent),base=Math.max(0,site.height(0,0));
-  const minStep=2*guard/grid.half,levels=Math.max(1,Math.ceil(Math.log2(62000/guard)));
-  const {vertices,annuli,centers,coreLength}=buildRings({...grid,levels,minStep,height:site.height,
+  const minStep=2*guard/half,levels=ringLevels(guard);
+  const {vertices,annuli,centers,coreLength}=buildRings({...grid,half,levels,minStep,height:site.height,
     reuseKnots:true,relief:groundForm(site)});
   const count=vertices.length/stride;
   const coordinates=new Float32Array(count*3),normals=new Float32Array(count*3);
@@ -37,10 +66,10 @@ export function distantRelief(site,extent,sea=false,stage=false){
       .144*rock+.069*earth+.18*sand+.055*grass+.89*snow],3*i);
   }
   const geometry=new BufferGeometry();
-  geometry.setAttribute('position',new Float32BufferAttribute(coordinates,3));
-  geometry.setAttribute('normal',new Float32BufferAttribute(normals,3));
-  geometry.setAttribute('altitude',new Float32BufferAttribute(elevations,1));
-  geometry.setAttribute('tint',new Float32BufferAttribute(pigments,3));
+  geometry.setAttribute('position',new BufferAttribute(coordinates,3));
+  geometry.setAttribute('normal',new BufferAttribute(normals,3));
+  geometry.setAttribute('altitude',new BufferAttribute(elevations,1));
+  geometry.setAttribute('tint',new BufferAttribute(pigments,3));
   // A finite stage may have a rectangular or irregular edge. Continue
   // the first ring underneath it, without filling a tiled world or lake.
   if(stage){
@@ -67,9 +96,10 @@ void main(){
 
 const fragmentShader=/* glsl */`
 uniform highp sampler3D grainField;
-uniform vec3 beam,source;
+uniform vec3 beam,source,waterBeam;
 uniform float diffuse,seconds;
 ${oceanGLSL}
+${gameGlintGLSL}
 varying vec3 site,slope,pigment;
 varying float height;
 void main(){
@@ -84,7 +114,8 @@ void main(){
     // The fjord and the outer ocean carry the same wave packets. Once
     // individual facets are subpixel, the unresolved slopes still broaden
     // the reflection. The far bank occludes the sky at grazing incidence.
-    vec2 tilt=oceanWave(site.xz,pixel.span).xy;
+    vec4 waves=oceanWave(site.xz,pixel.span);
+    vec2 tilt=waves.xy;
     vec3 waterNormal=normalize(vec3(tilt.x,1.,tilt.y));
     vec3 r=reflect(ray,waterNormal);
     float incidence=clamp(dot(-ray,waterNormal),0.,1.);
@@ -92,7 +123,9 @@ void main(){
     float visibleSky=smoothstep(-.075,.23,r.y);
     vec3 reflected=mix(vec3(.042,.083,.1)*diffuse,nadirAir(r).rgb,visibleSky);
     c=mix(vec3(.009,.058,.068)*diffuse,reflected,f);
-    c+=beam*pow(max(0.,dot(r,source)),480.)*.32;
+    float rough=.009+oceanParams.w*(.039+.064*smoothstep(.02,.75,pixel.span))
+                +.024*smoothstep(.07,.235,waves.w);
+    c+=waterBeam*gameGlint(waterNormal,-ray,source,incidence,rough);
     c=mix(horizon,c,exp(-range*.000093));
   }else{
     // Terrain colour depends on elevation, exposure and slope. Texture
@@ -111,22 +144,45 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function gameLandscape({latitude,longitude,extent,center,sea,stage},air,panorama){
+// Render-independent reply for an in-process build or a transferable
+// worker message. The same buffers survive graphics-context restoration.
+export function bakeLandscape({latitude,longitude,extent,sea,stage,quality},solver){
   if(extent>=30000)return null;
   const site=worldFrame(latitude,longitude);
+  const detail=solver?landscapeDetail(solver,{extent,stage,sea,quality,seed:site.seed}):null;
+  const geometry=distantRelief(site,extent,sea,stage,detail?.half);
+  const forest=sea?null:bakeGameForest(site,geometry,extent,solver,detail);
+  const attributes=Object.entries(geometry.attributes).map(([name,{array,itemSize}])=>({name,array,itemSize}));
+  return {attributes,index:geometry.index.array,detail,forest};
+}
+
+export function landscapeTransfers(baked){
+  if(!baked)return [];
+  const buffers=[baked.index.buffer,...baked.attributes.map(a=>a.array.buffer)];
+  for(const batch of baked.forest?.batches??[])buffers.push(batch.matrices.buffer,batch.colours.buffer);
+  return buffers;
+}
+
+export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,options.solver)){
+  if(!baked)return null;
+  const {center,sea}=options,{detail,attributes,index}=baked;
+  const geometry=new BufferGeometry();
+  for(const {name,array,itemSize} of attributes)geometry.setAttribute(name,new BufferAttribute(array,itemSize));
+  geometry.setIndex(new BufferAttribute(index,1));
   const u={nadirSky:{value:air.texture},grainField:{value:air.density},beam:{value:new Vector3()},
-    source:{value:new Vector3()},diffuse:{value:1},seconds:{value:0},
+    source:{value:new Vector3()},waterBeam:{value:new Vector3()},diffuse:{value:1},seconds:{value:0},
     oceanParams:{value:new Vector4(...oceanSpectrum(sea||'calm').params)}};
-  const mesh=new Mesh(distantRelief(site,extent,sea,stage),
+  const mesh=new Mesh(geometry,
     new ShaderMaterial({vertexShader,fragmentShader:surfaceDetailGLSL+panorama+fragmentShader,uniforms:u,fog:false}));
-  const forest=sea?null:gameForest(site,mesh.geometry,extent);
+  const forest=baked.forest?gameForest(baked.forest):null;
   if(forest)mesh.add(forest.group);
   mesh.name='Nadir · horizon';
   mesh.position.fromArray(center);
   mesh.raycast=()=>{};
-  return {mesh,animate(seconds){u.seconds.value=seconds;},update(direction,colour,direct,diffuse){
+  return {mesh,detail,stand:baked.forest?.stand,animate(seconds){u.seconds.value=seconds;},update(direction,colour,direct,diffuse,water=direct){
     u.source.value.fromArray(direction);
     u.beam.value.set(colour.r,colour.g,colour.b).multiplyScalar(1.47*direct);
+    u.waterBeam.value.set(colour.r,colour.g,colour.b).multiplyScalar(6*water);
     u.diffuse.value=diffuse;
   },dispose(){
     forest?.dispose();

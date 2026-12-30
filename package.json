@@ -454,6 +454,10 @@
       "types": "./web/src/terrain.d.ts",
       "import": "./web/src/terrain.js"
     },
+    "./generation": {
+      "types": "./web/src/generation.d.ts",
+      "import": "./web/src/generation.js"
+    },
     "./optics": {
       "types": "./web/src/optics.d.ts",
       "import": "./web/src/optics.js"

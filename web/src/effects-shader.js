@@ -81,22 +81,6 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     return vec2(dot(slope, x), dot(slope, z));
   }
 
-  // Unresolved glitter over the moving facets. GGX and height-correlated
-  // Smith visibility keep the long trail in the direction of the source.
-  vec3 fxWaterGlint(vec3 n, vec3 view, float nv, float alpha) {
-    float nl = dot(n, uWaterDirection);
-    if (uWaterDirection.y <= 0. || nl <= 0. || nv <= 0.) return vec3(0.);
-    vec3 h = uWaterDirection + view;
-    h *= inversesqrt(max(1e-8, dot(h, h)));
-    float nh = clamp(dot(n, h), 0., 1.), a2 = alpha * alpha;
-    float d = nh * nh * (a2 - 1.) + 1.;
-    float g = .5 / max(.001, nl * sqrt(nv * nv * (1. - a2) + a2)
-                              + nv * sqrt(nl * nl * (1. - a2) + a2));
-    float f = .0204 + .9796 * pow(1. - clamp(dot(view, h), 0., 1.), 5.);
-    float sparkle = min(1.6, .0037 * nl * f * a2 * g / (d * d));
-    return uWaterLight.rgb * (sparkle * smoothstep(0., .04, nv));
-  }
-
   vec4 fxLitSea(FxSea s, vec3 normal, vec3 view, float high) {
     vec2 p = vWaterField.xy;
     mat2 pixel = mat2(dFdx(p), dFdy(p));
@@ -128,7 +112,8 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     vec3 body = mix(s.deep, s.color, through) * uWaterLight.w;
     vec3 ray = reflect(-view, n);
     float rough = .009 + wind * (.039 + .064 * smoothstep(.02, .75, span)) + .024 * crest;
-    vec3 light = mix(body, fxWaterSky(s, ray), f) + fxWaterGlint(n, view, nv, rough);
+    vec3 light = mix(body, fxWaterSky(s, ray), f)
+      + uWaterLight.rgb * gameGlint(n, view, uWaterDirection, nv, rough);
     float opacity = mix(s.opacity * (1. - .6 * through.g), 1., f);
     if (crest * s.foam > 0.) {
       // Air entrainment follows compressed high crests, with bright

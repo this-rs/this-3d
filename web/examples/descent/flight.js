@@ -37,6 +37,7 @@ import {globalSun,projectSun,solarAtTime,solarTime} from '../../src/solar-positi
 import {lunarSky} from '../../src/lunar-sky.js';
 import {createNightSky} from '../../src/night-sky.js';
 import {lightSpectrum} from '../../src/light-spectrum.js';
+import {moonAtSea,waterMoon} from './water-moon.js';
 import {sunMask} from './sun.js';
 import {createForest,moundsOf} from './forest.js';
 import {barkTexture,leafTexture} from './wood.js';
@@ -498,6 +499,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
 // site has been successfully built. Only the player commits the swap.
 async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaState,trackSet){
   const astronomy=lunarSky(instant.day,instant.hour,origin.basis,solar);
+  const lunarSea=waterMoon(instant.day,instant.hour,solar,seaState);
   const {tide}=astronomy;
   const sun=sunlight(origin,solar);
   let slice=performance.now();
@@ -670,6 +672,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     bathymetry:{value:bathymetry},waterSpans:{value:waterSpans},
     oceanParams:{value:new THREE.Vector4(...(oceanField?.params??[0,0,0,0]))},
     oceanLevel:{value:0},oceanDatum:{value:0},mirrorEye:{value:false},moonTransmission:{value:1},
+    lunarPower:{value:lunarSea.power},seaWind:{value:lunarSea.wind},moonAtSea:{value:moonAtSea},
     actor:{value:new THREE.Vector4()},
     inspectWaves:{value:false},inspectRipples:{value:false},wakeSurface:{value:surface},wakeChart:{value:new THREE.Vector3()},rainSurface:{value:new THREE.Vector2()},
     ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},

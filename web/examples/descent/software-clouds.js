@@ -374,5 +374,30 @@ export function createCloudField(){
       }
     }
   }
-  return {trace,setTime};
+  // The same transported facets as orbital-water.js. Reuse the weather
+  // samples and their mip chain instead of building another noise field.
+  const gust=new Float64Array(4),air=new Float64Array(4);
+  function waterSlope(x,y,z,metres,clock){
+    const dot=3.9*x+.7*y-1.8*z;
+    const u=3.9-dot*x,v=.7-dot*y,w=-1.8-dot*z;
+    const a=R*x-clock*u,b=R*y-clock*v,c=R*z-clock*w;
+    const X=.36*a-.8*b+.48*c,Y=.48*a+.6*b+.64*c,Z=-.8*a+.6*c;
+    let exposure=0;
+    if(metres<3900){
+      field(weather,X/91270,Y/58830,Z/36670,air);
+      exposure=(air[1]+.57*air[3])*(1-smooth((metres-600)/3300));
+      if(metres<640){
+        const i=X+1270*air[1]+.26*clock*(.36*u-.8*v+.48*w);
+        const j=Y+1270*air[2]+.26*clock*(.48*u+.6*v+.64*w);
+        const k=Z+1270*air[3]+.26*clock*(-.8*u+.6*w);
+        field(weather,(.36*i-.8*j+.48*k)/8230,(.48*i+.6*j+.64*k)/5480,(-.8*i+.6*k)/3640,gust);
+        exposure+=(.71*gust[0]-.52*gust[1]+1.15*gust[2]-.87*gust[3])*(1-smooth((metres-110)/530));
+      }
+    }
+    const i=X+334800,j=Y-105300,k=Z+72800;
+    coarseFront((.36*i-.8*j+.48*k)/9631000,(.48*i+.6*j+.64*k)/4130000,(-.8*i+.6*k)/5710000,metres*.3,gust);
+    const drift=exposure+1.65*gust[2]-1.15*gust[3];
+    return Math.sqrt(.003+.00512*Math.min(3.8,Math.max(.35,1.38+1.48*drift)));
+  }
+  return {trace,setTime,waterSlope};
 }
