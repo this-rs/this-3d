@@ -715,12 +715,17 @@ impl Rock {
     }
     /// The surface of the lake above this point, if there is one.
     pub fn water(&self, x: f32, z: f32) -> Option<f32> {
+        self.lake_near(x, z, self.bottom(x, z), 0.0)
+    }
+
+    // A positive margin includes the dry side of the bank for blending
+    // the visual relief only. It never extends the water itself.
+    fn lake_near(&self, x: f32, z: f32, floor: f32, margin: f32) -> Option<f32> {
         let c = self.cave.corner();
         let (i, j) = (
             ((x - c[0]) / self.cave.cell).floor() as isize,
             ((z - c[1]) / self.cave.cell).floor() as isize,
         );
-        let s = self.bottom(x, z);
         // (The shore wavers: the neighbouring cells are read too.)
         [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
             .iter()
@@ -731,7 +736,8 @@ impl Rock {
                         high: h,
                         lake: true,
                         ..
-                    } => Some(h - LAKE.1).filter(|y| s < *y && s > *y - LAKE.0 - 0.1),
+                    } => Some(h - LAKE.1)
+                        .filter(|y| floor < *y + margin && floor > *y - LAKE.0 - 0.1),
                     _ => None,
                 },
             )
@@ -957,15 +963,17 @@ impl Rock {
                 ((q.x - c[0]) * (q.x - c[0]) + (q.z - c[1]) * (q.z - c[1])).sqrt() / (c[2] * 2.1)
             })
             .fold(3.0, f32::min);
-        // (The floor keeps a third of it: breakdown and sediment are not a
-        // slab, even where one walks. It only ever draws back, so footing
-        // is untouched. Under the lake it keeps none: the bed and the shore
-        // are the water's own structure, and drawing the rock back there
-        // moved the shoreline the sheet was laid on.)
-        let drowned = self.water(q.x, q.z).is_some_and(|y| q.y < y + 0.25);
+        // On the bank, fade all dry relief down to the physical shoreline.
+        // Leave the first 25 cm of air clear for the mesh samples, then
+        // restore the wall detail. The bed has its own depth mask below.
+        let lake = self.lake_near(q.x, q.z, here.floor, LAKE.1);
+        let dry = lake.map_or(1.0, |y| {
+            smoothstep(0.0, LAKE.1, here.floor - y).max(smoothstep(0.25, 0.5, q.y - y))
+        });
         let high = smoothstep(0.02, 0.5, q.y - here.floor)
             .max(smoothstep(0.28, 0.5, 1.0 - here.straight))
-            .max(if drowned { 0.0 } else { 0.35 })
+            .max(0.35)
+            * dry
             * (0.12 + 0.88 * smoothstep(1.05, 1.5, flowed));
         // (A bridge is thin: the rock hardly draws back there, or it would have holes.)
         let bridge = self
@@ -1027,10 +1035,12 @@ impl Rock {
         let ground = ((self.ground.sample(f64::from(q.x), f64::from(q.z)) - lo) / (hi - lo)) as f32;
         let upright = smoothstep(0.5, 0.85, here.straight);
         let floor_w = upright * (1.0 - smoothstep(0.02, 0.6, q.y - here.floor));
-        let bed_w = self
-            .water(q.x, q.z)
-            .map_or(0.0, |y| upright * smoothstep(0.0, 0.5, y - q.y));
-        v + ground * (0.34 * floor_w + 0.4 * bed_w)
+        // Cap the sample depth at the physical bed. A sample just below
+        // dry ground must not bring the underwater displacement ashore.
+        let bed_w = lake.map_or(0.0, |y| {
+            upright * smoothstep(0.0, 0.5, y - q.y.max(here.floor))
+        });
+        v + ground * (0.34 * floor_w * dry + 0.4 * bed_w)
             + high
                 * (0.16 * (0.5 + face * (0.35 + 0.65 * smoothstep(0.0, 0.15, crack)))
                 + 0.06 * (0.5 + small)
@@ -1044,7 +1054,7 @@ impl Rock {
                 + 0.12 * cups(q, g ^ 0x2F)
                 + 0.05 * cups(q * 2.7, g ^ 0x32)
                 + 0.03 * (1.0 + noise(q * 2.1, g ^ 0x22)))
-            + 0.012 * (1.0 + noise(q * 1.3, g ^ 0x23))
+            + dry * 0.012 * (1.0 + noise(q * 1.3, g ^ 0x23))
     }
     /// Where the open is: the normal of the rock. `fine`: of the one that is seen from near.
     pub fn normal(&self, q: Vec3, e: f32, fine: bool) -> Vec3 {
@@ -1722,6 +1732,37 @@ mod tests {
     ];
     fn in_relief(seed: u32, step: f64) -> Cave {
         Cave::read(&json!({"id": "g", "rows": RELIEF_PLAN, "levels": RELIEF_LEVELS, "step": step, "seed": seed})).unwrap()
+    }
+
+    #[test]
+    fn the_near_rock_keeps_the_shoreline_but_models_the_lake_bed() {
+        let r = Rock::new(&in_relief(1, 2.0));
+        let [x, z] = r.cave.middle(6, 2);
+        // Probe the same bank at every mesh pitch. The rock must match
+        // the physical field at water level, even on a sloping bank.
+        for mesh in [0.10, 0.13, 0.16] {
+            let (mut bed, mut shore, mut dry) = (0, 0, 0);
+            for i in -80..=80 {
+                let x = x + r.cave.cell * i as f32 / 40.0;
+                let here = r.here(x, z);
+                let displacement = |y| {
+                    let q = Vec3::new(x, y, z);
+                    let v = r.clearance(q);
+                    r.fine_at(q, v, &here, mesh) - v
+                };
+                if let Some(y) = r.water(x, z) {
+                    assert_eq!(displacement(y), 0.0, "x={x}, pitch {mesh}");
+                    if y - here.floor < 0.1 {
+                        shore += 1;
+                    } else if displacement(here.floor) > 0.01 {
+                        bed += 1;
+                    }
+                } else if displacement(here.floor) > 0.01 {
+                    dry += 1;
+                }
+            }
+            assert!(bed > 0 && shore > 0 && dry > 0, "{bed} {shore} {dry}");
+        }
     }
 
     /// On many seeds: the rock lets through all that the relief calls sure, and nothing of what it calls impossible.
