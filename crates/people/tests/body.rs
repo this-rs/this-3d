@@ -468,6 +468,45 @@ fn sporty() -> &'static (Design, Person) {
 
 #[test]
 fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
+    // A flat span looks plausible on a shallow fold. Stretch the actual
+    // pattern across a 20 mm hollow so a top that bridges it cannot pass.
+    use glam::Vec3;
+    use this_3d_people::{close, frame::Follows, person::Mesh};
+    let patch = Mesh {
+        places: vec![
+            Vec3::new(-0.04, 1.235, 0.110),
+            Vec3::new(0.04, 1.235, 0.110),
+            Vec3::new(0.04, 1.265, 0.110),
+            Vec3::new(-0.04, 1.265, 0.110),
+            Vec3::new(0.0, 1.250, 0.090),
+        ],
+        normals: vec![Vec3::Z; 5],
+        indices: vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
+        ..Default::default()
+    };
+    let fitted = close::put(
+        close::Piece::Top { under: 1.18 },
+        Vec3::ONE,
+        &close::On {
+            skin: &patch,
+            follows: &[Follows::of(vec![(0, 1.0)]); 5],
+            mean: &patch.places,
+            fat: 0.005,
+            over: None,
+            side: 32,
+            seed: 31,
+        },
+        |_, _, _, _| 1.0,
+    );
+    let centre = fitted
+        .mesh
+        .places
+        .iter()
+        .find(|p| p.x.abs() < 1e-5)
+        .expect("top covers the centre");
+    let gap = centre.z - patch.places[4].z;
+    assert!((0.002..0.010).contains(&gap), "centre gap {gap} m");
+
     let (d, p) = sporty();
     let body = p.body.as_ref().unwrap();
     let skin = &body.skin.0;
