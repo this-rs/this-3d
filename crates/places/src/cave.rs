@@ -868,10 +868,13 @@ impl Rock {
             .fold(3.0, f32::min);
         // (The floor keeps a third of it: breakdown and sediment are not a
         // slab, even where one walks. It only ever draws back, so footing
-        // is untouched.)
+        // is untouched. Under the lake it keeps none: the bed and the shore
+        // are the water's own structure, and drawing the rock back there
+        // moved the shoreline the sheet was laid on.)
+        let drowned = self.water(q.x, q.z).is_some_and(|y| q.y < y + 0.25);
         let high = smoothstep(0.02, 0.5, q.y - here.floor)
             .max(smoothstep(0.28, 0.5, 1.0 - here.straight))
-            .max(0.35)
+            .max(if drowned { 0.0 } else { 0.35 })
             * (0.12 + 0.88 * smoothstep(1.05, 1.5, flowed));
         // (A bridge is thin: the rock hardly draws back there, or it would have holes.)
         let bridge = self

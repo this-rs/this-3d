@@ -322,7 +322,7 @@ pub fn quarry(stone: usize, face: Face, seed: u32, side: usize, metres: f32) -> 
                         + 0.01 * cup
                         - 0.006 * crack
                         - 0.009 * shell(0.35)
-                        + 3.0 * grit
+                        + 8.0 * grit
                 }
                 Face::Dressed => {
                     // Strokes lie side by side in bands, each band with its own slant; the hand is never twice the same.
@@ -410,6 +410,11 @@ pub fn quarry(stone: usize, face: Face, seed: u32, side: usize, metres: f32) -> 
                 };
                 colour *= 1.0 + kind.beds * bed + 0.085 * mottled + kind.speckle * tone
                     - 0.05 * (1.0 - edge);
+                if face == Face::Broken {
+                    // Broken rock is read by its grains: each stands in its
+                    // own tone, its boundary dark, or the wall is marbling.
+                    colour *= 1.0 + 0.07 * (2.0 * own - 1.0) - 0.06 * (1.0 - edge);
+                }
                 colour = colour.lerp(colour * 1.12 + 0.05, shells[at] * 0.75);
                 // Smoke and water leave what they carry where air stands still, and in patches; what stands out is washed.
                 let dirty = (if face == Face::Broken {

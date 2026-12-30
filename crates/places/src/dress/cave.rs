@@ -44,8 +44,8 @@ const TINTS: [Tints; 4] = [
     Tints {
         rock: [[0.30, 0.262, 0.21], [0.235, 0.21, 0.18]],
         second: Surface::Gravel,
-        floor: [0.78, 0.7, 0.6],
-        gloss: 0.8,
+        floor: [0.72, 0.62, 0.5],
+        gloss: 0.92,
         glow: [0.32, 0.74, 1.0],
     },
     Tints {
@@ -337,7 +337,7 @@ fn clothe(r: &Rock, shell: &Shell, keep: impl Fn(&[Vec3; 3]) -> bool) -> Mesh {
                     ((n.y - 0.62) / 0.3).clamp(0.0, 1.0) * ((0.7 - low) / 0.6).clamp(0.0, 1.0);
                 let dirty = 0.75 + 0.4 * at(0.5, 45);
                 c = c.lerp(
-                    Vec3::splat(0.62 * dirty * (0.45 + 0.55 * front))
+                    Vec3::splat(0.4 * dirty * (0.45 + 0.55 * front))
                         * Vec3::from(TINTS[r.cave.rock].floor),
                     floor,
                 );
@@ -352,6 +352,12 @@ fn clothe(r: &Rock, shell: &Shell, keep: impl Fn(&[Vec3; 3]) -> bool) -> Mesh {
                     .clamp(0.0, 1.0)
                     * (1.0 - floor);
                 c = c.lerp(Vec3::new(0.98, 0.9, 0.74), 0.35 * flow);
+                // The shore is wet rock, not a line: darkening up to a
+                // hand's breadth over the water, fading with height.
+                if let Some(level) = r.water(p.x, p.z) {
+                    let soak = ((level + 0.22 - p.y) / 0.3).clamp(0.0, 1.0);
+                    c *= 1.0 - 0.45 * soak;
+                }
                 // Thin beds tell in the tint as well as in the ledge.
                 let thin = 0.5 + 0.5 * (p.y * 16.0 + 3.0 * at(0.4, 63)).sin();
                 c *= 0.94 + 0.1 * thin;
@@ -567,7 +573,7 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
     };
     let cut = (CUT / mesh).round() * mesh;
     let facing = Matter {
-        roughness: tints.gloss * 0.9,
+        roughness: tints.gloss,
         second: Some(tints.second),
         tighter: if tints.second == Surface::Gravel {
             4.4
@@ -575,7 +581,10 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             2.6
         },
         ..Matter::plain(tints.rock[0], tints.rock[1])
-            .of(Surface::Rock, 1.7)
+            // (The quarry picture is four metres wide and its grains, holes
+            // and shells are told at that size: spread over less, every grain
+            // shrinks and the wall marbles instead of graining.)
+            .of(Surface::Rock, 4.0)
             // (Its rocks are in another order than the stones of a hall, and ice is none.)
             .from([1, 3, 2, 4][g.rock])
     };
@@ -802,11 +811,6 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             }
         }
     }
-    let bare = Matter {
-        second: None,
-        metres: 1.6,
-        ..facing
-    };
     // A dominant drip captures its fissure: straws cluster around it along
     // the line the water follows, each rooted where it meets the rock.
     let parents = drips.clone();
@@ -879,8 +883,8 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             vec![Part {
                 mesh: block(v as u32, 3),
                 matter: Matter {
-                    metres: 1.3,
-                    ..bare
+                    roughness: 0.85,
+                    ..Matter::plain([0.26, 0.23, 0.19], [0.19, 0.17, 0.14])
                 },
             }],
             l,
@@ -893,8 +897,9 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             vec![Part {
                 mesh: block(30 + v as u32, 1),
                 matter: Matter {
-                    metres: 0.5,
-                    ..bare
+                    roughness: 0.8,
+                    varnish: 0.4,
+                    ..Matter::plain([0.3, 0.27, 0.22], [0.21, 0.19, 0.16])
                 },
             }],
             l,
@@ -928,6 +933,67 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
         true,
         200.0,
     );
+    // Rimstone where the lake meets the rock: calcite dams the shore in
+    // irregular gours, so the water's edge is a grown rim, not the straight
+    // side of the squares the sheet is told in. The sheet itself is untouched.
+    {
+        let mut rim: Vec<Spot> = Vec::new();
+        let mut d = Dice::new(u64::from(g.seed) * 733 + 19);
+        for w in &waters {
+            let inside: std::collections::BTreeSet<(i32, i32)> = w
+                .squares
+                .iter()
+                .map(|q| (q[0].round() as i32, q[1].round() as i32))
+                .collect();
+            for q in &w.squares {
+                let (a, b) = (q[0].round() as i32, q[1].round() as i32);
+                for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if inside.contains(&(a + da, b + db)) {
+                        continue;
+                    }
+                    // Along this side of the square, a few stones of the rim,
+                    // jittered off the line and sunk to their own heights.
+                    for k in 0..3 {
+                        let t = (k as f32 + 0.5) / 3.0;
+                        let (x, z) = if da != 0 {
+                            (q[0] + if da > 0 { 1.0 } else { 0.0 }, q[1] + t)
+                        } else {
+                            (q[0] + t, q[1] + if db > 0 { 1.0 } else { 0.0 })
+                        };
+                        if d.draw() < 0.35 {
+                            continue;
+                        }
+                        let (x, z) = (x + d.sign() * 0.14, z + d.sign() * 0.14);
+                        if r.bottom(x, z) > w.height + 0.35 {
+                            continue;
+                        }
+                        let s = 0.06 + 0.11 * d.draw();
+                        rim.push(Spot {
+                            p: Vec3::new(x, w.height - 0.045 + 0.04 * d.draw(), z),
+                            turn: if da != 0 { 0.0 } else { TAU / 4.0 } + d.sign() * 0.4,
+                            scale: Vec3::new(s, s * (0.35 + 0.3 * d.draw()), s * 1.8),
+                            tone: d.draw(),
+                        });
+                    }
+                }
+            }
+        }
+        if !rim.is_empty() {
+            h.sow(
+                vec![Part {
+                    mesh: block(41, 2),
+                    matter: Matter {
+                        roughness: 0.45,
+                        varnish: 0.7,
+                        ..Matter::plain([0.3, 0.26, 0.2], [0.22, 0.19, 0.15])
+                    },
+                }],
+                &rim,
+                true,
+                DETAILS,
+            );
+        }
+    }
     let fires = set_aglow(&r, &lavas, h);
     light_up(&r, h, &free, FIRES - fires);
     if let Some(p) = r.shaft {
@@ -1064,10 +1130,13 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
             });
             // (The lamp stands a little in front of the flame: the wall behind it does not burn out.)
             h.lamps.push(Lamp {
-                place: fire + Vec3::Y * 0.28 + outward * 0.3,
-                colour: super::of_fire(8.9),
-                radius: 0.1,
-                reach: 16.0,
+                // (Well out from the wall and a flame's true size: close in,
+                // the inverse square burns a white patch behind every torch
+                // and the rest of the cave falls off a cliff.)
+                place: fire + Vec3::Y * 0.28 + outward * 0.7,
+                colour: super::of_fire(5.6),
+                radius: 0.16,
+                reach: 18.0,
                 room: None,
             });
         } else {

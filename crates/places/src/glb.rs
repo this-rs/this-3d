@@ -346,27 +346,59 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
         }));
     }
     for w in &d.waters {
-        // A sheet, square after square: whoever draws water works out its waves.
-        let corners: Vec<Vec3> = w
-            .squares
-            .iter()
-            .flat_map(|q| {
-                [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
-                    .map(|(u, v)| Vec3::new(q[0] + u, w.height, q[1] + v))
-            })
-            .collect();
+        // A sheet, square after square: its structure is the squares, and
+        // they are not redrawn here. Whoever draws water works out its
+        // waves; for whoever does not, the sheet is told finer, with the
+        // capillary ripple a still cave lake carries in its normals, so a
+        // torch glints across it instead of one white nail on blue glass.
+        const FINE: usize = 4;
+        let ripple = |x: f32, z: f32| {
+            let (a, b) = (x * 9.1 + z * 3.7, z * 11.3 - x * 2.9);
+            Vec3::new(
+                0.055 * a.sin() + 0.035 * (b * 1.7).cos(),
+                1.0,
+                0.055 * b.cos() + 0.035 * (a * 1.3).sin(),
+            )
+            .normalize()
+        };
+        let mut corners: Vec<Vec3> = Vec::new();
+        let mut normals: Vec<Vec3> = Vec::new();
+        let mut tris: Vec<u32> = Vec::new();
+        for q in &w.squares {
+            let base = corners.len() as u32;
+            for j in 0..=FINE {
+                for i in 0..=FINE {
+                    let (x, z) = (q[0] + i as f32 / FINE as f32, q[1] + j as f32 / FINE as f32);
+                    corners.push(Vec3::new(x, w.height, z));
+                    normals.push(ripple(x, z));
+                }
+            }
+            for j in 0..FINE as u32 {
+                for i in 0..FINE as u32 {
+                    let k = base + j * (FINE as u32 + 1) + i;
+                    tris.extend([
+                        k,
+                        k + FINE as u32 + 1,
+                        k + 1,
+                        k + 1,
+                        k + FINE as u32 + 1,
+                        k + FINE as u32 + 2,
+                    ]);
+                }
+            }
+        }
         if corners.is_empty() {
             continue;
         }
-        let attributes = json!({"POSITION": f.threes(&corners, true), "NORMAL": f.threes(&vec![Vec3::Y; corners.len()], false)});
+        let attributes =
+            json!({"POSITION": f.threes(&corners, true), "NORMAL": f.threes(&normals, false)});
         let indices = f.hold(
-            (0..w.squares.len() as u32)
-                .flat_map(|k| [0, 1, 2, 0, 2, 3].map(|i| (4 * k + i).to_le_bytes())),
+            tris.iter().map(|i| i.to_le_bytes()),
             34963,
-            json!({"componentType": 5125, "count": 6 * w.squares.len(), "type": "SCALAR"}),
+            json!({"componentType": 5125, "count": tris.len(), "type": "SCALAR"}),
         );
         meshes.push(json!({"name": "water", "primitives": [{"attributes": attributes, "indices": indices, "material": materials.len()}]}));
-        materials.push(json!({"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.002, 0.005, 0.006, 0.72], "roughnessFactor": 0.05, "metallicFactor": 0.0}, "extras": {"kind": "water"}}));
+        materials.push(json!({"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.004, 0.007, 0.007, 0.72], "roughnessFactor": 0.2, "metallicFactor": 0.0}, "extras": {"kind": "water"}}));
         nodes.push(json!({"name": "water", "mesh": meshes.len() - 1}));
     }
     nodes.extend(d.greens.iter().map(|g| {
