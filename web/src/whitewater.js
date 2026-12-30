@@ -6,10 +6,17 @@ import {driftRatio} from './ocean.js';
 export const whitewaterGLSL=/* glsl */`
 vec3 seaBand(vec2 p,float span,float t,vec4 k,vec4 angle,vec4 phase){
   vec4 x=cos(angle),z=sin(angle);
-  vec4 a=k*(x*p.x+z*p.y)+phase-t*sqrt(9.81*k);
-  vec4 gain=1.-smoothstep(.42,3.14159265,k*span);
+  // Bend each front about its own group velocity. Planar carriers
+  // otherwise leave narrow diagonal peaks in a vertical view.
+  vec4 travel=t*sqrt(9.81*k),carrier=k*(x*p.x+z*p.y);
+  vec4 u=.032*(carrier-.5*travel)+.052*k*(x*p.y-z*p.x)+phase;
+  vec4 r=2.*fract(u)-1.,v=2.*abs(r)-1.;
+  vec4 a=carrier+phase-travel+2.06*v*(1.5-.5*v*v);
+  vec4 turn=12.36*sign(r)*(1.-v*v);
+  vec4 dx=x+turn*(.032*x-.052*z),dz=z+turn*(.032*z+.052*x);
+  vec4 gain=1.-smoothstep(.42,3.14159265,k*span*max(vec4(1.),sqrt(dx*dx+dz*dz)));
   vec4 slope=-gain*cos(a);
-  return vec3(dot(x,slope),dot(z,slope),dot(gain,sin(a)));
+  return vec3(dot(dx,slope),dot(dz,slope),dot(gain,sin(a)));
 }
 // Wind-driven slopes and convergence between the resolved gravity
 // waves and the capillary normals. Filter each wave before summation.
@@ -18,8 +25,9 @@ vec3 seaChop(vec2 p,float span,float t){
   // envelope of its own to keep the fine crests from forming a grating.
   if(span>=6.5)return vec3(0.);
   vec2 q=(p-vec2(2.8,.18)*t)*.18;
-  vec2 gust=vec2(seaNoise(q),seaNoise(.61*q.yx+23.))-.5;
-  p+=1.17*gust;
+  mat2 shear=mat2(.6895,.7243,-.7243,.6895);
+  vec2 gust=vec2(seaNoise(q),seaNoise(.61*shear*q+23.))-.5;
+  p+=1.45*gust;
   vec3 slopes=.039*seaBand(p,span,t,vec4(.49,.65,.82,1.02),vec4(.39,-.24,-.91,.73),vec4(.62,2.1,5.84,3.9))
        + .032*seaBand(p,span,t,vec4(1.13,1.45,1.93,2.41),vec4(-.63,.19,.51,-1.07),vec4(1.7,4.32,.08,5.68))
        + .024*seaBand(p,span,t,vec4(2.87,3.41,4.2,5.54),vec4(.63,-.43,.04,1.23),vec4(3.21,.19,4.8,1.64));

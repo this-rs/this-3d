@@ -576,6 +576,9 @@ ${moonGlitterGLSL}
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
 #endif
+#ifdef OCEAN_SURFACE
+uniform float oceanLevel;
+#endif
 vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 bankLight) {
   mat2 dp;
   vec4 wake;
@@ -681,6 +684,11 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     // receiver. Near a bank a small normal change must not look through
     // the ground below the far shoreline into the sky behind it.
     vec3 hit=vec3(p.x-cameraPosition.x,cameraPosition.y,p.y-cameraPosition.z);
+    #ifdef OCEAN_SURFACE
+      // Mirror eye at 2*level-eye.y. A high face can be metres above
+      // the tangent plane and must reproject from its own elevation.
+      hit.y+=wake.z-2.*oceanLevel;
+    #endif
     vec2 flatUV=gl_FragCoord.xy/size;
     // Sample one texel into the bank. At grazing incidence the
     // unshifted texel may still belong to the clipped lake bed.
@@ -688,6 +696,15 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     float invD=max(0.,textureLod(mirror,flatUV,0.).a-1.)/8.;
     vec3 reflectedDir=normalize(r*max(0.,1.-invD*length(hit))+hit*invD);
     tap=bankSample(reflectedDir,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))),length(hit));
+    #ifdef OCEAN_SURFACE
+      // A distant crest cannot carry an image of the swimmer behind
+      // it. Reject mirror hits outside the reflected ray's body volume.
+      if(actor.w>0.){
+        vec3 delta=vec3(actor.x-p.x,actor.z+1.16-wake.z,actor.y-p.y);
+        float miss=length(delta-r*max(0.,dot(delta,r)));
+        tap=mix(tap,vec4(0.,0.,0.,1.),smoothstep(.85,1.35,miss));
+      }
+    #endif
   }
   // Both the edge of the mirror and its altitude blend use the same
   // reflected sky. Keep the two mixes in order and sample the sky once.
@@ -848,7 +865,7 @@ void main(){
       // specular point. The outgoing leg is applied by the sky pass.
       float beam=mix(moonTransmission,layer.a,smoothstep(3100.,10800.,clearance));
       bool moonlit=beam*lunarPower>0.&&dot(up,sun)<.025&&dot(up,moonPositionKm)>6371.;
-      seaState=orbitalGlitter(planetBasis*up,planetBasis*(sun-ray),seconds,moonlit);
+      seaState=orbitalGlitter(planetBasis*up,planetBasis*(sun-ray),moonlit);
       if(moonlit)lunarSea=broadMoon(up,ray,.012+seaWind*seaState.z)*beam;
     }
   #endif

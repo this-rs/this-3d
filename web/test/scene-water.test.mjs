@@ -285,3 +285,32 @@ test('whitewater history backtraces the same prescribed train at every wind angl
     }
   }
 });
+
+test('Nadir advection and a swimming wake share the moving water chart without editing the mesh', async t => {
+  const {connectSeaFlow} = await import('../examples/descent/sea-flow.js');
+  const {effects, camera, dispose} = scene({id: 'sea', kind: 'water', size: [80,80], segments: 72});
+  t.after(dispose);
+  const flow = connectSeaFlow(effects, 'sea', -50, -75);
+  const at = t => effects.sampleWaterAt('sea', 1, 0, t);
+  const s = at(600), h = .00001;
+  ok(Math.hypot(s.driftX, s.driftZ) > .001);
+  ok(Math.hypot(s.currentX - s.driftX, s.currentZ - s.driftZ) > .001);
+  ok(Math.abs((at(600+h).height - at(600-h).height)/(2*h) - s.verticalVelocity) < 1e-6);
+  effects.update(600, camera);
+  let u;
+  effects.object.traverse(child => {
+    if (child.material?.defines?.FX_WATER_LIGHT) u = child.material.uniforms;
+  });
+  equal(u.uWaterWake.value, null);
+  for (let i=0; i<=60; i++) flow.update(599+i/60, i/60, 0, 0, .8, 1, 1);
+  deepEqual(effects.sampleWater('sea', 1, 0), s);
+  const texture = u.uWaterWake.value;
+  ok(texture.image.data.some((value, i) => i%4===0 && Math.abs(value)>.001));
+  ok(texture.image.data.some((value, i) => i%4===3 && value>.01));
+  let released = 0;
+  texture.addEventListener('dispose', () => released++);
+  flow.dispose();
+  equal(released, 1);
+  equal(u.uWaterWake.value, null);
+  equal(at(600).driftX, 0);
+});

@@ -7,19 +7,20 @@ import {breakerLags,driftRatio,oceanSpectrum} from '../../src/ocean.js';
 // swimmer's probes, independently of screen-space rasterization and tone.
 async function probe(page){
   const cases=['calm','swell','storm'].map(state=>{
-    const field=oceanSpectrum(state);
+    const axis=[.8,.6],vx=.19,vz=-.23;
+    const field=oceanSpectrum(state,{axis,sample:t=>({currentX:vx,currentZ:vz,offsetX:t*vx,offsetZ:t*vz})});
     const [,k,omega]=field.params,drift=driftRatio*omega/k;
     const samples=[];
     for(const [x,z,time,span] of [[0,0,0,0],[-7,12,17,.4],[5,18,3,0],[61,-42,30,4],
                                   [0,0,33,.08],[123,-200,41,12],[0,0,33,500]]){
       const s=field.sample(x,z,time,undefined,span);
-      // Follow each parcel back against its +Z drift. The lags are in
+      // Backtrace both the global current and downwind surface drift. The lags are in
       // radians of the dominant wave, so each sea has a different clock.
       const history=breakerLags.map(lag=>{
         const dt=lag/omega;
-        return field.sample(x,z-drift*dt,time-dt,undefined,span).compression;
+        return field.sample(x-(vx+axis[0]*drift)*dt,z-(vz+axis[1]*drift)*dt,time-dt,undefined,span).compression;
       });
-      samples.push({x,z,time,span,expected:[-s.slopeX,-s.slopeZ,s.wave,s.compression,...history]});
+      samples.push({x,z,time,span,chart:[...axis,vx*time,vz*time],expected:[-s.slopeX,-s.slopeZ,s.wave,s.compression,...history]});
     }
     return {params:field.params,samples};
   });
@@ -55,7 +56,8 @@ async function probe(page){
     const location=name=>gl.getUniformLocation(program,name);
     for(const {params,samples} of cases){
       gl.uniform4fv(location('oceanParams'),params);
-      for(const {x,z,time,span,expected} of samples){
+      for(const {x,z,time,span,chart,expected} of samples){
+        gl.uniform4fv(location('oceanChart'),chart);
         gl.uniform1f(location('seconds'),time);
         gl.uniform3f(location('probe'),x,z,span);
         gl.beginTransformFeedback(gl.POINTS);
@@ -104,7 +106,7 @@ await inBrowser(async page=>{
   const calm=await draw('calm',1,2);
   assert.equal(calm.sea,'calm');
   assert.ok(Math.abs(calm.level)<.1);
-  const trough=await draw('storm',29,-3);
+  const trough=await draw('storm',28.25,-3);
   assert.equal(trough.sea,'storm');
   assert.ok(trough.level<trough.eye&&trough.eye<0&&!trough.under);
   const crest=await draw('storm',33,3);

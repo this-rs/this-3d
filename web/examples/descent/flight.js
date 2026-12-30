@@ -67,6 +67,7 @@ import {createSwimmer} from './swimmer.js';
 import {createShore} from './shore.js';
 import {createLake} from './wake-surface.js';
 import {openOcean,oceanSpectrum} from '../../src/ocean.js';
+import {createSeaFlow,currentMap} from './sea-flow.js';
 import {createOcean} from './ocean-surface.js';
 import {createRunoff} from './runoff.js';
 import {createWaterline,waterlineScissors} from './waterline.js';
@@ -642,7 +643,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
   const wake=createSurfaceWake({tide,size:wakeSize,span:wakeSpan,surfaceData,rippleData,dropData,groundAt,onImpact:splash.impact,onAir});
   const ocean=openOcean(origin);
   const sea=ocean?(seaState==='auto'?'swell':seaState):'lake';
-  const oceanField=ocean?oceanSpectrum(sea):null;
+  const currents=createSeaFlow(origin.basis);
+  const oceanField=ocean?oceanSpectrum(sea,currents):null;
   const lake=createLake(wake,oceanField);
   const shore=createShore({tide,groundAt,lake,exchange:wake.exchange,deferPresentation:true});
   const line=createWaterline();
@@ -670,6 +672,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     facet:{value:relief.map},facetScale:{value:relief.scale},rockFace:{value:rockFace},
     minerals:{value:minerals},pathMask:{value:path},field:{value:field},
     bathymetry:{value:bathymetry},waterSpans:{value:waterSpans},
+    oceanChart:{value:new THREE.Vector4(0,1,0,0)},
+    oceanCurrent:{value:new THREE.Vector2()},localWindDirection:{value:new THREE.Vector2()},
+    oceanCurrents:{value:shared.currentMap??=currentMap()},currentTravel:{value:new THREE.Vector3()},
     oceanParams:{value:new THREE.Vector4(...(oceanField?.params??[0,0,0,0]))},
     oceanLevel:{value:0},oceanDatum:{value:0},mirrorEye:{value:false},moonTransmission:{value:1},
     lunarPower:{value:lunarSea.power},seaWind:{value:lunarSea.wind},moonAtSea:{value:moonAtSea},
@@ -771,7 +776,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
   Object.assign(avatar.mesh.material.uniforms,caustics.light);
   avatar.mesh.material.uniforms.wakeSurface=uniforms.wakeSurface;
   avatar.mesh.material.uniforms.oceanParams=uniforms.oceanParams;
+  avatar.mesh.material.uniforms.oceanChart=uniforms.oceanChart;
   avatar.mesh.material.uniforms.oceanDatum=uniforms.oceanDatum;
+  avatar.mesh.material.uniforms.oceanLevel=uniforms.oceanLevel;
   avatar.mesh.material.uniforms.mirrorEye=uniforms.mirrorEye;
   avatar.mesh.material.uniforms.inspectWaves=uniforms.inspectWaves;
   avatar.mesh.material.uniforms.inspectRipples=uniforms.inspectRipples;
@@ -790,6 +797,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
   const contact=hiker?createBodyContact(avatar,hiker.body):undefined;
   const froth=createFroth({sample:wake.sample,uniforms});
   froth.mesh.material.uniforms.oceanParams=uniforms.oceanParams;
+  froth.mesh.material.uniforms.oceanChart=uniforms.oceanChart;
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
   const lead=shared.lead;
   if(lead){
@@ -1146,8 +1154,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
       return report;
     }finally{camera.clearViewOffset();}
   }
-  function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
+  function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed,time=elapsed??0,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
     thirdPerson=false,moonLens=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
+    elapsed??=time;
     seconds.value=time;
     shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -1179,6 +1188,15 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     const localLight=1-THREE.MathUtils.smoothstep(clearance,12500,130000);
     solarEclipse.value=astronomy.solarEclipse*localLight;
     const weatherChanged=air.update(weatherTime,uniforms.planetBasis.value);
+    const travel=currents.setWeather(time,weatherTime);
+    uniforms.currentTravel.value.fromArray(travel);
+    if(ocean){
+      const {offsetX,offsetZ,currentX,currentZ}=currents.sample(time);
+      uniforms.oceanChart.value.set(...currents.axis,offsetX,offsetZ);
+      uniforms.oceanCurrent.value.set(currentX,currentZ);
+      const b=origin.basis,[x,y,z]=air.windAt(b[3],b[4],b[5]);
+      uniforms.localWindDirection.value.set(x*b[0]+y*b[1]+z*b[2],x*b[6]+y*b[7]+z*b[8]).normalize();
+    }
     const storm=storms.update(weatherTime,time,aim?0:1-THREE.MathUtils.smoothstep(clearance,220000,450000));
     if(clearance>1500000)uniforms.planetMap.value=shared.planetMap??=createPlanetMap();
     let {y,aboveGround}=pose;
@@ -1279,6 +1297,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     }else tile.z=0;
     const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,exertion,dive,wetsuit,landed:clearance<7,
       footContact:footContact??(moving||distance>0)});
+    if(state.ocean)elapsed=state.elapsed;
     if(clearance<7&&fall&&floor<1){
       rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow,fall.hail,fall.hailBody);
       lastFall=fallTime;
@@ -1298,6 +1317,15 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     const local=1-THREE.MathUtils.smoothstep(clearance,eyeHeight,contactHeight);
     if(local>0) {
       let eye=base+eyeHeight+state.dive*(.55*Math.sin(state.pitch)-.21);
+      if(ocean&&!thirdPerson&&!groundCamera){
+        // Ease the surface stroke at eye level. During a dive the camera
+        // travels with the head, including the reach ahead of the hips.
+        // The player retains control of the viewing direction.
+        const weight=swim*(.45+.55*state.dive);
+        eye=THREE.MathUtils.lerp(eye,avatar.eyes.y,weight);
+        camera.position.x+=(avatar.eyes.x-state.x)*weight*local;
+        camera.position.z+=(avatar.eyes.z-state.z)*weight*local;
+      }
       // Lower only the lens. Blend back to the swimmer's eye in the
       // shallows so crossing the waterline still follows the body.
       if(grazing&&!thirdPerson)eye=THREE.MathUtils.lerp(eye,floor+.22,THREE.MathUtils.smoothstep(floor,-.3,0));
@@ -1344,9 +1372,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
         const lateral=ox*dz-oz*dx;
         if(Math.abs(lateral)<r)behind=Math.min(behind,Math.max(0,along-Math.sqrt(r*r-lateral*lateral)));
       }
-      camera.position.x+=behind*dx;
-      camera.position.z+=behind*dz;
-      const target=base+zoom(1.09+.26*swim,1.16+.25*swim+(.32*macro*macro+.123*closeup)*(1-swim))+clearance-eyeHeight;
+      // Follow the bulk motion, leaving some lift and side-slip visible
+      // in frame. A tight portrait uses a shorter tracking delay.
+      const lag=local*zoom(1,.32);
+      camera.position.x+=behind*dx+(state.follow?.x??0)*lag;
+      camera.position.z+=behind*dz+(state.follow?.z??0)*lag;
+      const target=base+(state.follow?.y??0)*lag+zoom(1.09+.26*swim,1.16+.25*swim+(.32*macro*macro+.123*closeup)*(1-swim))+clearance-eyeHeight;
       const limit=groundAt(camera.position.x,camera.position.z)+.29;
       const submergedEye=target+.18-behind*Math.tan(Math.max(-.82,tilt));
       const localLevel=ocean?lake.height(camera.position.x,camera.position.z):0;
@@ -1380,7 +1411,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     }
     uniforms.actor.value.set(x,z,base,avatar.mesh.visible?1:0);
     uniforms.clearance.value=clearance;
-    lake.time=time;
     const sample=lake.sample(camera.position.x,camera.position.z);
     // On the open sea the eye may be in air below mean sea level, or
     // submerged above it. Clip and mirror about the actual local level.
@@ -1698,6 +1728,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     shared.uploaded=new WeakMap();
     for(const geometry of shared.wardrobe)geometry?.dispose();
     shared.planetMap?.dispose();
+    shared.currentMap?.dispose();
     cloudDensity.dispose();
     weather.dispose();
     for(const texture of [...Object.values(scans),...Object.values(library)])texture.dispose();

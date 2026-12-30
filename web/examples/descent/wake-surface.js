@@ -198,6 +198,9 @@ vec2 windBand(vec2 p,mat2 dp,vec2 period,vec2 shift,vec2 phase,mat2 basis){
   return (slope/period)*basis;
 }
 vec2 windFacets(vec2 p,mat2 dp,float breaking){
+  mat2 chart=swellAxes();
+  p=chart*(p-oceanChart.zw);
+  dp=chart*dp;
   mat2 a=mat2(.943858,-.33035,.33035,.943858);
   mat2 b=mat2(.78954,.61370,-.61370,.78954);
   mat2 c=mat2(.97134,.23769,-.23769,.97134);
@@ -215,7 +218,7 @@ vec2 windFacets(vec2 p,mat2 dp,float breaking){
   vec2 slope=3.47642*gust+2.41028*longWave;
   slope+=(1.13375*mix(.56,1.38,exposure)+.95*breaking)*ripple;
   slope+=(.17694*mix(.33,1.51,exposure)+.48*breaking)*capillary;
-  return oceanParams.x>0.?oceanParams.w*slope:slope;
+  return oceanParams.x>0.?oceanParams.w*(slope*chart):slope;
 }
 `;
 
@@ -387,9 +390,10 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   float envelope=oceanEnvelope(p);
   vec4 swell=oceanWave(p,span,history,orbit)*envelope;
   float gale=smoothstep(.78,1.68,oceanParams.w)*envelope;
-  vec2 parcel=(p-orbit).yx;
+  mat2 chart=swellAxes();
+  vec2 parcel=(chart*(p-oceanChart.zw-orbit)).yx;
   vec3 chop=gale>0.?seaChop(parcel,span,seconds)*gale:vec3(0.);
-  vec2 windSlope=swell.xy+chop.yx;
+  vec2 windSlope=swell.xy+chop.yx*chart;
   oceanFace=vec3(swell.xy,swell.w);
   wake=vec4(0.);
   crest=0.;
@@ -398,7 +402,7 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   // The passing wave creates bubbles, the material chart carries
   // them away. Suppress capillary bubbles in unresolved troughs.
   vec4 compression=vec4(swell.w+.62*chop.z,history*envelope);
-  oceanAir=seaFoam(parcel,span,seconds,oceanParams.y,compression,windSlope.yx);
+  oceanAir=seaFoam(parcel,span,seconds,oceanParams.y,compression,(chart*windSlope).yx);
   float cap=oceanAir.y;
   broken=max(cap,smoothstep(.011,.14,length(wake.xy)+.72*wake.a));
   #else
@@ -424,10 +428,11 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
     // At short range the resolved capillary spectrum breaks up the
     // reflected image and ruptures the film. Sample in the advected
     // material frame. Hardware mip filtering integrates unresolved pores.
-    vec2 slip=p-orbit-vec2(.11,.73)*seconds;
-    vec2 spraySlope=textureGrad(field,slip/6.7,dp[0]/6.7,dp[1]/6.7).xy-128./255.;
-    small+=(.32+.54*broken)*gale*spraySlope;
-    float pores=textureGrad(field,slip/2.1,dp[0]/2.1,dp[1]/2.1).r-128./255.;
+    vec2 slip=parcel.yx-vec2(.11,.73)*seconds;
+    mat2 sprayPixel=chart*dp;
+    vec2 spraySlope=textureGrad(field,slip/6.7,sprayPixel[0]/6.7,sprayPixel[1]/6.7).xy-128./255.;
+    small+=(.32+.54*broken)*gale*(spraySlope*chart);
+    float pores=textureGrad(field,slip/2.1,sprayPixel[0]/2.1,sprayPixel[1]/2.1).r-128./255.;
     float burst=clamp(1.05+3.1*spraySlope.x+2.2*spraySlope.y+3.6*pores,0.,1.24);
     oceanAir.x*=burst;
   #endif

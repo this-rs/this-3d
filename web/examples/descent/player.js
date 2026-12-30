@@ -453,7 +453,7 @@ function draw(force=false,now=performance.now()){
   x=look.x;
   z=look.z;
   moving=look.moving;
-  const above=distance(stats.under?-stats.eyeY:stats.clearance), step=distance(stats.spacing);
+  const above=distance(stats.clearance), step=distance(stats.spacing);
   const label=stats.under?'Profondeur':'Hauteur sol';
   if(reading.textContent!==label)reading.textContent=label;
   if(height.textContent!==above){
@@ -506,7 +506,7 @@ function waterStep(delta){
   const rate=wet&&!running?Number(speed.value):1;
   return Math.min(.1,Math.min(.1,delta)*rate);
 }
-function advance(now){
+function advance(now,waterDelta){
   const wall=lastMove===undefined?1/60:Math.min(.1,Math.max(0,(now-lastMove)/1000));
   lastMove=now;
   const held=k=>Number(keys.has(k)||firstSteps.has(k));
@@ -518,7 +518,7 @@ function advance(now){
   turn((held('arrowleft')-held('arrowright'))*1.95*wall,
     (held('arrowup')-held('arrowdown'))*1.5*wall);
   if(progress!==1)return;
-  const dt=waterStep(wall);
+  const dt=waterDelta??waterStep(wall);
   updateLook();
   const auto=cruiseHeading!==undefined,run=auto || keys.has('shift') || pad.run;
   advanceWalker(walk,look,{
@@ -674,10 +674,10 @@ function frame(now){
       else schedule();
       return;
     }
-    const drive=driving(),stepping=drive||look.coasting;
+    const drive=driving(),ground=progress===1;
+    const drifting=ground&&wet&&!!(look.hydro?.currentX||look.hydro?.currentZ);
+    const stepping=drive||look.coasting||drifting;
     if(orbital())orbit.tick(now);
-    if(cruiseHeading!==undefined && shown===undefined)lastMove=now;
-    else if(!running&&stepping)advance(now);
     // Continue the simulation after key-up until momentum and runoff
     // have both settled. Only user input contributes to the walk report.
     if(snowMode){
@@ -687,18 +687,24 @@ function frame(now){
     // Weather can be accelerated while wind waves keep their own pace.
     // Freeze the aerial scene together. On foot the breeze switch only
     // applies at rest, and the swimmer always retains a live surface.
-    const ground=progress===1;
     const relaxing=ground&&(view.trampling.relaxing||view.pebbles.moving);
     const recovering=ground&&look.exertion?.ventilation>.01;
     const live=ground&&(recovering || relaxing || wet || draining || !!snowMode || breeze.ariaPressed==='true');
     const active=live || drying || drive || look.coasting || !!drag;
+    const previousWave=wind.time;
     wind.advance(now,ground?active:weather.running||drive,ground&&wet?waterStep:undefined);
+    // The first step after a pause or a rate change has exactly the
+    // same duration for the waves, the swimmer and the chase camera.
+    const waterDelta=ground&&wet?wind.time-previousWave:undefined;
+    if(cruiseHeading!==undefined && shown===undefined)lastMove=now;
+    else if(!running&&stepping)advance(now,waterDelta);
+    if(!ground&&flightClearance(progress)<8)look.elapsed+=wind.time-previousWave;
     // Moist fibres can keep drying between drops. Decouple their slow
     // colour change from full-rate animation while standing on shore.
     if(ground&&active) {
-      if(lastContact!==undefined){
-        const delta=Math.max(0,(now-lastContact)/1000);
-        const dt=drying&&!look.moving?delta:waterStep(delta);
+      if(lastContact!==undefined||waterDelta>0){
+        const delta=Math.max(0,(now-(lastContact??now))/1000);
+        const dt=waterDelta??(drying&&!look.moving?delta:waterStep(delta));
         if(look.exertion&&!stepping&&!running)walk(look,{},dt);
         if((recovering || relaxing || wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
       }

@@ -50,6 +50,9 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
   // includes phase, atmospheric transmission and eclipse coverage.
   uniform vec3 uWaterDirection;
   uniform vec4 uWaterLight; // direct RGB, diffuse gain (-1 for authored water)
+  uniform vec3 uWaterPatch;
+  uniform sampler2D uWaterWake;
+  uniform vec4 uWaterFlow;
   uniform vec4 uWaterWind; // wind axis, dominant k in rad/m, clock rate
   uniform sampler2D uWaterEnvironment;
   uniform bool uWaterHasEnvironment;
@@ -78,12 +81,21 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
   // a component only when its own projected frequency reaches Nyquist.
   vec2 fxShortWaves(vec2 p, mat2 pixel, float time, vec4 k, vec4 angle, vec4 phase) {
     vec4 x = cos(angle), z = sin(angle);
-    vec4 dx = abs(x * pixel[0].x + z * pixel[0].y);
-    vec4 dz = abs(x * pixel[1].x + z * pixel[1].y);
+    vec4 tension = .000073 * k * k;
+    vec4 travel = time * sqrt(k * (9.81 + tension));
+    vec4 carrier = k * (x * p.x + z * p.y);
+    // d(omega)/dk divided by phase speed, including surface tension.
+    vec4 group = .5 + tension / (9.81 + tension);
+    vec4 u = .024 * (carrier + group * travel) + .043 * k * (x * p.y - z * p.x);
+    vec4 r = 2. * fract(u + phase) - 1., v = 2. * abs(r) - 1.;
+    vec4 turn = 9.6 * sign(r) * (1. - v * v);
+    vec4 gx = x + turn * (.024 * x - .043 * z);
+    vec4 gz = z + turn * (.024 * z + .043 * x);
+    vec4 dx = abs(gx * pixel[0].x + gz * pixel[0].y);
+    vec4 dz = abs(gx * pixel[1].x + gz * pixel[1].y);
     vec4 gain = 1. - smoothstep(.44, 3.14159265, k * max(dx, dz));
-    vec4 omega = sqrt(k * (9.81 + .000073 * k * k));
-    vec4 slope = -gain * cos(k * (x * p.x + z * p.y) + phase + omega * time);
-    return vec2(dot(slope, x), dot(slope, z));
+    vec4 slope = -gain * cos(carrier + phase + travel + 1.6 * v * (1.5 - .5 * v * v));
+    return vec2(dot(slope, gx), dot(slope, gz));
   }
 
   vec4 fxLitSea(FxSea s, vec3 normal, vec3 view, float high) {
@@ -102,7 +114,20 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     vec2 tilt = -vec2(dot(normal, vWaterWind), dot(normal, across));
     vec2 air = seaFoam(parcel, span, time, uWaterWind.z,
       vec4(vWaterField.z + .62 * chop.z, vPastSea), tilt + chop.xy);
-    float crest = air.y;
+    // A stroke excites shorter waves than the authored triangles
+    // resolve. The contact solve contributes optical slopes and bubbles
+    // without changing the triangle that carries the body.
+    vec4 wake = vec4(0.);
+    if (uWaterPatch.z > 0.) {
+      vec2 axis = uWaterWind.xy;
+      vec2 local = mat2(axis, vec2(-axis.y, axis.x)) * p + uWaterFlow.xy;
+      vec2 uv = (local - uWaterPatch.xy) * uWaterPatch.z;
+      if (max(abs(uv.x), abs(uv.y)) < .5) {
+        wake = textureLod(uWaterWake, uv + .5, 0.) * (1. - smoothstep(.055, .23, span));
+        wake.xy = vec2(dot(wake.xy, axis), dot(wake.xy, vec2(-axis.y, axis.x)));
+      }
+    }
+    float crest = max(air.y, wake.a);
     float gust = fxNoise(p * vec2(.13, .22) + vec2(.57, .08) * time);
     vec2 slope = .026 * fxShortWaves(p, pixel, time, vec4(3.79, 5.37, 7.12, 9.83),
       vec4(.32, -.71, .18, .92), vec4(.84, 2.71, 4.36, 1.43));
@@ -114,7 +139,7 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     // The projected short-wave tail and film share the same cutoff.
     // The surface averages back to continuous coverage in the distance.
     air.x *= clamp(1. + 4.1 * slope.x + 3.2 * slope.y, .04, 1.24);
-    slope -= chop.xy;
+    slope += wake.xy - chop.xy;
     vec3 n = normalize(normal + cross(normal, across) * slope.x + across * slope.y);
     float nv = clamp(dot(n, view), 0., 1.);
     // Unpolarised air-to-water Fresnel, also giving the refracted
@@ -137,8 +162,8 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     vec3 light = mix(body, fxWaterSky(s, ray), f)
       + uWaterLight.rgb * gameGlint(n, view, uWaterDirection, nv, rough);
     float opacity = mix(s.opacity * (1. - .6 * through.g), 1., f);
-    if (air.x * s.foam > 0.) {
-      float foam = min(1., s.foam * air.x);
+    if (air.x * s.foam + wake.a > 0.) {
+      float foam = min(1., s.foam * air.x + wake.a * (.45 + .42 * gust));
       vec3 white = vec3(.68, .78, .81) * (uWaterLight.w + .043 * uWaterLight.rgb * max(0., dot(n, uWaterDirection)));
       white *= mix(.48, .93, smoothstep(.19, 1.26, face));
       light = mix(light, white, foam);

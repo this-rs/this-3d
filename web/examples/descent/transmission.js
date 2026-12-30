@@ -1,4 +1,5 @@
 import {Vector4,DataTexture,RGFormat,LinearFilter,LinearMipmapLinearFilter,WebGLRenderTarget,HalfFloatType,NoBlending} from 'three';
+import {swimmerPathGLSL} from './swimmer-light.js';
 
 // Both canopy masks have the same size, sampling and mip convention.
 // Keep the two charts in separate channels to free one WebGL2 sampler
@@ -86,6 +87,7 @@ export function createTransmission(){
 }
 
 export const transmissionGLSL=/* glsl */`
+${swimmerPathGLSL}
 uniform sampler2D swimmerLayer;
 uniform bool traceSwimmer;
 uniform vec4 swimmerBounds;
@@ -124,13 +126,22 @@ vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wak
     reference=hit.a-bias;
   }
   float depth=max(0.,reference+eta);
-  // The suit is already lit in the capture pass. Shadow only the light
-  // scattered in the water, using the same incident light as the bed.
-  vec3 transmitted=daySubmerged(hit.rgb,waterLight*vec3(.0046,.075,.088),vec3(.36,.096,.112),depth,facing);
-  float path=depth/max(.5,-bent.y);
-  // Clear-water extinction is included in daySubmerged. Only entrained
-  // air adds a second scattering term, exactly zero when undisturbed.
-  transmitted=mix(transmitted,waterLight*vec3(.016,.14,.151),1.-exp(-path*3.8*wake.a));
+  // The capture includes incident illumination only. Apply extinction
+  // once along the final, refracted segment ending on this moving facet.
+  float path=depth/max(.36,-bent.y);
+  float bubbles=clamp(wake.a,0.,1.);
+  vec3 transmitted;
+  if(oceanParams.x>0.){
+    // At sea the unobstructed ray already supplies the full scattering
+    // integral. Retain the fraction in front of the swimmer. At depth
+    // the silhouette must converge to the actual neighbouring water.
+    vec3 tau=(suitExtinction+vec3(3.8*bubbles))*path;
+    transmitted=hit.rgb*exp(-tau)+water*(1.-exp(-tau-suitDiffuse*depth));
+  }else{
+    // A lake pixel can include sediment reflected off the bed behind
+    // the opaque body. Integrate the foreground column independently.
+    transmitted=swimmerPath(hit.rgb,waterLight,depth,0.,path,bubbles);
+  }
   coverage=smoothstep(.065,.15,hit.a);
   return mix(water,transmitted,coverage);
 }

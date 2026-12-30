@@ -53,6 +53,19 @@ test('vertical pressure opposes relative motion and follows a rising free surfac
   }
 });
 
+test('a submerged rig advected with the water column supplies no artificial propulsion',()=>{
+  const {sample,reactions}=createSwimmerLoads();
+  const k=.08,depth=7;
+  const water={wave:0,wavenumber:k,currentX:1,currentZ:-1.6,driftX:.4,driftZ:-.2,vertical:.9};
+  const gain=Math.exp(-k*depth);
+  const x=dt*(.4+.6*gain),z=dt*(-.2-1.4*gain);
+  sample(frame(0,{y:-depth-dt*.9*gain}),()=>water);
+  const load=sample(frame(dt,{x,z,y:-depth}),()=>water);
+  near(load.propulsion,0);
+  near(load.drag,0);
+  for(const station of reactions)near(Math.hypot(station.fx,station.fy,station.fz),0);
+});
+
 test('a backward hand pull creates thrust, recovery resists it and body translation alone adds none',()=>{
   function thrust(pull,y=-.6){
     const {sample}=createSwimmerLoads();

@@ -2,13 +2,13 @@ import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DataTexture, DepthTexture, DoubleSide, DynamicDrawUsage, FloatType, Group, HalfFloatType, InstancedBufferGeometry, InstancedInterleavedBuffer,
   Frustum, InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
-import {breakerLags,driftRatio} from './ocean.js';
+import {breakerLags,driftRatio,packetCurve} from './ocean.js';
 import {gameGlintGLSL} from './water-optics.js';
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
 import {meshesOf, wholeOf} from './scene-assets.js';
 import {sorter} from './rays-sheet.js';
 import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor} from './scene-effects-sim.js';
-import {wavesOf, frequencyOf, sampleWater} from './scene-water.js';
+import {wavesOf, frequencyOf, sampleWater, seaCurveGLSL} from './scene-water.js';
 import {skyLight, skyOf} from './sky.js';
 import {toColor as sceneColor} from './scene-color.js';
 export {wavesOf, turnsOf} from './scene-water.js';
@@ -335,11 +335,17 @@ function water(spec, {shared}) {
   const uniforms = {uTime: time, uWaves: {value: waves.map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uAbyss: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: sky}, uHorizon: {value: horizon},
     uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2},
     uWaterWind: {value: new Vector4(Math.cos(wind), Math.sin(wind), 2 * Math.PI / (spec.waveLength ?? 4), spec.waveSpeed ?? 1)},
+    uWaterFlow: {value: new Vector4()},
+    uWaterWake: {value: null}, uWaterPatch: {value: new Vector3()},
     uWaterOverrides: {value: new Vector2(Number(spec.skyColor !== undefined), Number(spec.horizonColor !== undefined))},
     ...shared.waterLight};
   // Authored waves use +omega*t, so travel towards the negative
   // wind axis. The speed factor is shared by phase and drift clocks.
   const windChart = uniforms.uWaterWind.value;
+  const drift = -driftRatio * Math.sqrt(9.81 / windChart.z) * windChart.w;
+  uniforms.uSeaParcel = {value: new Vector4()};
+  uniforms.uSeaPackets = {value: false};
+  uniforms.uSeaCurve = {value: waves.map(([x, z, , phase]) => new Vector4(...packetCurve(x, z, phase)))};
   const rotations = waves.map(([x, z]) => {
     const frequency = Math.sqrt(Math.hypot(x, z) / windChart.z);
     const drift = driftRatio * (x * windChart.x + z * windChart.y) / windChart.z;
@@ -350,13 +356,30 @@ function water(spec, {shared}) {
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
   // Physics may take several steps per frame, with many contacts at each
   // step. Keep a single set of scratch phases separate from the uniforms.
-  let scratch, sampledAt, clipRows;
+  let scratch, sampledAt, clipRows, flow, displayed, predicted;
   function advance(target, t) {
-    for (let k = 0; k < waves.length; k++) target[k].w = (waves[k][3] + t * rates[k]) % (2 * Math.PI);
+    const state = flow?.(t);
+    for (let k = 0; k < waves.length; k++) {
+      const q = target[k], shift = state ? q.x * state.offsetX + q.y * state.offsetZ : 0;
+      q.w = (waves[k][3] + t * rates[k] - shift) % (2 * Math.PI);
+    }
+    if (!uniforms.uSeaPackets.value) return state;
+    const dx = drift * windChart.x, dz = drift * windChart.y;
+    const parcel = new Vector4(state.offsetX + t * dx, state.offsetZ + t * dz,
+      state.currentX + dx, state.currentZ + dz);
+    return {...state, curves: uniforms.uSeaCurve.value, parcel};
   }
-  const vertex = `uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
+  function display(t) {
+    displayed = advance(uniforms.uWaves.value, t);
+    if (displayed?.parcel) uniforms.uSeaParcel.value.copy(displayed.parcel);
+    uniforms.uWaterFlow.value.set(displayed?.offsetX ?? 0, displayed?.offsetZ ?? 0,
+      displayed?.currentX ?? 0, displayed?.currentZ ?? 0);
+  }
+  const vertex = `${seaCurveGLSL}
+    uniform vec4 uSeaCurve[${waves.length}];
+    uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
     #ifdef FX_WATER_LIGHT
-      uniform vec4 uWaterWind;
+      uniform vec4 uWaterWind, uWaterFlow;
       uniform vec3 uBreakCos[${waves.length}], uBreakSin[${waves.length}];
       varying vec3 vWaterField, vWaterWind, vPastSea;
       varying vec2 vSeaOrbit;
@@ -366,19 +389,22 @@ function water(spec, {shared}) {
       #ifdef FX_WATER_LIGHT
         // Keep short crests attached to the local water chart. The
         // compression is the first-order convergence of orbital motion.
-        vWaterField = vec3(dot(position.xz, uWaterWind.xy), dot(position.xz, vec2(-uWaterWind.y, uWaterWind.x)), 0.);
+        vec2 parcel = position.xz - uWaterFlow.xy;
+        vWaterField = vec3(dot(parcel, uWaterWind.xy), dot(parcel, vec2(-uWaterWind.y, uWaterWind.x)), 0.);
         vPastSea = vec3(0.);
         vSeaOrbit = vec2(0.);
         vWaterWind = mat3(modelMatrix) * vec3(uWaterWind.x, 0., uWaterWind.y);
       #endif
       for (int k = 0; k < ${waves.length}; k++) {
         vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w;
-        vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy;
+        vec2 gradient = q.xy;
+        if (uSeaPackets) turn += curvePhase(uSeaCurve[k], position.xz - uSeaParcel.xy, gradient);
+        vHigh += q.z * sin(turn); slope += q.z * cos(turn) * gradient;
         #ifdef FX_WATER_LIGHT
           float freq = length(q.xy), h = q.z * sin(turn), tangent = q.z * cos(turn);
           vWaterField.z += freq * h;
           vPastSea += freq * (h * uBreakCos[k] - tangent * uBreakSin[k]);
-          vSeaOrbit += (tangent / freq) * vec2(dot(q.xy, uWaterWind.xy), dot(q.xy, vec2(-uWaterWind.y, uWaterWind.x)));
+          vSeaOrbit += (tangent / freq) * vec2(dot(gradient, uWaterWind.xy), dot(gradient, vec2(-uWaterWind.y, uWaterWind.x)));
         #endif
       }
       vUp = normalize(mat3(modelMatrix) * vec3(-slope.x, 1., -slope.y));
@@ -399,18 +425,28 @@ function water(spec, {shared}) {
   return {handle, first: new Mesh(g, first), mesh: new Mesh(g, over), alone: [new Mesh(g, first), new Mesh(g, alone)], geometries: [g], materials: [first, over, alone],
     update(t, {camera, cullWater}) {
       time.value = t;
-      advance(uniforms.uWaves.value, t);
+      display(t);
       if (cullWater && segments >= 32) clipRows ??= waterRows(g, waves);
       clipRows?.(cullWater ? camera : null, handle.matrixWorld);
     },
+    setWake(texture, x, z, span) {
+      uniforms.uWaterWake.value = texture;
+      uniforms.uWaterPatch.value.set(x, z, texture ? 1 / span : 0);
+    },
+    setFlow(field, packets) {
+      flow = field;
+      uniforms.uSeaPackets.value = !!field && packets;
+      sampledAt = undefined;
+      display(time.value);
+    },
     sample(x, z, t) {
-      if (t === time.value) return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z);
+      if (t === time.value) return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z, displayed);
       if (t !== sampledAt) {
         scratch ??= waves.map(wave => new Vector4(...wave));
-        advance(scratch, t);
+        predicted = advance(scratch, t);
         sampledAt = t;
       }
-      return sampleWater(scratch, rates, w, d, segments, x, z);
+      return sampleWater(scratch, rates, w, d, segments, x, z, predicted);
     },
     layers(put) {
       const {uWaves, uColor, uAbyss, uSky, uHorizon, uDepth, uOpacity, uFoam, uTall} = uniforms, [color, deep, sky, horizon] = [uColor, uAbyss, uSky, uHorizon].map(({value}) => value.toArray());
@@ -616,6 +652,15 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
         throw new TypeError('Expected unit water light direction, linear RGB and nonnegative diffuse gain');
       uWaterDirection.value.fromArray(direction);
       uWaterLight.value.set(...radiance, diffuse);
+    },
+    setWaterWake(id, texture, x = 0, z = 0, span = 1) {
+      if (texture !== null && (!texture?.isDataTexture || ![x, z, span].every(Number.isFinite) || span <= 0))
+        throw new TypeError('Expected a DataTexture with a finite wake chart or null');
+      waterById.get(id)?.setWake(texture, x, z, span);
+    },
+    setWaterFlow(id, field, packets = false) {
+      if (field !== null && typeof field !== 'function') throw new TypeError('Expected water flow function or null');
+      waterById.get(id)?.setFlow(field, packets);
     },
     sampleWaterAt(id, x, z, seconds) {
       const item = waterById.get(id);

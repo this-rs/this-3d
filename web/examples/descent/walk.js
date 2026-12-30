@@ -93,9 +93,16 @@ function smooth(a,b,n) {
   return u*u*(3-2*u);
 }
 
+// A supported foot anchors the walker. While afloat, the speed relevant
+// to both drag and the stroke cycle is measured through the moving water.
+function current(pose,key){
+  const {hydro}=pose;
+  return bounded(hydro?.[key],-8,8,0)*(1-bounded(hydro?.support,0,1,0));
+}
+
 // Horizontal force balance in world coordinates. Rotating the camera
 // redirects thrust, not the momentum already carried by the body.
-function propel(pose,depth,ux,uz,amount,effort,dt,paceOnLand) {
+function propel(pose,depth,ux,uz,amount,effort,dt,paceOnLand,cx,cz) {
   const hydro=pose.hydro;
   const water=bounded(hydro?.waterFraction,0,1,.9*smooth(0,1.42,depth));
   const load=bounded(hydro?.support,0,1,1-smooth(.6,1.45,depth));
@@ -120,13 +127,16 @@ function propel(pose,depth,ux,uz,amount,effort,dt,paceOnLand) {
   const thrust=load*traction*amount*walk+(1-load)*pull;
   const resistance=load*traction+(1-load)*(amount?85:300);
   const impulse=thrust*dt/mass;
-  const x=pose.vx+ux*impulse, z=pose.vz+uz*impulse;
+  // Solve in the fluid frame. Sole friction still acts against the
+  // stationary bed, so it alone includes the full ground velocity.
+  const anchor=1+dt*load*traction/mass;
+  const x=pose.vx+ux*impulse-cx*anchor, z=pose.vz+uz*impulse-cz*anchor;
   // Solve the scalar backward-Euler drag equation along the new
   // momentum direction. A long frame cannot reverse a slowing body.
   const b=1+dt*resistance/mass;
   const scale=2/(b+Math.sqrt(b*b+4*dt*drag*Math.hypot(x,z)/mass));
-  pose.vx=x*scale;
-  pose.vz=z*scale;
+  pose.vx=cx+x*scale;
+  pose.vz=cz+z*scale;
 }
 
 export function createWalker(height,obstacles=[],{swim=false,inertia=false,contact,fitness,power}={}) {
@@ -220,6 +230,7 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
     const s=Math.sin(pose.yaw), c=Math.cos(pose.yaw);
     const {x,z}=pose;
     const duration=Math.min(.1,seconds);
+    const cx=swim&&inertia?current(pose,'currentX'):0,cz=swim&&inertia?current(pose,'currentZ'):0;
     const ux=amount?(right*c-forward*s)/amount:0;
     const uz=amount?(-forward*c-right*s)/amount:0;
     let body=bodies.get(pose);
@@ -239,7 +250,8 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
         // Use the climb actually achieved after collision and sliding, not
         // the intended slope of the step ahead.
         const rise=amount&&travel?height(pose.x,pose.z)-floor:0;
-        body.update(duration,{speed:travel/duration,grade:travel?rise/travel:0,sprint:burst});
+        const speed=cx||cz?(amount?Math.hypot(pose.x-x-cx*duration,pose.z-z-cz*duration)/duration:0):travel/duration;
+        body.update(duration,{speed,grade:travel?rise/travel:0,sprint:burst});
       }
       return travel>0;
     }
@@ -251,8 +263,8 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
         const floor=height(pose.x,pose.z);
         if(!Number.isFinite(floor)){resetMotion(pose);break;}
         const vx=pose.vx,vz=pose.vz;
-        propel(pose,Math.max(0,(pose.hydro?.wave??0)-floor),ux,uz,Math.min(1,amount),effort,dt,land);
-        if(!amount&&Math.hypot(pose.vx,pose.vz)<.028){pose.vx=pose.vz=0;break;}
+        propel(pose,Math.max(0,(pose.hydro?.wave??0)-floor),ux,uz,Math.min(1,amount),effort,dt,land,cx,cz);
+        if(!amount&&!cx&&!cz&&Math.hypot(pose.vx,pose.vz)<.028){pose.vx=pose.vz=0;break;}
         step(pose,(vx+pose.vx)*dt*.5,(vz+pose.vz)*dt*.5,dt,true);
       }
       pose.coasting=pose.vx!==0||pose.vz!==0;
@@ -272,18 +284,25 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
 // The same momentum, turning radius and gait clock apply to a local
 // frame and to every input substep of an offscreen frame.
 export function advanceWalker(walk,look,controls,dt){
-  const {x,z}=look,{run}=controls;
+  const {x,z}=look,{run,forward=0,right=0}=controls;
+  const cx=current(look,'currentX'),cz=current(look,'currentZ');
   look.moving=walk(look,controls,dt);
+  // Drifting translates the body without rotating it into the current
+  // or replaying a crawl stroke for every metre carried downstream.
+  if((cx||cz)&&!forward&&!right){
+    look.moving=false;
+    look.pace=0;
+  }
   look.run=look.moving && (controls.sprint||run);
   if(look.moving){
     // Let the explorer turn into a swim or lateral step independently
     // of the camera boom. Shortest arc also covers the -pi/+pi seam.
-    const facing=Math.atan2(x-look.x,z-look.z);
+    const facing=cx||cz?look.yaw+Math.atan2(-right,forward):Math.atan2(x-look.x,z-look.z);
     const old=look.heading??look.yaw;
     const angle=Math.atan2(Math.sin(facing-old),Math.cos(facing-old));
     const limit=dt*(8-4.7*(look.hydro?.waterFraction??0));
     look.heading=old+Math.max(-limit,Math.min(limit,angle));
-    const travelled=Math.hypot(look.x-x,look.z-z);
+    const travelled=Math.hypot(look.x-x-cx*dt,look.z-z-cz*dt);
     look.distance+=travelled;
     look.pace=travelled/dt;
     look.elapsed+=dt;

@@ -3,7 +3,7 @@ import type {TrailHistory} from './scene-effects-sim.js';
 import type {SceneSky} from './scene-schema.js';
 import type {EffectLimits,SceneEffect} from './scene-effects-schema.js';
 type Triple=readonly number[];
-type WaterSample={height:number; verticalVelocity:number; normal:[number,number,number]};
+type WaterSample={height:number; verticalVelocity:number; currentX:number; currentZ:number; driftX:number; driftZ:number; normal:[number,number,number]};
 /** Light of three numbers and the share of it that is seen; `adds` where that hides nothing. */
 type Shown={mark:number;seed:number;light:Triple;share:number;adds:boolean};
 /** What each effect is at a moment, in metres of the world: what a ray goes through. A matrix is that of its own frame. */
@@ -34,6 +34,10 @@ export type SceneEffects={
    * Pass null to restore the authored response. */
   setWaterLight(direction:Triple,radiance:Triple,diffuse?:number):void;
   setWaterLight(direction:null):void;
+  /** Borrow a local RGBA field of optical slopes, height and entrained air. */
+  setWaterWake(id:string,texture:import('three').DataTexture|null,x?:number,z?:number,span?:number):void;
+  /** Background displacement (m) and its velocity (m/s) in the water chart. */
+  setWaterFlow(id:string,field:((seconds:number)=>{offsetX:number;offsetZ:number;currentX:number;currentZ:number})|null,packets?:boolean):void;
   /** Sample the last updated water mesh in the effect's local frame, in metres and seconds.
    * Height above the local plane, vertical speed and interpolated unit shading normal.
    * Null before update, after disposal, outside the rectangle or for a missing/hidden water. */

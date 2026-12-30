@@ -1,5 +1,6 @@
 import {BufferAttribute,BufferGeometry,Points,Sphere,ShaderMaterial,Vector4} from 'three';
 import {oceanGLSL} from '../../src/ocean.js';
+import {seaCurveGLSL} from '../../src/scene-water.js';
 import {daylightAirGLSL} from '../../src/daylight.js';
 
 // One bounded draw for wind-blown spray. Every candidate belongs to a
@@ -8,16 +9,18 @@ import {daylightAirGLSL} from '../../src/daylight.js';
 const side=112;
 const offshore=/* glsl */`
   uniform float sprayTime;
+  uniform vec2 oceanCurrent,localWindDirection;
   float seconds;
   ${oceanGLSL}
   vec2 launch(vec2 p,float age){
     seconds=sprayTime-age;
-    return oceanWave(p,.12).zw;
+    return oceanWave(p+age*oceanCurrent,.12).zw;
   }
 `;
 function local(count){
   return /* glsl */`
-  uniform vec4 uWaves[${count}],uWaterWind;
+  ${seaCurveGLSL}
+  uniform vec4 uSeaCurve[${count}],uWaves[${count}],uWaterWind,uWaterFlow;
   uniform float uTime;
   uniform vec2 bounds;
   vec2 launch(vec2 p,float age){
@@ -25,7 +28,10 @@ function local(count){
     for(int i=0;i<${count};i++){
       vec4 q=uWaves[i];
       float k=length(q.xy);
-      float y=q.z*sin(dot(q.xy,p)+q.w-age*sqrt(9.81*k)*uWaterWind.w);
+      float turn=dot(q.xy,p)+q.w-age*(sqrt(9.81*k)*uWaterWind.w-dot(q.xy,uWaterFlow.zw));
+      vec2 gradient=q.xy;
+      if(uSeaPackets)turn+=curvePhase(uSeaCurve[i],p-uSeaParcel.xy+age*uSeaParcel.zw,gradient);
+      float y=q.z*sin(turn);
       wave+=y*vec2(1.,k);
     }
     return wave;
@@ -66,7 +72,7 @@ export function spindrift(uniforms,water){
           vec2 wind=-uWaterWind.xy;
           float time=uTime;
         #else
-          const vec2 wind=vec2(0.,1.);
+          vec2 wind=localWindDirection;
           float time=sprayTime;
         #endif
         float phase=time/1.25+seed.x,age=1.25*fract(phase);

@@ -3,6 +3,21 @@
 // spreading the wind energy over a bank of shorter, crossing crests.
 // Same ordering and seed channels as crates/optics/src/authored.rs.
 import {rand} from './scene-effects-sim.js';
+import {packetBend} from './ocean.js';
+
+// The three corners, their visible slopes and the spray launch all
+// use the same deformation. The curve is stationary in the frame used
+// for backtracing bubble history, including on an accelerated sea.
+export const seaCurveGLSL = /* glsl */`
+uniform bool uSeaPackets;
+uniform vec4 uSeaParcel;
+float curvePhase(vec4 curve, vec2 p, inout vec2 gradient) {
+  float r = 2. * fract(dot(curve.xy, p) + curve.z) - 1.;
+  float t = 2. * abs(r) - 1.;
+  gradient += (6. * ${packetBend} * sign(r) * (1. - t * t)) * curve.xy;
+  return ${packetBend} * t * (1.5 - .5 * t * t) - curve.w;
+}
+`;
 
 const modes = [
   [.861, -.29, 9.4], [1.047, .67, 8.7], [1.217, .16, 7.9], [1.413, -.77, 7],
@@ -40,22 +55,44 @@ export const turnsOf = (waves, t, speed = 1) => waves.map(w => (w[3] + t * frequ
 
 // Match PlaneGeometry.rotateX(-PI/2) and the two triangles of Sea::meets.
 // A crest between grid points is not a contact with the displayed mesh.
-export function sampleWater(waves, rates, width, length, n, x, z) {
+export function sampleWater(waves, rates, width, length, n, x, z, flow) {
   if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > width / 2 || Math.abs(z) > length / 2) return null;
   const stepX = width / n, stepZ = length / n;
   const u = Math.min(n, (x + width / 2) / stepX), v = Math.min(n, (z + length / 2) / stepZ);
   const i = Math.min(n - 1, Math.floor(u)), j = Math.min(n - 1, Math.floor(v));
   const a = u - i, b = v - j;
   let height = 0, verticalVelocity = 0, nx = 0, ny = 0, nz = 0;
+  const east = flow?.currentX ?? 0, south = flow?.currentZ ?? 0;
+  let currentX = east, currentZ = south;
   function corner(ix, iz, weight) {
     if (weight === 0) return;
     const px = ix * stepX - width / 2, pz = iz * stepZ - length / 2;
     let dx = 0, dz = 0;
     for (let k = 0; k < waves.length; k++) {
-      const w = waves[k], turn = w.x * px + w.y * pz + w.w, slope = w.z * Math.cos(turn);
-      height += weight * w.z * Math.sin(turn);
-      verticalVelocity += weight * rates[k] * slope;
-      dx += w.x * slope; dz += w.y * slope;
+      const w = waves[k];
+      let turn = w.x * px + w.y * pz + w.w, gx = w.x, gz = w.y;
+      let rate = rates[k] - east * w.x - south * w.y;
+      if (flow?.curves) {
+        const c = flow.curves[k], q = flow.parcel;
+        const u = c.x * (px - q.x) + c.y * (pz - q.y) + c.z;
+        const r = 2 * (u - Math.floor(u)) - 1, t = 2 * Math.abs(r) - 1;
+        const d = 6 * packetBend * Math.sign(r) * (1 - t * t);
+        turn += packetBend * t * (1.5 - .5 * t * t) - c.w;
+        gx += d * c.x;
+        gz += d * c.y;
+        rate -= d * (q.z * c.x + q.w * c.y);
+      }
+      const slope = w.z * Math.cos(turn);
+      const h = weight * w.z * Math.sin(turn);
+      height += h;
+      // The mesh uses +omega*t. Crests carry parcels against k.
+      // Doppler shift changes the height at a fixed probe, never the
+      // intrinsic angular frequency of the orbit around the mean flow.
+      const speed = h * rates[k] / Math.hypot(w.x, w.y);
+      currentX -= speed * gx;
+      currentZ -= speed * gz;
+      verticalVelocity += weight * rate * slope;
+      dx += gx * slope; dz += gz * slope;
     }
     const s = weight / Math.hypot(dx, 1, dz);
     nx -= dx * s; ny += s; nz -= dz * s;
@@ -67,5 +104,5 @@ export function sampleWater(waves, rates, width, length, n, x, z) {
   // A finite time can still overflow when multiplied by a wave's frequency.
   if (!Number.isFinite(height)) return null;
   const s = Math.hypot(nx, ny, nz);
-  return {height, verticalVelocity, normal: [nx / s, ny / s, nz / s]};
+  return {height, verticalVelocity, currentX, currentZ, driftX: east, driftZ: south, normal: [nx / s, ny / s, nz / s]};
 }

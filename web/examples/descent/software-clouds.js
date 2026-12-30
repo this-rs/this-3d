@@ -4,6 +4,7 @@ import {Matrix3} from 'three';
 import {atmosphere,cloudCeiling as top,weatherField,opticalDensity} from './weather.js';
 import {radius as R,cloudFloor} from './site.js';
 import {initialSun} from './software-light.js';
+import {softwareTransport,groupSpeedRatio} from './sea-flow.js';
 
 const inner=R+cloudFloor,outer=R+top;
 const intervals=16,spacing=(top-cloudFloor)/intervals;
@@ -66,7 +67,7 @@ function parcels(weather,cloud,coarseFront){
   const m=air.uniforms.transport.value.elements,mix=air.uniforms.mixing.value,shear=air.uniforms.shear.value;
   const pressure=new Float64Array(4),wind=new Float64Array(4),front=new Float64Array(4);
   const cell=new Float64Array(4),vapour=new Float64Array(4);
-  const state={base:0};
+  const state={base:0,windRotation:air.uniforms.windRotation.value};
   let cellScale,vapourScale,humidity,dense,cross,rising,sinking,uplift;
   let warpX,warpY,warpZ,turnX,turnY,turnZ,broad,fine,edgeScale,scatter;
   function setTime(seconds,solar=initialSun,sky){
@@ -377,19 +378,26 @@ export function createCloudField(){
   // The same transported facets as orbital-water.js. Reuse the weather
   // samples and their mip chain instead of building another noise field.
   const gust=new Float64Array(4),air=new Float64Array(4);
-  function waterSlope(x,y,z,metres,clock){
-    const dot=3.9*x+.7*y-1.8*z;
-    const u=3.9-dot*x,v=.7-dot*y,w=-1.8-dot*z;
-    const a=R*x-clock*u,b=R*y-clock*v,c=R*z-clock*w;
+  const surface=softwareTransport(),travel=new Float64Array(3);
+  surface.set(0,0);
+  function waterSlope(x,y,z,metres){
+    const {x:wx,y:wy,z:wz}=state.windRotation;
+    const wind=Math.hypot(wy*z-wz*y,wz*x-wx*z,wx*y-wy*x);
+    const a=R*(m[0]*x+m[3]*y+m[6]*z),b=R*(m[1]*x+m[4]*y+m[7]*z),c=R*(m[2]*x+m[5]*y+m[8]*z);
     const X=.36*a-.8*b+.48*c,Y=.48*a+.6*b+.64*c,Z=-.8*a+.6*c;
     let exposure=0;
     if(metres<3900){
       field(weather,X/91270,Y/58830,Z/36670,air);
       exposure=(air[1]+.57*air[3])*(1-smooth((metres-600)/3300));
       if(metres<640){
-        const i=X+1270*air[1]+.26*clock*(.36*u-.8*v+.48*w);
-        const j=Y+1270*air[2]+.26*clock*(.48*u+.6*v+.64*w);
-        const k=Z+1270*air[3]+.26*clock*(-.8*u+.6*w);
+        surface.at(x,y,z,travel);
+        const a=surface.travel;
+        const u=x*R-travel[0]-groupSpeedRatio*(a[1]*z-a[2]*y);
+        const v=y*R-travel[1]-groupSpeedRatio*(a[2]*x-a[0]*z);
+        const w=z*R-travel[2]-groupSpeedRatio*(a[0]*y-a[1]*x);
+        const i=1270*air[1]+.36*u-.8*v+.48*w;
+        const j=1270*air[2]+.48*u+.6*v+.64*w;
+        const k=1270*air[3]-.8*u+.6*w;
         field(weather,(.36*i-.8*j+.48*k)/8230,(.48*i+.6*j+.64*k)/5480,(-.8*i+.6*k)/3640,gust);
         exposure+=(.71*gust[0]-.52*gust[1]+1.15*gust[2]-.87*gust[3])*(1-smooth((metres-110)/530));
       }
@@ -397,7 +405,7 @@ export function createCloudField(){
     const i=X+334800,j=Y-105300,k=Z+72800;
     coarseFront((.36*i-.8*j+.48*k)/9631000,(.48*i+.6*j+.64*k)/4130000,(-.8*i+.6*k)/5710000,metres*.3,gust);
     const drift=exposure+1.65*gust[2]-1.15*gust[3];
-    return Math.sqrt(.003+.00512*Math.min(3.8,Math.max(.35,1.38+1.48*drift)));
+    return Math.sqrt(.003+.00512*Math.min(3.8,Math.max(.35,.65+.078*wind+1.48*drift)));
   }
-  return {trace,setTime,waterSlope};
+  return {trace,setTime,setSeaTime:surface.set,waterSlope};
 }

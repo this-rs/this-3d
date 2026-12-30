@@ -100,28 +100,52 @@ export function weatherField() {
 }
 
 const tuftPeriod=183;
+// The skew vector of the global wind, in m/s at sea level. The
+// cloud transport, spray and mixed layer all use this same field.
+export function windAxisAt(t){
+  const south=(3550/810)*Math.cos(t/810)+(620/241)*Math.cos(t/241);
+  const tilt=(3550*Math.sin(t/810)+620*Math.sin(t/241))/radius;
+  const east=14+(1950/970)*Math.cos(t/970);
+  return [south,east*Math.sin(tilt),-east*Math.cos(tilt)];
+}
+
+// Mean rotation between two atmospheric instants. Integrating a linear
+// current response this way also handles a paused or accelerated sky.
+// Expand sin(tilt) and cos(tilt) to second order (|tilt| < .00066,
+// error below 1 nm/s), then integrate the products of harmonics.
+export function meanWindAxis(a,b){
+  if(a===b)return windAxisAt(a);
+  const t=(a+b)*.5,h=(b-a)*.5;
+  const mean=(fn,w)=>fn(w*t)*(w*h===0?1:Math.sin(w*h)/(w*h));
+  const zonal=(fn,w)=>14*mean(fn,w)+(.5*1950/970)*(mean(fn,w+1/970)+mean(fn,w-1/970));
+  const s=1/810,r=1/241,u=3550/radius,v=620/radius;
+  const cos=w=>zonal(Math.cos,w),east=cos(0);
+  return [3550*s*mean(Math.cos,s)+620*r*mean(Math.cos,r),
+    u*zonal(Math.sin,s)+v*zonal(Math.sin,r),
+    -east+.25*(u*u*(east-cos(2*s))+v*v*(east-cos(2*r)))+.5*u*v*(cos(s-r)-cos(s+r))];
+}
+
 // Backtrace a moving pressure system across the date line and poles.
 // Compute this once per simulation tick, in double precision. The camera,
 // the water mirror and the underwater view share the same air mass.
 export function atmosphere(){
-  const tuftOrigin=new Vector3();
+  const tuftOrigin=new Vector3(),windRotation=new Vector3();
   const drift=new Matrix3(),transport=new Matrix3(),mixing=new Vector3(),shear=new Vector3();
   let time;
   return {
-    uniforms:{tuftOrigin:{value:tuftOrigin},transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
+    uniforms:{windRotation:{value:windRotation},tuftOrigin:{value:tuftOrigin},transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
     // Velocity of the transported pressure field at a unit planetary
     // direction, in m/s at sea level. Differentiate the inverse drift:
     // the east rotation axis is itself tilted by the south rotation.
     windAt(x,y,z){
-      const east=14+(1950/970)*Math.cos(time/970);
-      const south=(3550/810)*Math.cos(time/810)+(620/241)*Math.cos(time/241);
-      const wy=-east*drift.elements[5],wz=-east*drift.elements[8];
+      const {x:south,y:wy,z:wz}=windRotation;
       return [wy*z-wz*y,wz*x-south*z,south*y-wy*x];
     },
     update(seconds,basis){
       const changed=time!==seconds;
       if(changed){
         time=seconds;
+        windRotation.fromArray(windAxisAt(time));
         // Exact integrals of the zonal and cross-wind angular speeds.
         const east=(14*time+1950*Math.sin(time/970))/radius;
         const south=(3550*Math.sin(time/810)+620*Math.sin(time/241))/radius;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {createWalker,walkSpeed,runSpeed,resetMotion} from '../examples/descent/walk.js';
+import {createWalker,advanceWalker,walkSpeed,runSpeed,resetMotion} from '../examples/descent/walk.js';
 import {createSwimmerPhysics} from '../src/swimmer-physics.js';
 import {elevation,eyeHeight,grid} from '../examples/descent/site.js';
 import {buildRings} from '../presentation/planet-rings.js';
@@ -170,6 +170,39 @@ test('swim speeds remain independent of frame rate in deep water',()=>{
 });
 
 const inertial={swim:true,inertia:true},sprint={forward:1,run:true};
+test('a passive swimmer drifts without turning, spending effort or advancing the stroke cycle',()=>{
+  const move=createWalker(()=>-12,[],inertial);
+  const hydro={support:0,waterFraction:.9,dragArea:.13,currentX:.48,currentZ:.016};
+  for(const fps of [20,60,120]){
+    const p={...start(),heading:1.2,elapsed:0,distance:0,hydro};
+    for(let i=0;i<fps*3;i++)advanceWalker(move,p,{},1/fps);
+    ok(p.x>1.3&&p.x<1.4&&p.z>.04);
+    ok(Math.abs(p.vx-.48)<.0001);
+    equal(p.moving,false);
+    equal(p.heading,1.2);
+    equal(p.distance,0);
+    equal(p.pace,0);
+    equal(p.exertion,undefined);
+    const z=p.z;
+    for(let i=0;i<fps*3;i++)advanceWalker(move,p,{forward:1},1/fps);
+    near(p.heading,0);
+    ok(p.pace>1&&p.pace<1.18);
+    near(p.distance,z-p.z+.016*3);
+  }
+});
+
+test('a weak current moves a floating body but cannot slide braced feet',()=>{
+  const move=createWalker(()=>-.35,[],inertial);
+  const p={...start(),hydro:{support:1,waterFraction:.2,currentX:1,currentZ:-1}};
+  equal(move(p,{},.1),false);
+  near(p.x,0);
+  near(p.z,0);
+  const drift=createWalker(()=>-12,[],inertial);
+  p.hydro={support:0,waterFraction:1,currentX:.012};
+  for(let i=0;i<60;i++)drift(p,{},1/60);
+  ok(p.x>.008&&p.x<.012);
+});
+
 test('a swimming stroke builds momentum, coasts to rest and remains stable across refresh rates',()=>{
   const move=createWalker(()=>-6,[],inertial);
   let baseline;

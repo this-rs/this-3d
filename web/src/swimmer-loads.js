@@ -12,8 +12,20 @@ for(let i=0;i<2;i++)stations.push(
   [11+i,2+i,.35,3.45,.058,.032],[11+i,2+i,.91,1.90,.052,.019],
 );
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
+// Wind waves produce orbital motion which decays with immersion, whereas
+// the background current also transports a diver below the wave train.
+// In a lake the resolved wake is confined to the upper layer.
+export function swimmerCurrent(water,depth,out){
+  const gain=Math.exp(-Math.max(0,depth)*(water.wavenumber??2.5));
+  const {driftX=0,driftZ=0,currentX=0,currentZ=0}=water;
+  out.currentX=driftX+(currentX-driftX)*gain;
+  out.currentZ=driftZ+(currentZ-driftZ)*gain;
+  return gain;
+}
+
 export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
   const prior=new Float64Array(stations.length*3);
+  const flow={};
   // Scratch buffer consumed by the wake in the same fixed tick. Each
   // entry stores position, footprint and force on the water in newtons.
   const reactions=stations.map(([,b,t,,radius,area])=>{
@@ -39,9 +51,10 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
       cx+=litres*side;
       cz+=litres*forward;
       const water=surface(px,pz);
-      const coupling=Math.exp(-Math.max(0,water.wave-py)/.4);
-      const vx=(px-prior[k])*rate-(water.currentX??0)*coupling;
-      const vz=(pz-prior[k+2])*rate-(water.currentZ??0)*coupling;
+      const coupling=swimmerCurrent(water,water.wave-py,flow);
+      const vx=(px-prior[k])*rate-flow.currentX;
+      const vz=(pz-prior[k+2])*rate-flow.currentZ;
+      const tow=lastForward+s*flow.currentX+c*flow.currentZ;
       const speed=-s*vx-c*vz;
       prior[k]=px;prior[k+1]=py;prior[k+2]=pz;
       // Submerged spherical cap fraction. A finite radius avoids impulses
@@ -70,7 +83,11 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
       volume+=displaced;
       const length2=Math.max(.0001,dx*dx+dy*dy+dz*dz);
       const axis=dx*s+dz*c,section=area*wet;
-      const relative=vy-(water.vertical??0)*clamp(1+3*(py-water.wave),0,1);
+      // The sampled derivative is at a fixed point. Undo the translation
+      // of the wave field before comparing against an advected station.
+      const vertical=(water.vertical??0)+(water.driftX??0)*(water.slopeX??0)+(water.driftZ??0)*(water.slopeZ??0);
+      const rise=vertical*(water.wavenumber?coupling:clamp(1+3*(py-water.wave),0,1));
+      const relative=vy-(rise-(water.frameSpeed??0));
       const n=b<2&&t>.8?Math.hypot(v.nx,v.ny,v.nz):0;
       let pressure;
       if(n>1e-6&&Number.isFinite(n)){
@@ -88,9 +105,9 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
         pressure=-source.fy;
         // Remove the drag of an identically oriented hand carried
         // passively by the controller, retaining the actual paddle load.
-        const face=-s*nx-c*nz,passive=lastForward*face;
+        const face=-s*nx-c*nz,passive=tow*face;
         const towing=scale*(.98*face*passive*Math.min(3,Math.abs(passive))
-          +.105*lastForward*Math.min(3,Math.abs(lastForward)));
+          +.105*tow*Math.min(3,Math.abs(tow)));
         propulsion+=towing+s*source.fx+c*source.fz;
         dragArea+=section*(.105+.895*Math.abs(face));
       }else{
@@ -99,7 +116,7 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
         // The arms pull against the water. Subtract the translation term
         // already paid by the horizontal controller, leaving the stroke.
         if(a===5||a===6||a===9||a===10){
-          const delta=speed*Math.abs(speed)-lastForward*Math.abs(lastForward);
+          const delta=speed*Math.abs(speed)-tow*Math.abs(tow);
           propulsion-=.5*density*.85*frontal*clamp(delta,-16,16);
         }
         pressure=-.5*density*.86*section*(1-.85*dy*dy/length2)

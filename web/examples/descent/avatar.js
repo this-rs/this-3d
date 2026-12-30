@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {daylightGLSL} from '../../src/daylight.js';
 import {causticLight} from './caustics.js';
+import {swimmerLightGLSL} from './swimmer-light.js';
 import {createHands,handMotion} from './hands.js';
 import {normalLoad} from './foot-loads.js';
 import {athlete,athleteSurface,faceMotion} from './athlete.js';
@@ -492,6 +493,7 @@ const fragmentShader=daylightGLSL+garmentGLSL+causticLight+athleteSurface+/* gls
 ${lakeSurface}
 uniform sampler2D field;
 ${lakeOptics}
+uniform float oceanLevel;
 uniform bool submergedView;
 uniform int waterPass;
 varying vec4 damp;
@@ -580,34 +582,27 @@ vec4 rivulets(vec2 p,vec2 gravity,float aa,float weight,float discharge){
   }
   return weight*water;
 }
-// Both sides of the interface see the same submerged material. The
-// water-to-skin/cloth index contrast is much lower than in air. Keep a
-// weak rough specular lobe, with no second sky reflected off the suit.
-vec3 immersedLight(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,
-    vec3 surface,vec3 sigma,float depth,float focus){
-  vec3 l=-refract(-sun,surface,1./1.333);
-  vec3 beam=dayBeam*exp(-sigma*depth/max(.35,l.y));
-  float nl=max(0.,dot(n,l)),nv=max(.001,dot(n,view));
-  vec3 halfVector=(l+view)*inversesqrt(max(.00001,2.+2.*dot(l,view)));
-  float nh=clamp(dot(n,halfVector),0.,1.);
-  float a=max(.1,roughness*roughness),a2=a*a;
-  float d=nh*nh*(a2-1.)+1.;
-  float g=.5/max(.001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
-  float f=dayFresnel(dot(view,halfVector),.003)*smoothstep(0.,.045,nv);
-  vec3 diffuse=base*mix(dayAmbient(n,vis),dayFill(sun.y)*vec3(.092,.24,.31)*vis.g,.47)*exp(-sigma*depth);
-  float entry=1.-dayFresnel(dot(sun,surface),.0204);
-  return diffuse+beam*(entry*focus*vis.r*nl)*((1.-f)*base+f*a2*g/(d*d));
+${swimmerLightGLSL}
+vec3 suitLight(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,vec3 wave,float depth){
+  bool sea=oceanParams.x>0.;
+  vec3 entry=normalize(vec3(wave.x,1.+(sea?.32:12.)*depth,wave.y));
+  // The lake caustic chart is projected onto its shallow bed. It is
+  // not a light source in the open ocean or above the local waterline.
+  float focus=sea?1.:mix(1.,focusedSun(vec3(world.x,-depth,world.z)),.58);
+  return immersedLight(base,n,view,roughness,vis,entry,depth,focus);
 }
 void main(){
   bool mirrorPass=mirrorEye && !submergedView;
-  vec4 wave=(world.y<.20||oceanParams.x>0.) && wakeChart.z>0.?lakeSample(surfaceXZ):vec4(0.);
+  // Classify each limb at its real position, independently of the
+  // displaced point where the camera ray leaves the water.
+  vec4 wave=(world.y<.20||oceanParams.x>0.) && wakeChart.z>0.?lakeSample(world.xz):vec4(0.);
   float contact=world.y-wave.z;
   if((mirrorPass||waterPass==2)&&contact<0.)discard;
-  if(waterPass==1&&contact>.004)discard;
+  if((waterPass==1||submergedView)&&contact>.004)discard;
   vec3 n=normalize(up),eye=normalize(cameraPosition-world);
   vec3 vis=dayVisibility(world.xz);
   vec3 skyFill=dayFill(sun.y);
-  vec3 waterLight=skyFill*mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
+  vec3 waterLight=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
   // Fabric bunches at the boot, bent knee, belt and sleeve. Break
   // coherence across the two legs and taper the folds into flat panels.
   vec3 q=local*vec3(37.,28.,41.);
@@ -699,12 +694,27 @@ void main(){
   }
   vis.g*=occlusion;
   vis.r*=mix(.45,1.,occlusion);
-  if(waterPass==1){
+  if(waterPass==1||submergedView){
     float depth=max(0.,-contact);
-    vec3 entry=normalize(vec3(wave.x,1.+12.*depth,wave.y));
-    vec3 view=-refract(-eye,vec3(0.,1.,0.),1./1.333);
-    vec3 lit=immersedLight(base,n,view,cloth.a,vis,entry,vec3(.36,.096,.112),depth,.35+.65*focusedSun(world));
-    gl_FragColor=vec4(lit,(oceanParams.x>0.?1.2:.25)+oceanDatum-world.y);
+    vec3 view=waterPass==1?-refract(-eye,vec3(0.,1.,0.),1./1.333):eye;
+    vec3 lit=suitLight(base,n,view,cloth.a,vis,wave.xyz,depth);
+    if(waterPass==1){
+      gl_FragColor=vec4(lit,(oceanParams.x>0.?1.2:.25)+oceanDatum-world.y);
+      return;
+    }
+    float reach=length(cameraPosition-world);
+    float eyeDepth=abs(cameraPosition.y-oceanLevel);
+    if(mirrorEye){
+      // The underside pass removes its virtual foreground and replaces
+      // it with the real surface-to-eye path. Match that inverse exactly.
+      float front=min(10.,reach*eyeDepth/max(.001,eyeDepth+depth));
+      vec3 exitLight=swimmerPath(lit,waterLight,depth,0.,reach-front,0.);
+      vec3 background=skyFill*vec3(.008,.102,.124);
+      gl_FragColor=vec4(mix(background,exitLight,exp(-vec3(.26,.095,.071)*front)),1.);
+    }else{
+      vec3 colour=swimmerPath(lit,waterLight,depth,eyeDepth,reach,0.);
+      gl_FragColor=vec4(dayDisplay(colour),1.);
+    }
     return;
   }
   // A continuous film narrows the lobe but the foam backing keeps
@@ -772,14 +782,7 @@ void main(){
     vec3 environment=mix(lake,min(sky,vec3(2.)),smoothstep(-.065,.16,reflected.y));
     radiance+=gloss*fresnel*environment*.91;
   }
-  if(submergedView) {
-    float depth=max(0.,-contact);
-    vec3 sigma=vec3(.26,.095,.071);
-    vec3 lit=immersedLight(base,n,eye,cloth.a,vis,vec3(0.,1.,0.),sigma,depth,.25+.75*focusedSun(world));
-    vec3 transmittance=exp(-sigma*length(cameraPosition-world));
-    radiance=mix(skyFill*vec3(.008,.102,.124),lit,transmittance);
-  }
-  if(!submergedView && !mirrorEye && (world.y<.20||oceanParams.x>0.) && wakeChart.z>0.) {
+  if(!mirrorEye && (world.y<.20||oceanParams.x>0.) && wakeChart.z>0.) {
     float film=dayFresnel(max(0.,eye.y),.0204);
     if(waterPass==0 && contact<0.){
       float depth=max(0.,-contact);
@@ -789,7 +792,7 @@ void main(){
       // vector from the unrefracted body cannot match across its silhouette.
       vec2 ndc=2.*gl_FragCoord.xy/size-1.;
       vec3 ray=normalize(vec3(ndc.x/projectionMatrix[0][0],ndc.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix));
-      vec2 p=cameraPosition.xz+ray.xz*(cameraPosition.y/max(.01,-ray.y));
+      vec2 p=oceanParams.x>0.?surfaceXZ:cameraPosition.xz+ray.xz*(cameraPosition.y/max(.01,-ray.y));
       mat2 dp;
       vec4 wake;
       float broken;
@@ -800,15 +803,10 @@ void main(){
       vec3 view=-refract(-eye,waterNormal,1./1.333);
       // The short wake can tilt both rays at contact. Deeper down the
       // solar entry and viewing exit cease to share the same facet.
-      vec3 entry=normalize(vec3(wave.x,1.+12.*depth,wave.y));
-      vec3 sigma=vec3(.36,.096,.112);
-      vec3 lit=immersedLight(base,n,view,cloth.a,vis,entry,sigma,depth,.35+.65*focusedSun(world));
-      vec3 transmitted=daySubmerged(lit,waterLight*vec3(.0046,.075,.088),sigma,depth,facing);
-      // Reduce contrast in the aerated layer along the path from the
-      // submerged body to the interface. In clear water it vanishes.
-      float path=depth/max(.5,view.y);
-      float haze=1.-exp(-path*3.8*wave.a);
-      transmitted=mix(transmitted,waterLight*vec3(.016,.14,.151),haze);
+      vec3 lit=suitLight(base,n,view,cloth.a,vis,wave.xyz,depth);
+      float exitDepth=max(0.,wake.z-world.y);
+      float path=exitDepth/max(.36,view.y);
+      vec3 transmitted=swimmerPath(lit,waterLight,exitDepth,0.,path,clamp(wake.a,0.,1.));
       vec3 r=reflect(ray,waterNormal);
       r.y=max(r.y,-.35*ray.y);
       r=normalize(r);
@@ -915,7 +913,7 @@ export function createAvatar({sun,light,height,wardrobe}){
   // Hands, toes, mouth, shoulders, sternum, pelvis, elbows, knees and
   // crown. Pairs use the same anatomical order as the wake contacts.
   const points=Array.from({length:14},()=>({x:0,y:0,z:0}));
-  const contacts=points.slice(0,4),mouth=points[4];
+  const contacts=points.slice(0,4),mouth=points[4],eyes=new T.Vector3();
   const tips=Array.from({length:10},()=>new T.Vector3());
   // The bind pose faces +Z, so local -X is the wearer's right.
   // Keep the sole probes independent of the 14 fluid/collision points.
@@ -1021,7 +1019,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     mesh.geometry=outfits[model]??=outfit(wetsuit,close||portrait,portrait);
   }
   function update({x,z,yaw,elapsed,distance,speed,swim:immersion,base,dive:targetDive=0,pitch=0,roll=0,wetsuit=false,velocity=0,close=false,portrait=false,
-    depth=0,thrust=0,support=1-immersion,emerge:surfacing=0,grounded},surfaceAt,reactions){
+    depth=0,thrust=0,support=1-immersion,emerge:surfacing=0,grounded,relativeVelocity=velocity,surfaceHeight=0},surfaceAt,reactions){
     selectOutfit({wetsuit,close,portrait});
     const phaseBlink=(elapsed+.42*Math.sin(.63*elapsed))%3.8;
     uniforms.blink.value=smooth(phaseBlink,2.1,2.168)*(1-smooth(phaseBlink,2.18,2.294));
@@ -1132,7 +1130,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     // At zero forward speed a vertical dive still needs a pull and kick.
     // Integrate through stops to avoid resetting the limb phase mid-stroke.
     if(!continuous||elapsed===0)verticalTravel=0;
-    else verticalTravel+=Math.min(.1,dt)*dive*(1-move)*(.54+.72*Math.abs(velocity));
+    else verticalTravel+=Math.min(.1,dt)*dive*(1-move)*(.54+.72*Math.abs(relativeVelocity));
     // Never scale accumulated travel by a pose blend. That would replay
     // every previous kick backwards on the way out of a long dive.
     const travel=distance+verticalTravel,stroke=tau*travel/2.39,scull=elapsed*3.13;
@@ -1161,7 +1159,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     const ribs=smooth(Math.cos(stroke*.5-2.02),.716,.995)*crawl;
     const kickPhase=3*stroke+.96+.12*Math.sin(stroke)+.14*ribs;
     const submerged=swim*dive,undulation=submerged*(1-.4*emerge);
-    const uncoil=swim*(.105*emerge+.044*dive*clamp(velocity,-1,1));
+    const uncoil=swim*(.105*emerge+.044*dive*clamp(relativeVelocity,-1,1));
     const transfer=4*wade*support*(1-support);
     const weightShift=.043*weight*land+(.046+.014*breath)*rest+.038*tread*Math.sin(scull);
     pivot.set((.034-.014*run)*weight*land+.004*shift+.041*rest*(1-steep)+.032*crawl*Math.sin(stroke)+.014*transfer*weight*move,
@@ -1410,7 +1408,9 @@ export function createAvatar({sun,light,height,wardrobe}){
       const m=orient.elements;
       up.set(m[1],m[5],m[9]);
     }else up.set(0,1,0);
-    const level=base+pivot.y-up.dot(pivot);
+    // Measure the airway and hand recovery above the local waterline.
+    // A passing crest can be several metres above mean sea level.
+    const level=base-surfaceHeight+pivot.y-up.dot(pivot);
     // Keep eyes down along the lane. Inhale on the rising shoulder,
     // turning the face sideways before the arm passes the ear.
     // Stabilise the gaze as the chest pitches over the support leg.
@@ -1614,6 +1614,9 @@ export function createAvatar({sun,light,height,wardrobe}){
       locate(sole.ball,bone,lx,pad,soleLength);
     }
     locate(mouth,2,0,1.604,.133);
+    // The optical centre sits behind the goggles, on the same head
+    // joint as the mouth. It is not an additional pressure station.
+    locate(eyes,2,0,1.659,.129);
     locate(points[5],12,arm,shoulder,0);
     locate(points[6],6,-arm,shoulder,0);
     locate(points[7],1,0,1.313,0);
@@ -1645,7 +1648,7 @@ export function createAvatar({sun,light,height,wardrobe}){
       for(let c=0;c<3;c++)moisture[3*vertebrae[i]+c]=mix(moisture[c],moisture[3+c],t);
     }
   }
-  return {mesh,contacts,mouth,points,tips,soles,update,selectOutfit,reset,applyFilm,impact,get settling(){return settling;},get acting(){return acting;},dispose(){
+  return {mesh,contacts,mouth,eyes,points,tips,soles,update,selectOutfit,reset,applyFilm,impact,get settling(){return settling;},get acting(){return acting;},dispose(){
     if(!wardrobe)outfits.forEach(g=>g.dispose());
     material.dispose();
   }};

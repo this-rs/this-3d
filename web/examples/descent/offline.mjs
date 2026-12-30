@@ -7,12 +7,13 @@ import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bakePlanet} from './software-planet.js';
+import {currentDefine} from './build-game.mjs';
 import {maps} from './scans.js';
 
 const kernel=new URL('../../build/planet.wasm',import.meta.url);
 function planetDefine(){
   const bytes=existsSync(kernel)?readFileSync(kernel,'base64'):'';
-  return {__NADIR_RUST_PLANET__:JSON.stringify(bytes)};
+  return {__NADIR_RUST_PLANET__:JSON.stringify(bytes),...(bytes?currentDefine(bytes):{})};
 }
 
 export function inlineScans(district){

@@ -5,6 +5,7 @@ import {createSoftwareBiome} from './software-biome.js';
 import {drawDiscs,initialSun} from './software-light.js';
 import {projectSun} from '../../src/solar-position.js';
 import {oceanSpectrum} from '../../src/ocean.js';
+import {createSeaFlow} from './sea-flow.js';
 import {oceanGrid} from './ocean-grid.js';
 import {smooth} from '../../presentation/planet-rings.js';
 
@@ -43,7 +44,7 @@ function sample(tile,i,j){
 // quadrant boundary both workers see the same triangles and edge ties.
 export function groundRenderer(clouds=createCloudField()){
   let frame,biome,rings,depths,slopes,sky,pose,terrainDepth,lighting;
-  let state,spectrum,waves,seaGrid;
+  let state,spectrum,waves,seaGrid,flow;
   const vertices=new Float64Array(stride*(side*side+2));
   const starts=new Int16Array(side),ends=new Int16Array(side);
   const color=new Float64Array(6),sampleAir=new Float64Array(4);
@@ -53,15 +54,18 @@ export function groundRenderer(clouds=createCloudField()){
   return function render(view,id,output){
     const {width,height,focal,time,ground,sky:celestial}=view;
     const {lat,lon,x,y:eyeY,z,pitch,yaw}=ground;
-    if(state!==view.sea){
-      state=view.sea;
-      spectrum=state&&state!=='lake'?oceanSpectrum(state):null;
-    }
     if(!frame||frame.lat!==lat||frame.lon!==lon){
       frame=worldFrame(lat,lon);
+      flow=state=spectrum=undefined;
       biome=undefined;
       rings=new Map();
     }
+    if(state!==view.sea){
+      state=view.sea;
+      spectrum=state&&state!=='lake'?oceanSpectrum(state,flow??=createSeaFlow(frame.basis)):null;
+    }
+    if(spectrum)flow.setWeather(view.waveTime??0,time);
+    const drift=spectrum?flow.sample(view.waveTime??0):null;
     if(!biome||lighting?.phase!==celestial?.phase||lighting?.sun.some((v,i)=>v!==celestial?.sun[i])){
       biome=createSoftwareBiome(frame,celestial);
       lighting=celestial;
@@ -348,7 +352,7 @@ export function groundRenderer(clouds=createCloudField()){
           if(!displaced)d=depths[k]=surface;
           water(x+a*d,z+c*d,Math.max(.001,-heightAt(a*d,c*d)),a/len,b/len,c/len,d/focal,
             spectrum?view.waveTime??0:time,color,spectrum?.params[3]??1,
-            displaced?waves[3*k]:0,displaced?waves[3*k+1]:0,displaced?waves[3*k+2]:0,moonTransmission);
+            displaced?waves[3*k]:0,displaced?waves[3*k+1]:0,displaced?waves[3*k+2]:0,moonTransmission,drift,flow?.axis);
           if(eyeY<60&&color[3]<.58){
             const u=Math.atan2(a,-c)*directions/tau+directions,v=color[3]*80;
             const i=Math.floor(u),j=Math.floor(v),t=u-i,s=v-j;

@@ -12,7 +12,7 @@ function ease(time,start,end){
 // immersion, stroke, dive depth and ascent use the interactive simulation.
 export function createCrossing(view,{footContact=true}={}){
   const walk=createWalker(view.groundAt,view.obstacles,{swim:true,inertia:true});
-  const p={x:0,z:-36,yaw:0,heading:0,elapsed:0,distance:0,thirdPerson:true,wetsuit:true};
+  const p={x:0,z:-36,yaw:0,heading:0,elapsed:0,distance:0,moving:false,pace:0,thirdPerson:true,wetsuit:true};
   let step=-1;
   return function advance(t){
     if(!Number.isFinite(t)||t<0)throw new RangeError('Expected seconds from the start of the crossing');
@@ -22,15 +22,12 @@ export function createCrossing(view,{footContact=true}={}){
     // Tick at 60 Hz even when still frames are requested seconds apart.
     // The camera is free to orbit without redirecting the propulsive force.
     while(step<frame){
-      p.elapsed=++step/60;
-      const now=landing+p.elapsed,{x,z}=p;
+      const now=landing+(++step)/60;
       p.time=now;
       p.dive=now>=14.5&&now<16.45?1:now>=16.93&&now<21?-1:0;
       const run=ease(now,7.25,8.05);
-      p.moving=step>0&&walk(p,{forward:1,run},1/60);
-      const travel=Math.hypot(p.x-x,p.z-z);
-      p.pace=travel*60;
-      p.distance+=travel;
+      if(step)advanceWalker(walk,p,{forward:1,run},1/60);
+      p.elapsed=step/60;
       p.hydro=view.simulate({...p,footContact:footContact&&time>=landing}).hydro;
     }
     const side=ease(time,4.92,8.42);

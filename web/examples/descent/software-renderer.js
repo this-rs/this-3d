@@ -17,6 +17,7 @@ export function softwareRenderer(){
   const ground=groundRenderer(clouds);
   return function render(view,id,output){
     const {width:w,height:h,focal,reference=focal,floor,basis,time,lunarSea,solar=initialSun}=view;
+    clouds.setSeaTime(view.waveTime??0,time);
     if(view.ground&&view.groundWeight===1)return ground(view,id,output);
     // At planetary scale the observer's eclipse is not global.
     clouds.setTime(time,solar,floor<130000?view.sky:undefined);
@@ -95,7 +96,7 @@ export function softwareRenderer(){
               x*position[0]+y*position[1]+z*position[2]>.001*RADIUS){
             const span=d/(focal*nv);
             const local=integrated<1?lunarSlope(lunarSea.wind,span):0;
-            const far=integrated>0?.012+lunarSea.wind*clouds.waterSlope(x,y,z,span,view.waveTime??0):0;
+            const far=integrated>0?.012+lunarSea.wind*clouds.waterSlope(x,y,z,span):0;
             if(broadMoon(moon,lunarSea,solar,x,y,z,dx,dy,dz,local+integrated*(far-local))){
               const incoming=air?transmission+skyWeight*(sample[3]-transmission):transmission;
               const gain=255*water[p]*incoming*Math.max(0,1-1.13*(1-nv**.32));

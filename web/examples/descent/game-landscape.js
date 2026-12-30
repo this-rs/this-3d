@@ -119,7 +119,7 @@ void main(){
       // shorter slopes in the fragment, even as the mesh flattens.
       if(reach<1800.){
         float span=reach*ringScale;
-        site.y+=offshore*oceanWave(seaChart*site.xz,span).z*(1.-smoothstep(900.,1800.,reach));
+        site.y+=offshore*oceanWave(seaChart*(site.xz-uWaterFlow.xy),span).z*(1.-smoothstep(900.,1800.,reach));
       }
     }
   #endif
@@ -150,7 +150,7 @@ vec3 openSea(vec3 ray,float span){
     vec2 orbit;
     vec2 chart=site.xz;
     #ifdef FX_WATER_LIGHT
-      chart=seaChart*site.xz;
+      chart=seaChart*(site.xz-uWaterFlow.xy);
     #endif
     vec4 waves=oceanWave(chart,span,past,orbit);
     vec2 tilt=waves.xy;
@@ -270,6 +270,7 @@ export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,o
     coastGround:{value:options.ground??new Vector3()},seaChart:{value:seaChart},
     nadirSky:{value:air.texture},grainField:{value:air.density},beam:{value:new Vector3()},
     source:{value:new Vector3()},waterBeam:{value:new Vector3()},diffuse:{value:1},seconds:{value:0},
+    oceanChart:{value:new Vector4(0,1,0,0)},
     oceanParams:{value:new Vector4(...oceanSpectrum(sea||'calm').params)}};
   const mesh=new Mesh(geometry,
     new ShaderMaterial({vertexShader:vertex,defines,fragmentShader:surfaceDetailGLSL+panorama+fragmentShader,uniforms:u,fog:false}));

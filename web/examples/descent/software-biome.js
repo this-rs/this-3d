@@ -198,8 +198,9 @@ export function createSoftwareBiome(frame,sky){
     out[2]=blue*shoulder;
   }
 
-  function water(x,z,depth,dx,dy,dz,pixel,time,out,wind=1,slopeX=0,slopeZ=0,compression=0,moonTransmission=1){
-    const u=east+ex*x+ux*z,v=south+ez*x+uz*z;
+  function water(x,z,depth,dx,dy,dz,pixel,time,out,wind=1,slopeX=0,slopeZ=0,compression=0,moonTransmission=1,drift,axis){
+    const px=x-(drift?.offsetX??0),pz=z-(drift?.offsetZ??0);
+    const u=east+ex*px+ux*pz,v=south+ez*px+uz*pz;
     const swell=noise(.064*u+.056*v-time*.29,.037*v-.03*u);
     const fade=1-smooth(pixel/3.2);
     const a=.31*swell+fade*noise(.61*u+.23*v-time*.76,.83*v-.34*u+time*.37);
@@ -236,12 +237,13 @@ export function createSoftwareBiome(frame,sky){
       const direct=beamWeight*(sy>0?1:moonTransmission);
       const slopeLight=direct*(clamp(incidence)-clamp(beamY));
       face=Math.max(.56,Math.min(1.47,1+1.28*slopeLight+.72*compression));
-      // The dominant train travels towards +Z. Let compressed water
+      // Project the slope along the local swell. Let compressed water
       // on its rear face retain a broken edge of bubbles. Reuse the
       // advected ripple field, with no foam in an uncompressed trough.
       if(compression>.045){
         const crest=smooth((compression-.094)/.133);
-        const tail=.42*smooth((compression-.045)/.113)*smooth((-slopeZ-.025)/.16);
+        const down=axis?slopeX*axis[0]+slopeZ*axis[1]:slopeZ;
+        const tail=.42*smooth((compression-.045)/.113)*smooth((-down-.025)/.16);
         const bubbles=smooth((.31+.35*swell+.37*b+.24*ripple+.12*capillary)/.67);
         cap=Math.max(crest,tail)*(.25+.68*bubbles);
       }

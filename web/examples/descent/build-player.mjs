@@ -2,15 +2,15 @@ import {districtDefine,embedDistrict} from './district-page.mjs';
 import {embedLead} from './lead-page.mjs';
 import {cpSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {basename, join} from 'node:path';
-import {loadPlanet} from './planet-kernel.js';
+import {currentDefine} from './build-game.mjs';
 
 // A host supplies its own esbuild and dependency resolution. In particular,
 // a read-only Cargo checkout does not have or need a node_modules folder.
 // Keep the worker, player and maps separate for hosts with a self-only CSP.
 export async function buildExplorer({build, outdir, planet, lead, district, plugins = [], target = 'es2022'}) {
   const bytes = readFileSync(planet);
-  loadPlanet(bytes); // Validate the actual ABI before writing any output.
-  const define = {...districtDefine(district), __NADIR_RUST_PLANET__: JSON.stringify(bytes.toString('base64'))};
+  const wasm = bytes.toString('base64');
+  const define = {...districtDefine(district), ...currentDefine(wasm), __NADIR_RUST_PLANET__: JSON.stringify(wasm)};
   const base = {platform: 'browser', bundle: true, minify: true, legalComments: 'inline',
     target, plugins, metafile: true, write: false};
   const compile = async (entry, format, flags) => {

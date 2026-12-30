@@ -8,6 +8,8 @@ import {lightSpectrum} from '../../src/light-spectrum.js';
 import {atmosphere,cloudDetail,weatherField,weatherGLSL} from './weather.js';
 import {createCloudColumns} from './software-clouds.js';
 import {radius} from './site.js';
+import {gameWeatherEpoch} from './sea-flow.js';
+export {connectSeaFlow,seaWindDirection} from './sea-flow.js';
 
 export const panoramaGLSL=/* glsl */`
 uniform sampler2D nadirSky;
@@ -164,7 +166,7 @@ export function createGameSky(renderer,basis){
   const beam=new Vector3();
   let stamp,transmission=1,requested=height;
   function update(sky,seconds){
-    const time=41200+seconds;
+    const time=gameWeatherEpoch+seconds;
     const sun=u.sun.value;
     // The panorama follows the simulation, including pauses and jumps.
     // A turn of the player's head never requires a second volume pass.

@@ -739,6 +739,29 @@ crossing trains steepen storm crests. The swimmer and displaced surface
 sample the same field. The mesh redistributes its rings with distance
 and the pixel footprint filters finer slopes in the Moon's reflection.
 
+Each train bends along its own front. The CPU and GPU evaluate the same
+bounded cubic phase change and its derivatives, including the motion of
+the sampling point relative to the water. The shorter wind waves travel
+in groups. Crest compression and its history share the moving frame of
+the current. This reduces straight repetitions seen looking down on a
+storm while keeping the normals and the buoyancy probes in agreement.
+
+The global wind that transports the clouds also drives a rotating ocean
+layer up to 30 m deep. The pressure projection uses the free-surface
+solver's pressure operator on a 96 × 48 spherical chart. Four depth probes
+per cell and two per face sample the planetary relief. Dry faces block
+transport. The model includes Coriolis, friction and a wind stress
+linearized at 14 m/s. WASM builds precompute the three unit responses
+from the planet kernel. At runtime the weather clock sets their weights.
+Integrating the wind between updates transports crests, spray and the
+swimmer's wake without multiplying a gust by the age of the simulation.
+The swimmer feels drag relative to the local flow. Orbital motion decays
+with depth and the near camera follows the swimmer's eyes when diving.
+
+This is an estimate of large-scale circulation in equilibrium with the
+wind. It cannot resolve channels smaller than a cell or predict local
+currents from oceanographic observations.
+
 At `?jour=1&heure=15&mer=tempete&meteo=0#vol=-50,-45,0.74`, look
 across the crests and follow the trails as you descend. WebGL reconstructs
 three earlier values of compression along the mean surface drift, covering
@@ -1840,6 +1863,16 @@ to 8-bit quantisation and clipping. The bottom, plants and swimmer sample
 the same projection. It uses bed depth even for intermediate receivers.
 Five light samples approximate in-scattering along the viewing ray.
 The water colour is an artistic estimate for a clear freshwater lake.
+
+For a submerged swimmer, incident light travels from the moving surface
+to each point of the body. The camera path begins there and ends at the
+eye or the refracting facet. The air-side capture stores linear radiance
+before this second path. Both views integrate scattering along that path
+with less available light at depth. The effective extinction coefficients
+(0.36, 0.138, 0.108 m⁻¹ in RGB) approximate clear water. The shallow
+lake's caustic projection is disabled in deep ocean water.
+Run `node web/examples/descent/check-swimmer-light.mjs` to compare both
+views in daylight and darkness and with the entire wave lifted by 4 m.
 
 Snell's window uses the water-to-air index ratio of 1.333 and unpolarised
 Fresnel reflectance. Total internal reflection uses the submerged geometry

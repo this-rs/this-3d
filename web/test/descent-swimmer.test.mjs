@@ -4,15 +4,16 @@ import {createSwimmer} from '../examples/descent/swimmer.js';
 import {createRunoff} from '../examples/descent/runoff.js';
 import {createAvatar} from '../examples/descent/avatar.js';
 import {createSurfaceWake} from '../src/surface-wake.js';
+import {oceanSpectrum} from '../src/ocean.js';
 import {createLake} from '../examples/descent/wake-surface.js';
 import {sceneStart} from '../examples/descent/scene-start.js';
 import {createWalker,advanceWalker} from '../examples/descent/walk.js';
 import {elevation} from '../examples/descent/site.js';
 
-function setup(t,groundAt=()=>-5,terrain=false){
+function setup(t,groundAt=()=>-5,terrain=false,spectrum){
   const wake=createSurfaceWake({size:64,span:6,groundAt:terrain?groundAt:null});
   const avatar=createAvatar({height:groundAt,light:{uniforms:{}}});
-  const lake=createLake(wake);
+  const lake=createLake(wake,spectrum);
   const runoff=createRunoff({groundAt,surfaceAt:lake.height,onImpact:wake.impact});
   const simulate=createSwimmer({groundAt,avatar,wake,lake,runoff,upload:()=>{},close:()=>false,viewportHeight:()=>720});
   t.after(()=>{avatar.dispose();runoff.dispose();});
@@ -56,6 +57,104 @@ test('a standing wader feels the lake clock in depth, displaced volume and load 
   }
   const span=a=>Math.max(...a)-Math.min(...a);
   ok(span(depths)>.03&&span(forces)>10&&span(support)>.01);
+});
+
+test('a live sea carries an idle swimmer and animates the limbs above and below the waterline',t=>{
+  const groundAt=()=>-200;
+  const spectrum={sample(x,z,time,water){
+    const heave=1.1*Math.sin(time),heaveSpeed=1.1*Math.cos(time);
+    water.wave+=heave;
+    return Object.assign(water,{heave,heaveSpeed,vertical:heaveSpeed,wavenumber:.1,
+      currentX:.45,currentZ:heave,driftX:.45,driftZ:0});
+  }};
+  const {simulate,avatar,lake}=setup(t,groundAt,false,spectrum);
+  const walk=createWalker(groundAt,[],{swim:true,inertia:true});
+  const p={x:0,z:0,yaw:0,heading:.3,distance:0,time:0};
+  let state=simulate(p),lag=0,under=0;
+  const surface=[],deep=[];
+  for(let i=1;i<=360;i++){
+    p.hydro=state.hydro;
+    advanceWalker(walk,p,{},1/60);
+    p.time=i/60;
+    p.dive=i<150?0:1;
+    state=simulate(p);
+    const hand=avatar.points[0];
+    if(!p.dive)surface.push(hand.z-state.z);
+    if(state.submersion>1){
+      deep.push(hand.z-state.z);
+      under=Math.max(under,Math.abs(state.follow.z));
+      ok(Math.abs(state.hydro.currentZ)<=Math.abs(1.1*Math.sin(p.time))*.88+1e-6);
+      equal(state.hydro.currentX,.45);
+    }
+    lag=Math.max(lag,Math.abs(state.follow.y));
+    equal(state.distance,0);
+    equal(state.speed,0);
+    equal(state.yaw,.3);
+    equal(simulate(p),state);
+  }
+  ok(p.x>2.5&&p.x<2.7&&under>.025);
+  ok(lag>.1&&lag<=.35);
+  ok(Math.max(...surface)-Math.min(...surface)>.15);
+  ok(Math.max(...deep)-Math.min(...deep)>.3);
+  // The lens samples the current wave instant even if less than one
+  // fixed tick has elapsed since the previous physics update.
+  p.time+=1/125;
+  equal(simulate(p),state);
+  ok(Math.abs(lake.height(20,20)-1.1*Math.sin(p.time))<1e-9);
+  const seek=simulate({...p,time:0});
+  equal(seek.follow,undefined);
+  ok(seek.submersion<.2);
+});
+
+test('a crossing storm train transports the body and its eye joint consistently at 20 and 60 Hz',t=>{
+  const field=oceanSpectrum('storm',{axis:[.8,.6],
+    sample:time=>({currentX:.25,currentZ:-.04,offsetX:.25*time,offsetZ:-.04*time})});
+  const groundAt=()=>-1600;
+  function run(rate){
+    const {simulate,avatar,lake}=setup(t,groundAt,false,field);
+    const walk=createWalker(groundAt,[],{swim:true,inertia:true});
+    const p={x:0,z:0,yaw:0,heading:.3,distance:0,elapsed:0,time:28};
+    let s=simulate(p),low=0,high=0,depth;
+    for(let i=1;i<=rate*11;i++){
+      p.hydro=s.hydro;
+      advanceWalker(walk,p,{},1/rate);
+      p.elapsed=i/rate;
+      p.time=28+p.elapsed;
+      p.dive=p.elapsed>6?1:0;
+      s=simulate(p);
+      const {x,y,z}=avatar.eyes;
+      depth=lake.height(x,z)-y;
+      if(!p.dive){
+        low=Math.min(low,y);
+        high=Math.max(high,y);
+        ok(Math.abs(depth)<.85);
+      }
+    }
+    ok(high-low>6&&depth>4);
+    ok(Math.abs(p.x)>2&&Math.abs(p.z)>.4);
+    return [p.x,p.z,depth];
+  }
+  const reference=run(60);
+  run(20).forEach((value,i)=>ok(Math.abs(value-reference[i])<.15));
+});
+
+test('returning from orbit rejoins the current crest without replaying hidden motion',t=>{
+  const {simulate,lake}=setup(t,()=>-1600,false,oceanSpectrum('storm'));
+  simulate({elapsed:0,time:0,landed:false});
+  simulate({elapsed:0,time:29,landed:false});
+  const land=simulate({elapsed:0,time:29,landed:true});
+  ok(Math.abs(land.base+1.7-lake.height(0,0))<.5);
+  ok(Math.abs(land.velocity)<5);
+  equal(land.follow,undefined);
+  for(let i=1;i<=240;i++){
+    const time=29+i/60;
+    const s=simulate({elapsed:0,time});
+    ok(Math.abs(s.elapsed-(time-29))<1e-8);
+    ok(Math.abs(s.base+1.7-lake.height(0,0))<.8);
+    equal(simulate({elapsed:0,time}),s);
+  }
+  const control=simulate({elapsed:.05,time:33.05});
+  ok(Math.abs(control.elapsed-4.05)<1e-8);
 });
 
 test('the articulated swimmer and wake agree at 20, 60 and 120 presentation frames per second',t=>{
@@ -160,7 +259,8 @@ test('from dive to shore the legs take load as the full rig emerges and droplets
     p.pace=60*(p.z-z);
     const s=simulate(p);
     p.hydro=s.hydro;
-    ok(s.base>=elevation(0,p.z)-1e-6);
+    // The local wake can displace the swimmer laterally along the bank.
+    ok(s.base>=elevation(p.x,p.z)-1e-6);
     ok(s.support>=0&&s.support<=1);
     snapshots.push(s);
   }

@@ -195,3 +195,30 @@ test('spray stays with breaking seas, out of the mirror and below the high-altit
     equal(disposed,points?2:0);
   }
 });
+
+test('overhead storm has coherent near neighbours without distant rows of identical facets',()=>{
+  // Survey ~670 m in both axes. Scan translations beyond 2/3 of the
+  // dominant wavelength and compare reflected directions as well as height.
+  const ocean=oceanSpectrum('storm'),n=168,h=new Float64Array(n*n),x=h.slice(),z=h.slice();
+  function correlation(a,b){
+    let xx=0,yy=0,xy=0,aa=0,ab=0,bb=0;
+    for(let j=16;j<124;j+=3)for(let i=40;i<128;i+=3){
+      const u=j*n+i,v=u+a+b*n;
+      xx+=x[u]**2+z[u]**2;yy+=x[v]**2+z[v]**2;xy+=x[u]*x[v]+z[u]*z[v];
+      aa+=h[u]**2;bb+=h[v]**2;ab+=h[u]*h[v];
+    }
+    return [xy/Math.sqrt(xx*yy),ab/Math.sqrt(aa*bb)];
+  }
+  for(const time of [6,33]){
+    for(let j=0;j<h.length;j++){
+      const p=ocean.sample(4*(j%n)-337,4*Math.floor(j/n)-306,time);
+      h[j]=p.wave;x[j]=p.slopeX;z[j]=p.slopeZ;
+    }
+    ok(correlation(1,0)[1]>.9&&correlation(0,1)[1]>.9);
+    for(let a=-40;a<=40;a+=2)for(let b=0;b<=40;b+=2){
+      if(Math.hypot(a,b)<21)continue;
+      const [slope,height]=correlation(a,b);
+      ok(slope<.45&&height<.6);
+    }
+  }
+});
