@@ -6,6 +6,13 @@ import {radius} from './planet-cell.js';
 
 export const duration=22; // seconds
 export const fov=54; // vertical degrees in landscape
+// The whole planet stays in frame in portrait. On the widest screens the
+// field ends at 105 degrees across: a flat picture of more pulls whatever
+// is near its sides out to twice its width.
+export function fieldOfView(aspect){
+  const half=Math.tan(fov*Math.PI/360);
+  return 360/Math.PI*Math.atan(aspect<.85?half*.85/aspect:Math.min(half,Math.tan(52.5*Math.PI/180)/aspect));
+}
 export {radius};
 export const cloudFloor=3150;
 export const eyeHeight = 1.7;

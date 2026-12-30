@@ -153,7 +153,7 @@ export function birdPose(track,time){
   };
 }
 
-export function createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame}){
+export function createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame,room=()=>1}){
   const geometry=anatomy(),capacity=128;
   const motion=new THREE.InstancedBufferAttribute(new Float32Array(4*capacity),4);
   geometry.setAttribute('motion',motion.setUsage(THREE.DynamicDrawUsage));
@@ -178,7 +178,8 @@ export function createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame
       const species=track.hawk?1:track.species==='tern'?0:2;
       if(track.rank===0){
         const {centre,seed}=track.roost;
-        if(Math.hypot(x-centre.x,z-centre.z)<26){
+        // No nest in a trunk or in a rock.
+        if(Math.hypot(x-centre.x,z-centre.z)<26&&room(centre.x,centre.z)>.4){
           if(!nests.has(seed))nests.set(seed,nestPatch(track.roost,groundAt));
           const {guard}=nests.get(seed);
           if(guard){

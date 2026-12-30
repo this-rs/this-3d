@@ -21,9 +21,16 @@ function checkDisplay(fragment){
 
 test('People uses landscape irradiance before direct scattering and rebinds live fields across sites',()=>{
   const group=new Group(),material=new MeshStandardMaterial();
-  group.add(new Mesh(undefined,material),new Mesh(undefined,material));
+  const socket=new Group();
+  socket.name='People grip';
+  group.add(new Mesh(undefined,material),new Mesh(undefined,material),socket);
   const first=site(),second=site(),lightMap={value:null},roughness={value:.5};
   lightPeople(group,first.map,first.day);
+  const prop=new Mesh(undefined,new MeshStandardMaterial());
+  socket.add(prop);
+  const equipped={...ShaderLib.standard,uniforms:{}};
+  prop.material.onBeforeCompile(equipped);
+  checkDisplay(equipped.fragmentShader);
   const version=material.version;
   const shader={...ShaderLib.standard,uniforms:{lightMap,roughness}};
   material.onBeforeCompile(shader);
@@ -40,6 +47,7 @@ test('People uses landscape irradiance before direct scattering and rebinds live
   second.day.dayExposure.value=1.6;
   second.day.dayObscuration.value=.74;
   equal(uniforms.dayExposure.value,1.6);
+  equal(equipped.uniforms.dayExposure.value,1.6);
   equal(uniforms.dayObscuration.value,.74);
   equal(uniforms.terrainLightMap.value,second.day.lightMap.value);
   equal(uniforms.sunMap.value,second.map.uniforms.sunMap.value);

@@ -1,3 +1,4 @@
+import {sidewalkPaths,crowdPlan} from './sidewalk.js';
 import {districtSite} from './district-site.js';
 // Eye angles are offsets from the flight path, in radians. A missing
 // heading lets the walker turn with the camera until they start moving.
@@ -70,6 +71,18 @@ const scenes={
 if(districtSite){
   const z=districtSite.z,heading=Math.PI;
   const start={x:0,z:-32.6,yaw:heading,heading,pitch:.115,third:true};
+  const promenade=crowdPlan(districtSite,4)[0]?.route.path;
+  if(promenade)scenes['#foule']={x:promenade.x,z:promenade.z,walkLength:promenade.length,
+    yaw:Math.atan2(promenade.dx,promenade.dz)+Math.PI,pitch:-.085,time:0};
+  const paths=sidewalkPaths(districtSite),first=paths[0];
+  if(first){
+    const other=paths[1];
+    const pair=other&&Math.hypot(first.x-other.x,first.z-other.z)<2;
+    scenes['#passants-ville']={
+      x:pair?(first.x+other.x)/2:first.x,z:pair?(first.z+other.z)/2:first.z,
+      yaw:Math.atan2(first.dx,first.dz)+Math.PI,pitch:-.08,time:0,
+    };
+  }
   Object.assign(scenes,{
     '#lac-ville':start,
     '#course-ville':{...start,runTo:z},
@@ -79,6 +92,7 @@ if(districtSite){
     '#portrait-ville':{x:2,z:z-3.5,yaw:-.62,heading:Math.PI-.53,pitch:.115,third:true,detail:2},
     '#peau-ville':{x:2,z:z-3.5,yaw:-.53,heading:Math.PI-.53,pitch:.255,third:true,detail:3},
     '#profil-ville':{x:2,z:z-3.5,yaw:-1.22,heading:Math.PI-.53,pitch:.22,third:true,detail:3},
+    '#cou-ville':{x:2,z:z-3.5,yaw:Math.PI/2-.53,heading:Math.PI-.53,pitch:.22,third:true,detail:2.76},
   });
 }
 

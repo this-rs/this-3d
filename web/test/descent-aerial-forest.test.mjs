@@ -73,18 +73,18 @@ test('reversing the sun swaps the bright side on X and Z and preserves premultip
   }
 });
 
-test('ground layers preserve trail, snow and canopy RG, add aerial BA and leave source buffers untouched',t=>{
+test('ground layers preserve trail, snow and canopy RG, add aerial BA and what has fallen, and leave source buffers untouched',t=>{
   const width=3,height=2,size=width*height;
   const bytes=(length,start)=>Uint8Array.from({length},(_,i)=>start+i);
   const image=data=>({image:{width,height,data}});
   const trail=image(bytes(4*size,9)),snow=bytes(4*size,40);
-  const canopy=image(bytes(2*size,80)),aerial=bytes(2*size,120);
-  const inputs=[trail,snow,canopy,aerial],snapshot=structuredClone(inputs);
+  const canopy=image(bytes(2*size,80)),aerial=bytes(2*size,120),floor=bytes(2*size,160);
+  const inputs=[trail,snow,canopy,aerial,floor],snapshot=structuredClone(inputs);
   for(const extra of [aerial,undefined]){
-    const texture=groundLayers(trail,snow,canopy,extra);
+    const texture=groundLayers(trail,snow,canopy,extra,extra&&floor);
     t.after(()=>texture.dispose());
     const {data,depth}=texture.image;
-    equal(depth,3);
+    equal(depth,4);
     equal(texture.generateMipmaps,true);
     equal(texture.minFilter,LinearMipmapLinearFilter);
     deepEqual(data.subarray(0,4*size),trail.image.data);
@@ -93,9 +93,11 @@ test('ground layers preserve trail, snow and canopy RG, add aerial BA and leave 
       const k=8*size+4*i;
       deepEqual(data.subarray(k,k+2),canopy.image.data.subarray(2*i,2*i+2));
       deepEqual(data.subarray(k+2,k+4),extra?extra.subarray(2*i,2*i+2):new Uint8Array(2));
+      deepEqual(data.subarray(k+4*size,k+4*size+2),extra?floor.subarray(2*i,2*i+2):new Uint8Array(2));
     }
     data.fill(0);
     deepEqual(inputs,snapshot);
   }
   throws(()=>groundLayers(trail,snow,canopy,aerial.subarray(1)),/Incompatible ground maps/);
+  throws(()=>groundLayers(trail,snow,canopy,aerial,floor.subarray(1)),/Incompatible ground maps/);
 });
