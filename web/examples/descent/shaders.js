@@ -22,6 +22,7 @@ uniform sampler2D cloudPass;
 uniform float cloudScale;
 uniform bool projectedClouds;
 uniform sampler2D field;
+uniform vec3 moonPositionKm;
 const float R=6371000.;
 float sat(float v){return clamp(v,0.,1.);}
 #if defined(LITTORAL) || defined(LAKE) || defined(FOOT) || defined(RIDGE) || defined(MIRROR)
@@ -103,6 +104,18 @@ void main() {
     vec2 uv=ray.xy/(abs(ray.z)+1.)*886.;
     float star=smoothstep(.9976,1.,hash(floor(uv)))*exp(-17.*dot(fract(uv)-.5,fract(uv)-.5));
     vec3 space=vec3(.004,.008,.021)+star*vec3(.82,.88,1.);
+    if(moonRadius>0.){
+      // The planet hides stars and discs through the same depth test.
+      // Outside the atmosphere there is no local horizon cutoff.
+      vec3 relative=moonPositionKm-eye*.001;
+      float range=length(relative);
+      vec3 lunar=relative/range;
+      float radius=1737.4/range;
+      float cover=length(ray-lunar)-radius;
+      space*=smoothstep(-.0005,.0005,cover);
+      space+=dayDisplay(lunarDiscs(ray,sun,lunar,radius,sunRadius,
+                                  lunarEclipse,vec3(32.),1.75));
+    }
     space+=rim*mix(vec3(.024,.09,.19),vec3(.25,.65,1.),light);
     // The day sky has zero weight in orbit. Empty space also has no
     // cloud radiance to tone-map; the stars are already display values.
@@ -966,6 +979,15 @@ void main(){
     float opacity=1.-layer.a;
     vec3 cloudColour=dayDisplay(layer.rgb/max(opacity,.0001));
     orbital=mix(orbital,cloudColour,opacity*(1.-.78*airMass));
+    // At orbital scale each surface point has its own parallax. Use a
+    // smooth penumbra on the globe, including cloud tops, at conjunction.
+    if(light>0. && dot(moonPositionKm,sun)>.999*length(moonPositionKm)){
+      vec3 relative=moonPositionKm-up*6371.;
+      float range=length(relative);
+      float separation=length(relative/range-sun),radius=1737.4/range;
+      float visible=smoothstep(abs(radius-sunRadius),radius+sunRadius,separation);
+      orbital*=1.-.82*(1.-visible)*min(1.,radius*radius/(sunRadius*sunRadius));
+    }
     c=mix(c,orbital,overhead);
   }
   #endif

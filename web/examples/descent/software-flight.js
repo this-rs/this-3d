@@ -9,6 +9,8 @@ import {explanation} from './render-support.js';
 import {weatherClock} from './weather-clock.js';
 import {installPlanet} from './software-surface.js';
 import {softwareRenderer} from './software-renderer.js';
+import {solarDirection} from '../../src/solar-position.js';
+import {lunarSky} from '../../src/lunar-sky.js';
 
 // Four independent views meet at the optical axis. Keep the last complete
 // image visible until all its replacements are ready, including on resize.
@@ -123,7 +125,8 @@ export function resumeFlight(orbit,site,pose){
 
 // Keep orbit, inertial drag and the atmospheric clock independent of
 // rasterisation. Only this reduced renderer uses adaptive sampling.
-export function startSoftwareFlight(error,site,pose){
+export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}={}){
+  const solar=solarDirection(solarHour,solarDay);
   const main=document.querySelector('main');
   const root=document.querySelector('#software-flight').content.firstElementChild.cloneNode(true);
   const $=selector=>root.querySelector(selector);
@@ -293,7 +296,11 @@ export function startSoftwareFlight(error,site,pose){
       const focal=height*camera.projectionMatrix.elements[5];
       const fixedHeight=Math.max(2,2*Math.round(Math.min(Math.sqrt(still/aspect),extent)/4));
       const reference=fixedHeight*camera.projectionMatrix.elements[5];
-      previous={...view,width,height,focal,reference,time,version:orbit.version,aspect,moving};
+      // Ground rays are in the visit's fixed tangent chart. In flight
+      // they rotate with the camera, including the roll of the globe.
+      const basis=ground?worldFrame(ground.lat,ground.lon).basis:view.basis;
+      const sky=lunarSky(solarDay,solarHour,basis,solar);
+      previous={...view,solar,sky,width,height,focal,reference,time,version:orbit.version,aspect,moving};
       lastDraw=now;
       renderer.draw(previous);
     }

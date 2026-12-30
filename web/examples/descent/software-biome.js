@@ -2,7 +2,8 @@
 // uses the two planetary charts of the WebGL scene, even after re-landing.
 import {noise,radius as R,trailDistance} from './site.js';
 import {regionalClimate,tall,trunkRadius} from './ecology.js';
-import {highlight} from './software-light.js';
+import {highlight,initialSun} from './software-light.js';
+import {projectSun} from '../../src/solar-position.js';
 import {worldFrame} from './world.js';
 import {createPlacement,randomStream,climate,grade,woodStems} from './placement.js';
 
@@ -10,7 +11,6 @@ const clamp=t=>Math.max(0,Math.min(1,t));
 function smooth(t){t=clamp(t);return t*t*(3-2*t);}
 const mix=(a,b,t)=>a+(b-a)*t;
 const tau=Math.PI*2;
-const sunLength=Math.hypot(.748,.36,.567);
 // These trees and boulders are landmarks of the clearing in grove.js.
 const pines=[[-4.2,-6.1,9.1,19414],[-6.3,-9.6,7.6,1112997148],[-6.9,-8.2,5.4,879473970],
   [-6.8,-13.1,3.8,2366813140],[-8.6,-14,5.8,3188953373],[10.3,-13.2,5.7,2866575223],
@@ -91,11 +91,12 @@ export function obstacles(frame,x=0,z=0){
   return state.discs;
 }
 
-export function createSoftwareBiome(frame){
+export function createSoftwareBiome(frame,sky){
   const m=frame.basis,{visit,stand}=rootSites(frame);
-  const localSun=i=>m[i]*.748+m[i+1]*.36-m[i+2]*.567;
-  const sx=localSun(0),sy=localSun(3),sz=localSun(6);
-  const daylight=.2+.8*smooth((sy+.18)/.36);
+  const [sx,sy,sz]=sky?.sun??projectSun(m,initialSun);
+  const sunLength=Math.hypot(sx,sy,sz);
+  const day=smooth((sy+.18)/.36);
+  const daylight=.2+.8*day*Math.sqrt(1-.99*(sky?.solarEclipse??0))+(1-day)*.17*(sky?.moonlight??0);
   const polar=smooth(((.32*m[3]+.33*m[4]-m[5])/Math.hypot(.32,.33,1)-.63)/.26);
   const nearby=m[4]>0&&Math.hypot(m[3],m[5])*R<1200;
   // The walking patch spans only a few hundred metres. Keep the two

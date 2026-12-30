@@ -2,12 +2,16 @@
 // Hours are apparent solar time at the reference meridian, never civil time.
 const year=365,equinox=80,perihelion=3;
 const daily=2*Math.PI/year,hourly=Math.PI/12;
-const tilt=Math.sin(23.44*Math.PI/180);
+export const solarTilt=23.44*Math.PI/180;
+const tilt=Math.sin(solarTilt);
 
 // First-order equation of centre for an Earth-like orbit. Anchor longitude
 // to the March equinox while preserving the unequal lengths of the seasons.
 const correction=day=>2*.0167*Math.sin(daily*(day-perihelion));
 const offset=correction(equinox);
+export function solarLongitude(day){
+  return daily*(day-equinox)+correction(day)-offset;
+}
 function checkDay(day){
   if(!Number.isFinite(day)||day<1||day>year)throw new RangeError('Expected day from 1 to 365');
 }
@@ -16,7 +20,12 @@ function checkDay(day){
 export function solarDirection(hour,day=equinox){
   if(!Number.isFinite(hour)||hour<0||hour>24)throw new RangeError('Expected solar hour from 0 to 24');
   checkDay(day);
-  const longitude=daily*(day-equinox)+correction(day)-offset;
+  return solarVector(hour,day);
+}
+
+// Continuous seasonal angle for simulations spanning multiple years.
+export function solarVector(hour,day){
+  const longitude=solarLongitude(day);
   const north=tilt*Math.sin(longitude),horizontal=Math.sqrt(1-north*north);
   const angle=(12-hour%24)*hourly;
   return [horizontal*Math.sin(angle),horizontal*Math.cos(angle),-north];

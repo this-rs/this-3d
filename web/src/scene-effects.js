@@ -274,8 +274,8 @@ function reflectedSky(source) {
 
 function water(spec, {shared}) {
   const [w, d] = spec.size ?? [20, 20], segments = spec.segments ?? 64, g = new PlaneGeometry(w, d, segments, segments).rotateX(-Math.PI / 2), time = {value: 0}, waves = wavesOf(spec), handle = new Object3D();
-  const sky = spec.skyColor === undefined && shared.sky ? shared.sky.zenith : lightOf(spec.skyColor ?? '#8fb8e8');
-  const horizon = spec.horizonColor === undefined && shared.sky ? shared.sky.horizon : lightOf(spec.horizonColor ?? '#dbe9f5');
+  const sky = spec.skyColor === undefined ? shared.sky.zenith : lightOf(spec.skyColor);
+  const horizon = spec.horizonColor === undefined ? shared.sky.horizon : lightOf(spec.horizonColor);
   const uniforms = {uTime: time, uWaves: {value: waves.map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uAbyss: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: sky}, uHorizon: {value: horizon},
     uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2}};
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
@@ -435,7 +435,7 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
       drawn.uniformsNeedUpdate = true;
     };
   }};
-  if (shared.wet && sky) shared.sky = reflectedSky(sky);
+  if (shared.wet) shared.sky = sky ? reflectedSky(sky) : {zenith: lightOf('#8fb8e8'), horizon: lightOf('#dbe9f5')};
   root.name = 'effects'; root.add(drawn); scene.add(root);
   const items = [], byId = new Map(); let disposed = false, moment = 0, seen = null;
   for (const spec of effects) {
@@ -485,6 +485,16 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
   const waterById = new Map(waters.map(item => [item.spec.id, item]));
   let dips = false;
   return {object: root, objects: byId,
+    // The host may draw a moving sky. All the passes and the ray layers
+    // reference these same vectors, except for explicit per-water colours.
+    setWaterSky(zenith, horizon) {
+      if (!shared.sky || disposed) return;
+      for (const rgb of [zenith, horizon]) {
+        if (rgb?.length !== 3 || !rgb.every(v => Number.isFinite(v) && v >= 0)) throw new TypeError('Expected linear RGB water sky');
+      }
+      shared.sky.zenith.fromArray(zenith);
+      shared.sky.horizon.fromArray(horizon);
+    },
     sampleWaterAt(id, x, z, seconds) {
       const item = waterById.get(id);
       return item && Number.isFinite(seconds) && shown(item.handle) ? item.sample(x, z, seconds) : null;

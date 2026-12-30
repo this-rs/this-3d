@@ -1,4 +1,4 @@
-import {deepEqual, equal, ok} from 'node:assert/strict';
+import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
@@ -63,6 +63,17 @@ test('physics steps can sample before and between frames without changing the di
     dispose();
     equal(at(time), null);
   }
+});
+
+test('a moving sky updates reflections without changing the waves or authored colours', () => {
+  const {effects, camera, dispose} = scene({id: 'lake', kind: 'water', horizonColor: '#ff0000'});
+  effects.update(2, camera);
+  const before = waterData(effects);
+  effects.setWaterSky([.01, .02, .06], [0, 0, 0]);
+  deepEqual(waterData(effects), {...before, sky: [.01, .02, .06], horizon: [1, 0, 0]});
+  throws(() => effects.setWaterSky([1, 1, 1], [1, NaN, 0]), TypeError);
+  deepEqual(waterData(effects).sky, [.01, .02, .06]);
+  dispose();
 });
 
 test('water follows the scene sky and takes independent overrides in linear light', () => {

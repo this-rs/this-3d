@@ -1,5 +1,6 @@
 import {Color,DataTexture,LinearFilter,LinearMipmapLinearFilter,ShaderMaterial,Vector2,Vector3} from 'three';
 import {bakeTerrainLight} from './terrain-light.js';
+import {lunarGLSL} from './lunar-shader.js';
 
 // Radiance in linear RGB throughout. The reflection pass and participating
 // media must see the radiance *before* display encoding and highlight rolloff.
@@ -9,6 +10,10 @@ import {bakeTerrainLight} from './terrain-light.js';
 // the extinction length of the atmosphere.
 export const daylightAirGLSL=/* glsl */`
 uniform vec3 sun;
+uniform vec3 moonDirection;
+uniform float moonlight,solarEclipse;
+// Sky light persists during totality, but direct sunlight disappears.
+float dayScatter(){return 1.-.965*solarEclipse;}
 // Air mass through a spherical atmosphere, expressed relative to the
 // existing high-sun reference. At grazing incidence the finite tangent
 // chord reddens the direct beam independently of the diffuse sky.
@@ -20,12 +25,12 @@ vec3 daySolar(float elevation){
 // Local extinction of the incident beam below a weather system.
 // The unobstructed sun still lights the cloud tops via daySolar().
 uniform float dayObscuration;
-#define dayBeam (daySolar(sun.y)*(1.-dayObscuration))
+#define dayBeam (daySolar(sun.y)*(1.-dayObscuration)*(1.-solarEclipse))
 vec3 dayFill(float elevation){
   float twilight=smoothstep(-.212,.055,elevation);
   float daylight=smoothstep(-.04,.36,elevation);
-  return mix(vec3(.020,.035,.069),vec3(.33,.46,.64),twilight)
-        +daylight*vec3(.67,.54,.36);
+  return dayScatter()*(mix(vec3(.020,.035,.069),vec3(.33,.46,.64),twilight)
+        +daylight*vec3(.67,.54,.36))+moonlight*vec3(.024,.037,.060);
 }
 vec3 dayHorizonAt(vec3 ray,float elevation){
   float mu=clamp(dot(ray,sun),-1.,1.);
@@ -42,7 +47,7 @@ vec3 dayHorizonAt(vec3 ray,float elevation){
   horizon+=ember*vec3(.61,.159,.041)*(.16+.84*a*a);
   vec3 warmth=mix(vec3(.86,.388,-.175),vec3(1.47,.36,.065),ember);
   horizon+=sky*warmth*(a*a*a*a);
-  return horizon+daySolar(elevation)*vec3(2.36,1.895,1.14)*(q*sqrt(q));
+  return dayScatter()*horizon+(1.-solarEclipse)*daySolar(elevation)*vec3(2.36,1.895,1.14)*(q*sqrt(q));
 }
 vec3 dayHorizon(vec3 ray){return dayHorizonAt(ray,sun.y);}
 vec3 dayTransmission(float metres) {
@@ -50,7 +55,10 @@ vec3 dayTransmission(float metres) {
 }
 vec3 dayAmbient(vec3 n,vec3 vis) {
   vec3 sky=mix(vec3(.067,.064,.053),vec3(.195,.29,.45),.5+.5*n.y);
-  return sky*vis.g*dayFill(sun.y)+dayBeam*vec3(.205,.172,.12)*vis.b;
+  // Night-adapted display gain. The terrain sky view limits moonlight,
+  // since the baked solar shadow map points in a different direction.
+  vec3 reflected=vec3(.048,.061,.084)*moonlight*max(0.,dot(n,moonDirection));
+  return (sky*dayFill(sun.y)+reflected)*vis.g+dayBeam*vec3(.205,.172,.12)*vis.b;
 }
 `;
 // Visibility is also sampled by instanced geometry before rasterisation.
@@ -64,18 +72,25 @@ vec3 dayVisibility(vec2 p) {
   return mix(texture2D(lightMap,q+.5).rgb,vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(q.x),abs(q.y))));
 }
 `;
-export const daylightGLSL=daylightFieldGLSL+/* glsl */`
+export const daylightGLSL=daylightFieldGLSL+lunarGLSL+/* glsl */`
 uniform float dayExposure;
+uniform float moonRadius,sunRadius,lunarEclipse;
 vec3 daySky(vec3 ray,float resolvedDisc) {
   float a=clamp(dot(ray,sun),0.,1.);
   float y=max(0.,ray.y);
   float sky=smoothstep(-.188,.255,sun.y);
   vec3 zenith=mix(vec3(.0012,.0038,.011),vec3(.012,.098,.276),sky);
-  vec3 c=mix(zenith,dayHorizon(ray),exp(-y*5.58));
+  vec3 c=mix(zenith*dayScatter(),dayHorizon(ray),exp(-y*5.58));
   // A small disc and a separate forward lobe. Keep the two in linear
   // radiance until after attenuation through clouds and water.
-  float disc=smoothstep(.999976,.999996,a);
-  return c+dayBeam*(vec3(.373,.304,.187)*pow(a,14.)+.30*pow(a,205.)+16.*disc*resolvedDisc);
+  c+=dayBeam*(vec3(.373,.304,.187)*pow(a,14.)+.30*pow(a,205.));
+  if(moonRadius<=0.)return c+dayBeam*(16.*smoothstep(.999976,.999996,a)*resolvedDisc);
+  // The unresolved solar beam has already been attenuated for a local
+  // eclipse. The uncovered part of the resolved Sun keeps its radiance.
+  vec3 direct=daySolar(sun.y)*(16.*resolvedDisc*(1.-dayObscuration));
+  float moon=mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
+  c+=resolvedDisc*solarCorona(ray,sun,moonDirection,sunRadius,moonRadius,solarEclipse);
+  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon);
 }
 vec3 daySky(vec3 ray) {return daySky(ray,1.);}
 float dayFresnel(float cosine,float normal) {
@@ -204,6 +219,8 @@ export function createDaylight({height,sun={x:.748,y:.36,z:-.567},centerX=0,cent
     map.needsUpdate=true;
   }
   const uniforms={sun:{value:direction},axis:{value:axis},dayCenter:{value:new Vector2(centerX,centerZ)},
+    moonDirection:{value:new Vector3()},moonRadius:{value:0},sunRadius:{value:0},
+    moonlight:{value:0},solarEclipse:{value:0},lunarEclipse:{value:0},
     lightMap:{value:map},dayExposure:{value:exposure},albedo:{value:new Color(albedo)},roughness:{value:roughness}};
   const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,name:'Terrain daylight',toneMapped:false});
   return {uniforms,material,dispose(){map?.dispose();material.dispose();}};

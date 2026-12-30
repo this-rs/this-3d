@@ -8,6 +8,8 @@ import {createGpuTimer} from '../../authoring/world-profile.js';
 import {weatherClock,surfaceClock} from './weather-clock.js';
 import {summarize} from './timing.js';
 import {invertedWheel,wheelTravel,stepPan,stepZoom} from './zoom.js';
+import {lunarSky} from '../../src/lunar-sky.js';
+import {solarDirection} from '../../src/solar-position.js';
 import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
@@ -160,6 +162,8 @@ const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,grazi
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
 const hailPlayer=hailPlayback($('#hail-track'),look,()=>{shown=undefined;schedule();},formats);
 const lens=skyParams.get('loupe');
+const moonLens=$('#moon-lens');
+moonLens.onclick=()=>{look.moonLens=false;invalidate();};
 look.inspectFall=lens==='gouttes'?'rain':lens==='cristaux'?'snow':lens==='grele'?'hail':undefined;
 precipitationLabel.addEventListener('click',()=>{
   look.inspectFall=look.inspectFall?undefined:precipitationLabel.dataset.phase;
@@ -304,7 +308,7 @@ function updateLook(){
   look.pitch=flightAim.pitch+weight*walkAim.pitch;
 }
 function turn(dx,dy){
-  if(dx||dy)look.groundCamera=undefined;
+  if(dx||dy){look.groundCamera=undefined;look.moonLens=false;}
   const aim=progress===1?walkAim:flightAim;
   if(dx)aim.yaw=Math.atan2(Math.sin(aim.yaw+dx),Math.cos(aim.yaw+dx));
   if(!dy)return;
@@ -340,6 +344,8 @@ function advanceAim(now){
 }
 function draw(force=false,now=performance.now()){
   if(!tour)updateLook();
+  if(progress!==1||look.moving||look.dive||look.thirdPerson||look.groundCamera)look.moonLens=false;
+  if(moonLens.hidden===!!look.moonLens){moonLens.hidden=!look.moonLens;force=true;}
   const choosing=orbital();
   if(look.aim!==aim){advanceAim(now);force=true;}
   if(atlas.hidden===choosing||choosing&&orbitVersion!==orbit.version)force=true;
@@ -1005,7 +1011,7 @@ function fail(error){
   if(typeof __NADIR_DEVICE__==='undefined'||__NADIR_DEVICE__){
     showDeviceError(error);
   }else{
-    import('./fallback.js').then(({fallback})=>fallback(error,center??view?.origin??destination(),destination,showError))
+    import('./fallback.js').then(({fallback})=>fallback(error,center??view?.origin??destination(),destination,showError,{solarHour,solarDay}))
       .catch(reason=>{console.error(reason);showError(error);});
   }
 }
@@ -1013,7 +1019,55 @@ function fail(error){
 function connect(){
   const timeInput=$('#solar-hour'),season=$('#solar-day'),notice=$('#solar-state');
   const applySun=solarPanel.querySelector('[type=submit]');
-  let longitude=0;
+  const dayNumber=$('#solar-number'),aimMoon=$('#moon-aim');
+  const date=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'long',timeZone:'UTC'});
+  const dates=Array.from(season.options);
+  let longitude=0,localFrame;
+  function showDay(day){
+    // Retain the seasonal shortcuts and at most one custom date.
+    if(season.options.length>dates.length)season.remove(dates.length);
+    if(!dates.some(o=>+o.value===day))
+      season.add(new Option(date.format(Date.UTC(2025,0,Math.floor(day))),day));
+    season.value=String(day);
+  }
+  function previewMoon(){
+    const day=dayNumber.valueAsNumber;
+    if(!timeInput.value||!dayNumber.validity.valid)return;
+    const hour=dayHours(timeInput.valueAsNumber/3600000-longitude/15);
+    const a=lunarSky(day,hour,localFrame,solarDirection(hour,day));
+    const {fraction,waxing,moon,solarEclipse,lunarEclipse}=a;
+    const name=fraction<.01?'Nouvelle lune':fraction>.99?'Pleine lune':
+      Math.abs(fraction-.5)<.035?(waxing?'Premier quartier':'Dernier quartier'):
+      (fraction>.5?'Gibbeuse ':'Lune ')+(waxing?'croissante':'décroissante');
+    const event=solarEclipse?'Éclipse solaire':lunarEclipse&&moon[1]>0?'Éclipse lunaire':'';
+    $('#lunar-phase').textContent=(event||name)+' · '+Math.round(100*(event?solarEclipse||lunarEclipse:fraction))+' %';
+    const angle=Math.asin(Math.min(1,Math.max(-1,moon[1])))*180/Math.PI;
+    const azimuth=(Math.round(Math.atan2(moon[0],-moon[2])*180/Math.PI)+360)%360;
+    $('#lunar-position').textContent=angle<0?'Lune sous l’horizon':'Hauteur '+Math.round(angle)+'° · Azimut '+azimuth+'°';
+    const cm=Math.round(100*a.tide.height);
+    $('#lunar-tide').textContent='Marée d’équilibre '+(cm>0?'+':'')+cm+' cm';
+    const disc=$('#lunar-disc'),arc=20*(2*fraction-1);
+    disc.setAttribute('d','M0 -20 A20 20 0 0 1 0 20 A'+Math.abs(arc)+' 20 0 0 '+Number(arc>0)+' 0 -20Z');
+    disc.setAttribute('transform',waxing?'scale(1 1)':'scale(-1 1)');
+    disc.setAttribute('fill',lunarEclipse?'#d8815b':'#fff5dc');
+    aimMoon.parentElement.hidden=progress!==1||moon[1]<0;
+    if(aimMoon.parentElement.hidden)aimMoon.checked=false;
+  }
+  season.onchange=()=>{dayNumber.value=season.value;previewMoon();};
+  dayNumber.oninput=()=>{if(dayNumber.validity.valid)showDay(dayNumber.valueAsNumber);previewMoon();};
+  timeInput.oninput=previewMoon;
+  function pointAtMoon(){
+    const [x,y,z]=view.astronomy.moon;
+    if(progress!==1||y<0)return;
+    setRunning(false);
+    setCruise(false);
+    setPerson(false);
+    walkAim.yaw=Math.atan2(-x,-z)-flightAim.yaw;
+    // The ground route already pitches the eye six degrees down.
+    walkAim.pitch=Math.asin(Math.min(1,y))+Math.PI/30-flightAim.pitch;
+    look.moonLens=true;
+    invalidate();
+  }
   $('#sun-control').onclick=()=>{
     if(suspended||closed)return;
     const site=selectedSite();
@@ -1021,9 +1075,11 @@ function connect(){
     $('#solar-site').textContent=coordinates(site);
     const minutes=Math.round(dayHours(solarHour+longitude/15)*60)%1440;
     timeInput.value=String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
-    if(!Array.from(season.options).some(o=>+o.value===solarDay))
-      season.add(new Option('Jour '+solarDay,solarDay));
-    season.value=String(solarDay);
+    localFrame=worldFrame(site.lat,site.lon).basis;
+    dayNumber.value=String(solarDay);
+    showDay(solarDay);
+    aimMoon.checked=!!look.moonLens;
+    previewMoon();
     notice.textContent='';
     solarPanel.showModal();
   };
@@ -1041,8 +1097,10 @@ function connect(){
       return;
     }
     const [hour,minute]=timeInput.value.split(':').map(Number);
-    const nextHour=dayHours(hour+minute/60-longitude/15),day=Number(season.value);
+    const nextHour=dayHours(hour+minute/60-longitude/15),day=dayNumber.valueAsNumber;
     if(day===solarDay&&Math.round(dayHours(solarHour+longitude/15)*60)%1440===hour*60+minute){
+      if(aimMoon.checked)pointAtMoon();
+      else if(look.moonLens){look.moonLens=false;invalidate();}
       solarPanel.close();
       return;
     }
@@ -1072,6 +1130,8 @@ function connect(){
       source.dispose();
       solarHour=nextHour;
       solarDay=day;
+      look.moonLens=false;
+      if(aimMoon.checked)pointAtMoon();
       cadence?.reset();
       invalidate();
       solarPanel.close();
@@ -1105,6 +1165,7 @@ function connect(){
   };
   function setPerson(third){
     look.groundCamera=undefined;
+    look.moonLens=false;
     look.thirdPerson=third;
     look.grazing=false;
     look.detail=false;
@@ -1520,6 +1581,7 @@ function connect(){
   }
   addEventListener('hashchange',()=>followHash());
   followHash();
+  if(skyParams.get('viser')==='lune')pointAtMoon();
   $('#offshore').onclick=()=>{
     if(view.origin.home)jump({z:-61,pitch:.028},true,look.wetsuit);
     else location.hash='nage';

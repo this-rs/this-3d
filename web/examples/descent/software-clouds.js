@@ -3,10 +3,10 @@
 import {Matrix3} from 'three';
 import {atmosphere,cloudCeiling as top,weatherField,opticalDensity} from './weather.js';
 import {radius as R,cloudFloor} from './site.js';
+import {initialSun} from './software-light.js';
 
 const inner=R+cloudFloor,outer=R+top;
 const intervals=16,spacing=(top-cloudFloor)/intervals;
-const sx=.748,sy=.36,sz=-.567;
 const clamp=t=>t<0?0:t>1?1:t;
 function smooth(t){
   t=clamp(t);
@@ -69,9 +69,14 @@ function parcels(weather,cloud,coarseFront){
   const state={base:0};
   let cellScale,vapourScale,humidity,dense,cross,rising,sinking,uplift;
   let warpX,warpY,warpZ,turnX,turnY,turnZ,broad,fine,edgeScale,scatter;
-  function setTime(seconds){
+  function setTime(seconds,solar=initialSun,sky){
     if(!Number.isFinite(seconds))throw new RangeError('Expected finite weather time');
-    if(!air.update(seconds,basis)||!coarseFront)return;
+    state.solarGain=Math.sqrt(1-.965*(sky?.solarEclipse??0));
+    state.moonlight=sky?.moonlight??0;
+    const changed=air.update(seconds,basis);
+    if(!coarseFront||(!changed&&state.sun&&!solar.some((v,i)=>v!==state.sun[i])))return;
+    state.sun=solar;
+    const [sx,sy,sz]=solar;
     const x=m[0]*sx+m[3]*sy+m[6]*sz,y=m[1]*sx+m[4]*sy+m[7]*sz,z=m[2]*sx+m[5]*sy+m[8]*sz;
     state.sunU=(.36*x-.8*y+.48*z)*690/18670;
     state.sunV=(.48*x+.6*y+.64*z)*690/13710;
@@ -268,6 +273,7 @@ export function createCloudField(){
   const {m,setTime,prepare,sample,state}=parcels(weather,cloud,coarseFront);
 
   function march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,grazing){
+    const [sx,sy,sz]=state.sun;
     const sign=b<0&&impact<inner*inner&&b+start<0?-1:1;
     const root=Math.sqrt(Math.max(0,(R+6700)**2-impact));
     const anchor=grazing?start+2500:sign*root-b;
@@ -285,7 +291,7 @@ export function createCloudField(){
     const width=Math.max(0,anchor*footprint);
     prepare(px,py,pz,width,grazing);
     const back=clamp(dx*sx+dy*sy+dz*sz)**8;
-    const lit=.05+.95*sunlight;
+    const lit=.05+.95*sunlight*state.solarGain+.11*(1-sunlight)*state.moonlight;
     let transmission=1,r=0,g=0,blue=0;
     // Fixed radii prevent a moving wavefront when the lens crosses a
     // quadrature interval. Clip the support of each linear basis exactly.

@@ -28,6 +28,12 @@ import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs
 import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusDescription, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
 import {createAnchorMirror} from '@this-rs/3d/ui-mirror';
 import {createExplorer, type Explorer} from '@this-rs/3d/explorer';
+import {lunarSky, type LunarSky} from '@this-rs/3d/lunar-sky';
+import {lunarGLSL} from '@this-rs/3d/lunar-shader';
+import {createCatchment} from '@this-rs/3d/catchment';
+import {hydrometeor} from '@this-rs/3d/hydrometeors';
+import {hailJourney} from '@this-rs/3d/hail';
+import {hailImpact} from '@this-rs/3d/material-impact';
 import {createAudioOutput} from '@this-rs/3d/audio-output';
 import {sampleSpatialAudio} from '@this-rs/3d/spatial-audio';
 import {createInputActionSampler} from '@this-rs/3d/input-actions';
@@ -36,6 +42,21 @@ import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickRece
 import type {AssetRevisionPreview} from '@this-rs/3d/asset-revisions';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
+
+// Nadir's sky and water are available to a headless host.
+{
+  const sky: LunarSky = lunarSky(1, 0);
+  assert.ok(sky.fraction > .99 && sky.moonlight > 0 && sky.tide.height > 0);
+  assert.equal(lunarSky(1, 12).moonlight, 0);
+  assert.match(lunarGLSL, /vec3 lunarDiscs\(/);
+  const basin = createCatchment({nx: 1, nz: 1, dx: 1, bed: 0});
+  basin.advance(60, {rain: 60});
+  assert.ok(Math.abs(basin.ledger().input - .001) < 1e-12);
+  assert.ok(hydrometeor('rain', .004).speed > hydrometeor('snow', .004).speed);
+  const {ground} = hailJourney({base: 5000, top: 9500, freezing: 1030, updraft: 29, supercooled: 1});
+  assert.ok(ground && hailImpact(ground, 'water').rebound === 0);
+}
+
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 // --- Source ---------------------------------------------------------------

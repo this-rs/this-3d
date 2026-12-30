@@ -96,6 +96,7 @@ void landscapeTransport(vec3 ray,float d,out vec3 transmittance,out vec3 scatter
 // vegetation without a chart sees the open sky.
 export function treeAirUniforms(sun,light={}){
   return {
+    ...light.lunar,
     sun:{value:sun},lightMap:{value:light.map??null},axis:{value:light.axis??new Vector2()},
     dayObscuration:light.dayObscuration??{value:0},dayCenter:light.dayCenter??{value:new Vector2()},dayExposure:light.dayExposure??{value:1},
     clearance:light.clearance??{value:0},showers:light.showers??{value:new Float32Array(9)},

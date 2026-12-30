@@ -7,7 +7,7 @@ import {createShoreFlow} from '../../src/shore-flow.js';
 // exchange(x,z,volumeM3,impulseX,impulseZ) receives the signed excess
 // over the lake's ambient transport. Positive means into the lake. It
 // can return a smaller signed volume if its local column runs dry.
-export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresentation=false}){
+export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresentation=false,tide}){
   const count=size*size,half=size/2,step=1/60;
   const fixed=new Uint8Array(count);
   const {bed,water,u,v,step:advance}=createShoreFlow(size,dx,fixed);
@@ -264,7 +264,7 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
           water[k]=Math.max(0,sample.wave-bed[k]);
         }else water[k]=Math.max(0,lake.height(x,z)-bed[k]);
       }
-      advance(step,exchange?transfer:undefined);
+      advance(step,exchange?transfer:undefined,tide);
       wash();
       carry-=step;
     }

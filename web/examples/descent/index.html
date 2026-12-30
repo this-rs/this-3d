@@ -57,7 +57,10 @@ nav button:hover,.modes button:hover{background:#1b3345ed}
 body:not(.landed) :is(#breeze,#person),.landed #swimmer{display:none}
 header button[aria-pressed=true]{color:#082521;background:var(--accent);text-shadow:none}
 .modes{position:relative;gap:8px;margin-left:auto;margin-right:8px}
-#person{width:112px}
+#person,#moon-lens{width:112px}
+#moon-lens{color:var(--accent)}
+#moon-lens[hidden],#moon-lens:not([hidden])+#person{display:none}
+.modes:has(#moon-lens:not([hidden])) .activity,main:has(#moon-lens:not([hidden])) #swim-controls{display:none}
 .perception{position:relative;border-radius:20px}
 .perception span,.perception svg{position:absolute;pointer-events:none;color:var(--accent)}
 .perception span{left:15px;top:5px;font-size:9px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
@@ -271,7 +274,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
   .brand span,nav button span,#direction span{display:none}
   .modes{gap:6px}
   .modes button{font-size:13px;gap:5px;padding-inline:9px}
-  #person{width:96px}
+  #person,#moon-lens{width:96px}
   #observer{width:132px}
   nav button,#direction{width:42px;padding:0;min-width:0;justify-content:center}
   #play{width:44px;height:44px}
@@ -290,7 +293,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
   .brand svg{display:block}
   h1{position:absolute;clip-path:inset(50%)}
   .modes button svg{display:none}
-  #person{width:76px}
+  #person,#moon-lens{width:76px}
 }
 @media(max-width:470px){
   footer{display:grid;grid-template-columns:auto auto auto 1fr auto auto;align-items:center;gap:12px 5px}
@@ -410,6 +413,13 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
 #solar-panel .solar-actions{display:flex;justify-content:space-between;margin-top:8px}
 #solar-panel button[type=submit]{background:var(--accent);color:#082521;border-radius:24px;padding:0 20px}
 #solar-panel [role=status]{font-size:13px;color:var(--accent)}
+#lunar-readout{display:flex;align-items:center;gap:14px;padding:13px 0;margin-top:12px;border-top:1px solid #fff2}
+#lunar-readout svg{width:46px;height:46px;stroke:none}
+#lunar-readout strong{font-size:14px}
+#lunar-readout small{display:block;color:#c3d6e5;line-height:1.55;font-size:12px;font-variant-numeric:tabular-nums}
+#solar-panel #moon-aim{width:auto;min-height:auto;accent-color:var(--accent)}
+#solar-panel label:has(#moon-aim){justify-content:start;gap:8px;font-size:14px}
+#solar-panel label[hidden]{display:none}
 @media(max-width:390px){#weather-controls{left:6px}#sun-control{width:36px}#through-cloud{padding:0 6px}}
 #weather-controls .perception{border:0;background:transparent}
 #weather-rate{width:87px}
@@ -570,6 +580,7 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
     <small id="perception-note">Le niveau de détail s’adapte au champ de vision. Ton personnage et sa position restent inchangés.</small>
    </label>
    <button id="swimmer" title="Rejoindre le nageur dans l’eau en vue rapprochée"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="17.5" cy="10.5" r="2.5"/><path d="m3 14 8-5 3 4m-3-4L8 5l5-2M2 16q2.5 2 5 0t5 0 5 0 5 0M2 20q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>Nage</span></button>
+   <button id="moon-lens" hidden title="Quitter la lunette" aria-label="Quitter la lunette lunaire, grossissement 16 fois"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/></svg>16×  ✕</button>
    <button id="person" aria-label="Vue à la troisième personne" aria-pressed="false" aria-keyshortcuts="V" title="Passer en troisième personne (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5"/><path d="M5 21v-2a7 6 0 0 1 14 0v2"/></svg><span>1re pers.</span></button>
    <button id="lake" aria-label="Aller au bord du lac en troisième personne" title="Aller au bord du lac · Avance pour nager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7q2 2 5 0t5 0 5 0 5 0M2 12q2 2 5 0t5 0 5 0 5 0M2 17q2 2 5 0t5 0 5 0 5 0"/></svg><span>Lac</span></button>
    <span class="activity" role="status"><span class="wade">Pieds dans l’eau</span><span class="swim">Nage<small> · Glisse pour tourner</small></span><span class="sub">En plongée</span></span>
@@ -637,20 +648,28 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
    </select>
    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
   </label>
-  <button id="sun-control" title="Soleil · Heure locale et saison" aria-label="Régler le soleil" aria-haspopup="dialog">
+  <button id="sun-control" title="Soleil et Lune · Heure locale et date" aria-label="Régler le Soleil et la Lune" aria-haspopup="dialog">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
   </button>
  </div>
  <dialog id="solar-panel" aria-labelledby="solar-title">
   <form>
-   <h2 id="solar-title">Lumière du soleil</h2>
+   <h2 id="solar-title">Soleil et Lune</h2>
    <p id="solar-site"></p>
    <label>Heure locale<input id="solar-hour" type="time" required></label>
-   <label>Saison<select id="solar-day">
+   <label>Date<select id="solar-day">
     <option value="80">21 mars</option><option value="172">21 juin</option>
     <option value="266">23 septembre</option><option value="355">21 décembre</option>
    </select></label>
-   <p>Heure solaire au point visé. La lumière varie avec la latitude et la longitude.</p>
+   <label>Jour de l’année<input id="solar-number" type="number" min="1" max="365" step="any" required></label>
+   <div id="lunar-readout" aria-live="polite">
+    <svg viewBox="-21 -21 42 42" aria-hidden="true">
+     <circle r="20" fill="#192d41" stroke="#7996ae" stroke-width=".6"/>
+     <path id="lunar-disc" fill="#fff5dc"/>
+    </svg>
+    <div><strong id="lunar-phase"></strong><small id="lunar-position"></small><small id="lunar-tide"></small></div>
+   </div>
+   <label hidden><input id="moon-aim" type="checkbox">Observer la Lune à la lunette (16×)</label>
    <div id="solar-state" role="status"></div>
    <div class="solar-actions"><button type="button" id="solar-cancel">Annuler</button><button type="submit">Appliquer</button></div>
   </form>

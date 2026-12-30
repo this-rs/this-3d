@@ -52,6 +52,8 @@ export function createDaylight(options?:DaylightOptions): {
   material:import('three').ShaderMaterial;
   uniforms: {
     sun:{value:import('three').Vector3}; axis:{value:import('three').Vector2};
+    moonDirection:{value:import('three').Vector3}; moonRadius:{value:number}; sunRadius:{value:number};
+    moonlight:{value:number}; solarEclipse:{value:number}; lunarEclipse:{value:number};
     dayCenter:{value:import('three').Vector2}; lightMap:{value:import('three').DataTexture|null};
     dayExposure:{value:number}; albedo:{value:import('three').Color}; roughness:{value:number};
   };

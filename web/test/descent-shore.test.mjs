@@ -192,6 +192,27 @@ test('a submerged hand sends a decaying wave across the coupled shoreline',t=>{
   ok(passed>1e-5&&Math.abs(net)<.02*passed);
 });
 
+test('tidal acceleration drives lake and shore at rest without imposing ocean height',t=>{
+  for(const sign of [-1,0,1]){
+    const tide={height:.33,east:sign*6e-7,south:-sign*3e-7};
+    const groundAt=x=>x<0?-.15:-.04;
+    const wake=createSurfaceWake({groundAt,size,span:4,tide});
+    const lake={sample:wake.sample,height:(x,z)=>wake.sample(x,z).wave};
+    const shore=createShore({groundAt,lake,exchange:wake.exchange,size,dx,tide});
+    t.after(()=>shore.dispose());
+    for(const elapsed of [0,1/60]){
+      wake.update({x:0,z:0,depth:.04,elapsed,reactions:[],contacts:[]});
+      shore.update(0,0,elapsed,true);
+    }
+    for(const water of [wake.sample(-1,0),shore.sample(.25,0)]){
+      equal(water.wave,0);
+      // One second/60 of impulse, reduced only by the two bed drags.
+      ok(Math.abs((water.currentX??0)-tide.east/60)<1e-9);
+      ok(Math.abs((water.currentZ??0)-tide.south/60)<5e-10);
+    }
+  }
+});
+
 test('the shore requests only the missing normal inflow and carries tangential momentum',t=>{
   function draw(currentX){
     const lake={height:()=>.012,sample:()=>({wave:.012,currentX,currentZ:.04})};

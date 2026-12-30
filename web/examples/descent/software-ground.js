@@ -2,6 +2,8 @@ import {worldFrame} from './world.js';
 import {radius} from './site.js';
 import {createCloudField} from './software-clouds.js';
 import {createSoftwareBiome} from './software-biome.js';
+import {drawDiscs,initialSun} from './software-light.js';
+import {projectSun} from '../../src/solar-position.js';
 
 export function groundHeight(frame,x,z){
   return frame.height(x,z);
@@ -37,7 +39,7 @@ function sample(tile,i,j){
 // Pixel centres are expressed in the common full frame. Even at a
 // quadrant boundary both workers see the same triangles and edge ties.
 export function groundRenderer(clouds=createCloudField()){
-  let frame,biome,rings,depths,slopes,sky,pose,terrainDepth;
+  let frame,biome,rings,depths,slopes,sky,pose,terrainDepth,lighting;
   const vertices=new Float64Array(stride*(side*side+2));
   const starts=new Int16Array(side),ends=new Int16Array(side);
   const color=new Float64Array(6),sampleAir=new Float64Array(4);
@@ -45,12 +47,16 @@ export function groundRenderer(clouds=createCloudField()){
   const reflection=new Float32Array(directions*rows*3),ready=new Uint8Array(directions);
   const bank=new Float64Array(3);
   return function render(view,id,output){
-    const {width,height,focal,time,ground}=view;
+    const {width,height,focal,time,ground,sky:celestial}=view;
     const {lat,lon,x,y:eyeY,z,pitch,yaw}=ground;
     if(!frame||frame.lat!==lat||frame.lon!==lon){
       frame=worldFrame(lat,lon);
-      biome=createSoftwareBiome(frame);
+      biome=undefined;
       rings=new Map();
+    }
+    if(!biome||lighting?.phase!==celestial?.phase||lighting?.sun.some((v,i)=>v!==celestial?.sun[i])){
+      biome=createSoftwareBiome(frame,celestial);
+      lighting=celestial;
     }
     const size=width*height;
     if(depths?.length!==size){
@@ -215,10 +221,11 @@ export function groundRenderer(clouds=createCloudField()){
     sky.fill(-1);
     const planetY=radius+eyeY-(x*x+z*z)*sag;
     const X=x*m[0]+planetY*m[3]+z*m[6],Y=x*m[1]+planetY*m[4]+z*m[7],Z=x*m[2]+planetY*m[5]+z*m[8];
-    const sun=i=>.748*m[i]+.36*m[i+1]-.567*m[i+2];
-    const light=clamp(.19+2.25*(sun(3)+.18));
-    const lx=sun(0),ly=sun(3),lz=sun(6);
-    clouds.setTime(time);
+    const [lx,ly,lz]=celestial?.sun??projectSun(m,initialSun);
+    const daylight=clamp(.19+2.25*(ly+.18));
+    const night=celestial?.moonlight??0;
+    const light=daylight*Math.sqrt(1-.97*(celestial?.solarEclipse??0))+(1-daylight)*.12*night;
+    clouds.setTime(time,view.solar,celestial);
     function corner(i,j){
       const k=4*(i+j*columns);
       if(sky[k+3]>=0)return k;
@@ -295,6 +302,7 @@ export function groundRenderer(clouds=createCloudField()){
           color[0]=(175-123*blue+glow*103)*light;
           color[1]=(201-75*blue+glow*73)*light;
           color[2]=(219-24*blue+glow*50)*light;
+          if(celestial)drawDiscs(color,0,celestial,a/len,b/len,c/len,focal);
           const p=Math.abs(i+.5-ox)/spacing,q=Math.abs(oy-j-.5)/spacing;
           const l=Math.floor(p),t=Math.floor(q),s=p-l,r=q-t;
           const A=corner(l,t),B=corner(l+1,t),C=corner(l,t+1),D=corner(l+1,t+1);

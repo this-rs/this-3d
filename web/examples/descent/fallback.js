@@ -4,13 +4,13 @@ import {explanation,showRecording} from './render-support.js';
 import {worldFrame} from './world.js';
 
 // Only included by the compatibility bundles.
-export function fallback(error,site,destination,showError){
+export function fallback(error,site,destination,showError,instant){
   const $=q=>document.querySelector(q),status=$('#status');
   try{
     if(typeof __NADIR_WEBGL_ONLY__!=='undefined'&&__NADIR_WEBGL_ONLY__){
       const http=/^https?:$/.test(location.protocol);
       if(http&&new URLSearchParams(location.search).get('rendu')!=='local'){
-        startRelay(site,destination,pose=>startSoftwareFlight(error,worldFrame(pose.lat,pose.lon),pose),explanation(error));
+        startRelay(site,destination,pose=>startSoftwareFlight(error,worldFrame(pose.lat,pose.lon),pose,instant),explanation(error));
         return;
       }
       // A file or an explicitly local URL cannot silently replace the
@@ -18,7 +18,7 @@ export function fallback(error,site,destination,showError){
       const offer=document.createElement('button');
       offer.textContent='Vue simplifiée (Canvas)';
       offer.onclick=()=>{
-        if(!startSoftwareFlight(error,site))offer.disabled=true;
+        if(!startSoftwareFlight(error,site,undefined,instant))offer.disabled=true;
       };
       status.querySelector('.actions').append(offer);
       if(http){
@@ -31,7 +31,7 @@ export function fallback(error,site,destination,showError){
         };
         status.querySelector('.actions').append(remote);
       }
-    }else if(startSoftwareFlight(error,site))return;
+    }else if(startSoftwareFlight(error,site,undefined,instant))return;
   }catch(reason){console.error(reason);}
   showError(error);
   // A poster can load even with preload="none". Keep both media files

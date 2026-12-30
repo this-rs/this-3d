@@ -3,7 +3,7 @@
 // moves it radially outwards, never into another quadrant. Each worker
 // can therefore rasterise its own mesh and depth buffer without seams.
 import {bakePlanet,planetarySampler} from './software-planet.js';
-import {highlight} from './software-light.js';
+import {drawDiscs,highlight,initialSun} from './software-light.js';
 import {snowlineLift} from './biome.js';
 import {globalHeight} from './world.js';
 import {radius as R} from './site.js';
@@ -12,7 +12,6 @@ import {smooth} from '../../presentation/planet-rings.js';
 
 const clamp=x=>Math.max(0,Math.min(1,x));
 const mix=(a,b,t)=>a+(b-a)*t;
-const sx=.748,sy=.36,sz=-.567;
 
 let filter;
 export function installPlanet(bytes){
@@ -22,7 +21,7 @@ export function installPlanet(bytes){
 // Geographic colour at distance. Use fractional land and snow, not a
 // binary comparison against a single, subpixel river or mountain sample.
 function orbital(x,y,z,t,u,v,light,rgb,k,weights,amount){
-  const sun=x*sx+y*sy+z*sz;
+  const sun=x*light[5]+y*light[6]+z*light[7];
   const L=Math.sqrt(1+u*u+v*v);
   const incidence=clamp((light[3]-t*L*L)/(R*L));
   const footprint=t/light[4]/Math.sqrt(Math.max(.02,incidence));
@@ -50,7 +49,7 @@ function depth(H,r2){
   return d<0?Infinity:k/(R+H+Math.sqrt(d));
 }
 function surface(h,dx,dz,x,y,z,pitch,u,v,light,out,k){
-  const sun=x*sx+y*sy+z*sz;
+  const sun=x*light[5]+y*light[6]+z*light[7];
   const day=smooth((sun+.16)/.43);
   const sky=smooth((sun+.21)/.89);
   // dot(sphere normal, direction to eye) in the camera frame.
@@ -120,13 +119,19 @@ function triangle(P,a,b,c,width,height,rgb,depths){
   }
 }
 
-export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,basis:m},id){
+export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,basis:m,solar=initialSun,sky},id){
   const right=id&1?1:-1,down=id&2?1:-1;
   const ox=m[3]*(R+H),oy=m[4]*(R+H),oz=m[5]*(R+H);
   const pixels=w*h,depths=new Float64Array(pixels).fill(Infinity);
   const rgb=new Uint8ClampedArray(3*pixels),rays=new Float32Array(3*pixels);
+  // Parallax for the eye in flight, in the same frame as the rays.
+  if(sky?.positionKm){
+    const [x,y,z]=sky.positionKm,dy=y-(R+H)*.001,range=Math.hypot(x,dy,z);
+    sky={...sky,moon:[x/range,dy/range,z/range],moonRadius:Math.asin(1737.4/range)};
+  }
+  const [sx,sy,sz]=solar;
   const light=[m[0]*sx+m[1]*sy+m[2]*sz,m[3]*sx+m[4]*sy+m[5]*sz,
-    m[6]*sx+m[7]*sy+m[8]*sz,R+H,focal];
+    m[6]*sx+m[7]*sy+m[8]*sz,R+H,focal,sx,sy,sz];
   const map=smooth((H-520000)/1760000),weights=new Float64Array(2);
   if(map&&!filter)installPlanet(bakePlanet());
   const morph=smooth((140000-H)/80000),mesh=morph>0;
@@ -202,6 +207,7 @@ export function projectSurface({width:w,height:h,focal,reference=focal,floor:H,b
       rgb[k]=1+star+glow*day*48;
       rgb[k+1]=4+star+glow*day*116;
       rgb[k+2]=10+star+glow*(day*172+16);
+      if(sky)drawDiscs(rgb,k,sky,u/L,-1/L,v/L,focal,true);
       if(tangent>cloudCeiling)depths[p]=-1;
     }
   }

@@ -41,6 +41,16 @@ function columns(seconds,x=0,z=0){
     opacity(((i%32)-15.5)*2000+x,25000,((i>>5)-15.5)*2000+z));
 }
 
+test('a solar eclipse dims the cloud bank without changing its water or opacity',()=>{
+  const overhead=[0,1,0];
+  setTime(0,overhead);
+  const a=opacity(0,11000,0),light=out[0];
+  setTime(0,overhead,{solarEclipse:1});
+  ok(opacity(0,11000,0)===a&&out[0]<light*.3);
+  setTime(0,overhead);
+  ok(opacity(0,11000,0)===a&&out[0]===light);
+});
+
 test('CPU weather travels with the pressure system and is independent of camera history',()=>{
   const base=columns(0),later=columns(120);
   ok(mean(base)>.1&&mean(base)<.9);

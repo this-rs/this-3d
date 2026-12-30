@@ -54,6 +54,8 @@
   "./level-pack": {"names":["LEVEL_PACK_FORMAT","POSITION_MORPH_LEVEL_PACK_FORMAT","SHARED_TEXTURE_LEVEL_PACK_FORMAT","cookLevelPack","createIncrementalLevelPackCooker","loadPackedLevel","writeLevelPack"],"types":["IncrementalLevelPackReport","LevelPackFormat","LevelPackOptions","LevelPackResources","LevelPackSource"]},
   "./level-pack/load": {"names":["LEVEL_PACK_FORMAT","POSITION_MORPH_LEVEL_PACK_FORMAT","SHARED_TEXTURE_LEVEL_PACK_FORMAT","loadPackedLevel"],"types":["LevelPackFormat"]},
   "./liquid-sides": {"names":["LIQUID","alongEdge","alongWall","filmSide","mediumSide","shore","soaking","tankSide"],"types":["BodyState","EdgePair","FilmState","TankState"]},
+  "./lunar-shader": {"names":["lunarGLSL"],"types":[]},
+  "./lunar-sky": {"names":["lunarSky"],"types":["LunarSky"]},
   "./material-impact": {"names":["hailImpact","surfaceMaterials"],"types":["HailImpact","ImpactBody","ImpactMaterial","SurfaceMaterial"]},
   "./mesh-authoring": {"names":["applyStackRequest","cookStaticMeshGlb","cookStaticMeshGlbParts","meshEditRequest","toStaticMesh"],"types":["MeshAssetFace","MeshAssetNormal","MeshAssetShading","MeshAssetUv","MeshEditDocument","MeshEditOptions","StaticMeshAsset"]},
   "./module-sandbox": {"names":["MAX_CODE","MAX_MILLIS","MAX_READS","createSandboxedModuleHost","openBrowserCell"],"types":["Cell","CellRequest","SandboxedModule"]},

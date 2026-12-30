@@ -54,3 +54,26 @@ test('a water view animates and reproduces exactly after moving and reusing a tr
   equal(render(view,3,out),out);
   deepEqual(new Uint8ClampedArray(out),first);
 });
+
+test('the software sky resolves the Moon across quadrants, behind clouds, on the same solar clock',()=>{
+  let transmission=1;
+  const render=groundRenderer({
+    setTime(){},trace(...args){args.at(-1).set([0,0,0,transmission]);},
+  });
+  const view={width:32,height:32,focal:2800,time:0,ground:eye(0,0,50,Math.PI/2)};
+  const sky={moon:[0,1,0],moonRadius:.0048,sunRadius:.0048,moonlight:0,lunarEclipse:0,solarEclipse:0};
+  function pixel(id,sun,extra={}){
+    const bytes=new Uint8ClampedArray(render({...view,sky:{...sky,sun,...extra}},id));
+    const k=4*(31*32+(id===1?6:25));
+    return bytes.slice(k,k+3);
+  }
+  const east=[1,0,0],west=[-1,0,0],up=[0,1,0],down=[0,-1,0];
+  ok(pixel(1,east)[0]>pixel(0,east)[0]+100);
+  ok(pixel(0,west)[0]>pixel(1,west)[0]+100);
+  ok(pixel(1,down)[0]>200);
+  const red=pixel(1,down,{lunarEclipse:1});
+  ok(red[0]>red[2]&&red[0]<100);
+  ok(pixel(1,up,{solarEclipse:1})[0]<65);
+  transmission=0;
+  ok(pixel(1,down).every(v=>v===0));
+});

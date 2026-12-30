@@ -15,16 +15,18 @@ export function createShoreFlow(size,dx,fixed=null){
   // band limit the accelerated layer, never the stored water volume.
   const layer=.3,c=Math.sqrt(g*layer),maxStep=.57*dx/c;
   const drag=.018,viscosity=1e-6;
-  function flux(a,b,q,dt,gravity,budget){
+  function flux(a,b,q,dt,gravity,budget,drift){
     const l=stage[a],r=stage[b];
-    if(l===r&&!q)return 0;
+    if(l===r&&!q&&!drift)return 0;
     // Hydrostatic reconstruction over the common sill. A dry high
     // neighbour exerts no pressure and is flooded only by overtopping.
     const sill=Math.max(bed[a],bed[b]);
     const left=Math.max(0,l-sill),right=Math.max(0,r-sill);
     const h=Math.min(layer,.5*(left+right));
     if(!h)return 0;
-    const trial=q+gravity*h*(l-r);
+    // Body force changes discharge over the wetted sill (m²/s).
+    // Apply drag, donor limits and exchange to the combined flux.
+    const trial=q+gravity*h*(l-r)+h*drift;
     const donor=trial>0?Math.min(left,water[a]):Math.min(right,water[b]);
     if(!donor)return 0;
     // Semi-implicit quadratic bed drag and viscous film resistance.
@@ -36,10 +38,12 @@ export function createShoreFlow(size,dx,fixed=null){
     const limit=budget*donor;
     return Math.max(-limit,Math.min(limit,damped));
   }
-  function step(dt,transfer){
+  function step(dt,transfer,tide){
     if(!(dt>=0&&Number.isFinite(dt)))throw new RangeError('Expected a finite nonnegative step');
     if(!dt)return;
     const steps=Math.ceil(dt/maxStep),time=dt/steps;
+    const east=time*(tide?.east??0),south=time*(tide?.south??0);
+    if(!Number.isFinite(east)||!Number.isFinite(south))throw new RangeError('Expected finite tidal acceleration');
     const ratio=time/dx,gravity=g*ratio,budget=.24999/ratio;
     const mix=.27*c*ratio;
     for(let k=0;k<size;k++){
@@ -56,8 +60,8 @@ export function createShoreFlow(size,dx,fixed=null){
         let prevU=0;
         for(let x=0;x<size;x++,k++){
           const a=u[k],b=v[k];
-          if(x+1<size)u[k]=fixed&&fixed[k]&&fixed[k+1]?0:flux(k,k+1,a+mix*(prevU+u[k+1]-2*a),time,gravity,budget);
-          if(j+1<size)v[k]=fixed&&fixed[k]&&fixed[k+size]?0:flux(k,k+size,b+mix*((j?prevV[x]:0)+v[k+size]-2*b),time,gravity,budget);
+          if(x+1<size)u[k]=fixed&&fixed[k]&&fixed[k+1]?0:flux(k,k+1,a+mix*(prevU+u[k+1]-2*a),time,gravity,budget,east);
+          if(j+1<size)v[k]=fixed&&fixed[k]&&fixed[k+size]?0:flux(k,k+size,b+mix*((j?prevV[x]:0)+v[k+size]-2*b),time,gravity,budget,south);
           prevU=a;
           prevV[x]=b;
         }

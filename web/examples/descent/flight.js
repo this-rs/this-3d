@@ -33,7 +33,8 @@ import {createRebuild} from './rebuild.js';
 import {flightPreparation} from './flight-preparation.js';
 import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
 import {reliefMap} from './relief.js';
-import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
+import {globalSun,projectSun,solarDirection,solarTime} from '../../src/solar-position.js';
+import {lunarSky} from '../../src/lunar-sky.js';
 import {sunMask} from './sun.js';
 import {createForest,moundsOf} from './forest.js';
 import {barkTexture,leafTexture} from './wood.js';
@@ -484,12 +485,15 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=treeShape(trees,form,1),{foliar,bark},
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
-  return assemble(canvas,origin,shared,initial,true,solar);
+  const instant=solarHour==null?solarTime(solar):{hour:solarHour,day:solarDay};
+  return assemble(canvas,origin,shared,initial,true,solar,instant);
 }
 
 // Keep the active view and all its GPU resources alive until the new
 // site has been successfully built. Only the player commits the swap.
-async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
+async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackSet){
+  const astronomy=lunarSky(instant.day,instant.hour,origin.basis,solar);
+  const {tide}=astronomy;
   const sun=sunlight(origin,solar);
   let slice=performance.now();
   // Let the browser process GPU resets even while the first site builds.
@@ -554,13 +558,16 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const seconds={value:0},textures=prepared?.textures;
   await yieldFrame();
   const light=sunMask(sun,regional,prepared?.light);
+  const {moonDirection,moonlight,solarEclipse}=light.uniforms;
+  for(const name of ['moonRadius','sunRadius','lunarEclipse'])
+    light.uniforms[name].value=astronomy[name];
   const front=precipitationChart(shared.columns,origin.basis);
   const inspectionChart=new Float32Array(9).fill(precipitationExtinction(0,inspectionSnowRate));
   const showers={value:front.showers},showerBase={value:5300},showerStrength={value:0},eyeClearance={value:0};
   const dayObscuration={value:0};
   light.uniforms.dayObscuration=dayObscuration;
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
-  const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
+  const treeLight={lunar:{moonDirection,moonlight,solarEclipse},map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   district=createWaterfront(origin,tread.height,sun,treeLight);
   const walkHeight=district||site?(x,z,n)=>deck(x,z,n)??tread.contact(x,z,n):tread.contact;
   await yieldFrame();
@@ -623,9 +630,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // and a fixed world grid, with 9 m, 3 m and 1.5 m spans respectively.
   const band=4*wakeSize*wakeSize,charts=new Float32Array(3*band);
   const surfaceData=charts.subarray(0,band),rippleData=charts.subarray(band,2*band),dropData=charts.subarray(2*band);
-  const wake=createSurfaceWake({size:wakeSize,span:wakeSpan,surfaceData,rippleData,dropData,groundAt,onImpact:splash.impact,onAir});
+  const wake=createSurfaceWake({tide,size:wakeSize,span:wakeSpan,surfaceData,rippleData,dropData,groundAt,onImpact:splash.impact,onAir});
   const lake=createLake(wake);
-  const shore=createShore({groundAt,lake,exchange:wake.exchange,deferPresentation:true});
+  const shore=createShore({tide,groundAt,lake,exchange:wake.exchange,deferPresentation:true});
   const line=createWaterline();
   // RGBA16F is linearly filterable in core WebGL2. Upload floats
   // directly and let the driver convert them to half precision.
@@ -646,7 +653,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     treadChart:{value:new THREE.Vector3()},
     ...depositChart(origin),...snowChart(origin),...reliefChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,...storms.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
-    planetBasis:{value:basis.clone()},planetMap:{value:null},
+    moonPositionKm:{value:new THREE.Vector3()},planetBasis:{value:basis.clone()},planetMap:{value:null},
     ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:eyeClearance,
     facet:{value:relief.map},facetScale:{value:relief.scale},rockFace:{value:rockFace},
     minerals:{value:minerals},pathMask:{value:path},field:{value:field},
@@ -1115,7 +1122,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }finally{camera.clearViewOffset();}
   }
   function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
-    thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
+    thirdPerson=false,moonLens=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -1139,6 +1146,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // localAxes is orthogonal and rebuilt each frame. Its inverse maps
     // the sun into the rotated chart, never into camera coordinates.
     uniforms.sun.value.copy(sun).applyMatrix3(localAxes.transpose());
+    moonDirection.value.fromArray(astronomy.moon).applyMatrix3(localAxes);
+    uniforms.moonPositionKm.value.fromArray(astronomy.positionKm).applyMatrix3(localAxes);
+    // Above the local chart the orbital shader evaluates the shadow
+    // separately for each point on the globe.
+    const localLight=1-THREE.MathUtils.smoothstep(clearance,12500,130000);
+    solarEclipse.value=astronomy.solarEclipse*localLight;
     const weatherChanged=air.update(weatherTime,uniforms.planetBasis.value);
     const storm=storms.update(weatherTime,time,aim?0:1-THREE.MathUtils.smoothstep(clearance,220000,450000));
     if(clearance>1500000)uniforms.planetMap.value=shared.planetMap??=createPlanetMap();
@@ -1186,9 +1199,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     showerBase.value=manual?floor+1700:(fall?.base??5300);
     showerStrength.value=manual||fall?Math.max(...showers.value):0;
     dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
+    const moonCover=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,moonDirection.value):0;
+    moonlight.value=localLight*astronomy.moonlight*(1-moonCover)*(1-THREE.MathUtils.smoothstep(sun.y,-.16,.025));
     // The eye opens in a wood, as that of any camera does.
     dayExposure.value=aim?1:1+.7*forest.closed(camera.position.x,camera.position.z)*(1-THREE.MathUtils.smoothstep(clearance,20,60));
-    lightPlants(dayObscuration.value,dayExposure.value);
+    lightPlants(1-(1-dayObscuration.value)*(1-solarEclipse.value),dayExposure.value);
     const rate=fall?fall.rain+fall.snow+fall.hail:0;
     const surfaceState=!aim&&clearance<cloudCeiling?receiver.update(weatherTime,sun.y):null;
     flow.update(weatherTime,sun.y,aim?Infinity:clearance,fallTime);
@@ -1267,7 +1282,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // Optical close-up only on the extra portrait stops. Keep the same
     // working distance and pose; release the lens when leaving the ground.
     const closeup=thirdPerson&&!groundCamera?THREE.MathUtils.clamp(Number(detail)-2,0,1)*local:0;
-    camera.zoom=1+1.66*closeup;
+    // Magnify the whole sky, keeping both angular radii and their
+    // separation in the same proportion during a solar eclipse.
+    camera.zoom=moonLens?16:1+1.66*closeup;
     avatar.mesh.visible=false;
     if(groundCamera&&progress===1){
       // A fixed lens for side-on contact inspection. The terrain, feet
@@ -1333,7 +1350,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     uniforms.clearance.value=clearance;
     lake.time=time;
     const sample=lake.sample(camera.position.x,camera.position.z);
-    const lens=y-sample.wave,angle=THREE.MathUtils.degToRad(camera.fov);
+    const lens=y-sample.wave,angle=THREE.MathUtils.degToRad(moonLens?camera.getEffectiveFOV():camera.fov);
     const split=wet&&local>0&&line.crosses(lens,tilt,angle);
     const under=lens<0;
     uniforms.inspectWaves.value=inspectWaves&&swimming&&!under;
@@ -1620,6 +1637,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   async function travel(next,{signal,solarHour,solarDay=80}={}){
     if(disposed)throw new Error('View disposed');
     const nextSolar=solarHour==null?solar:solarDirection(solarHour,solarDay);
+    const nextInstant=solarHour==null?instant:{hour:solarHour,day:solarDay};
     const site=await prepareSite(next,sunlight(next,nextSolar),signal);
     signal?.throwIfAborted();
     if(disposed)throw new Error('View disposed');
@@ -1627,7 +1645,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // Keep ownership of the shared renderer until this handoff finishes.
     shared.refs++;
     try{
-      const ready=await assemble(canvas,next,shared,site,false,nextSolar,next===origin?trackSet:undefined);
+      const ready=await assemble(canvas,next,shared,site,false,nextSolar,nextInstant,next===origin?trackSet:undefined);
       if(disposed||signal?.aborted){
         ready.dispose();
         signal?.throwIfAborted();
@@ -1717,7 +1735,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
   const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),astronomy,camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     stopCuts?.();

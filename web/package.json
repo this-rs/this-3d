@@ -45,6 +45,14 @@
       "types": "./presentation/planet-geology.d.ts",
       "import": "./presentation/planet-geology.js"
     },
+    "./lunar-sky": {
+      "types": "./src/lunar-sky.d.ts",
+      "import": "./src/lunar-sky.js"
+    },
+    "./lunar-shader": {
+      "types": "./src/lunar-shader.d.ts",
+      "import": "./src/lunar-shader.js"
+    },
     "./explorer": {
       "types": "./examples/descent/explorer.d.ts",
       "import": "./examples/descent/explorer.js"

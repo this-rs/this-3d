@@ -893,6 +893,34 @@
    ]
   },
   {
+   "id": "nadir-omits-lunar-tide",
+   "issue": 15,
+   "why": "Leaving only the Sun in the tidal potential weakens the current at full Moon.",
+   "file": "web/src/lunar-sky.js",
+   "find": "add(moon,4.9028e12,distanceKm);",
+   "replace": "",
+   "tests": [
+    "test/surface-current.test.mjs"
+   ],
+   "fails": [
+    "tidal tilt balances gravity separately on each side of a dry divide"
+   ]
+  },
+  {
+   "id": "nadir-fixed-lake-stage",
+   "issue": 15,
+   "why": "Keeping the initial lake level ignores inflow into a finite receiving lake.",
+   "file": "web/src/catchment.js",
+   "find": "lakeLevel+lake/lakeArea",
+   "replace": "lakeLevel",
+   "tests": [
+    "test/catchment.test.mjs"
+   ],
+   "fails": [
+    "a finite receiving lake rises by the routed volume over its area and limits further inflow"
+   ]
+  },
+  {
    "id": "explorer-loses-latitude",
    "issue": 15,
    "why": "A view change silently moves the destination to the equator.",

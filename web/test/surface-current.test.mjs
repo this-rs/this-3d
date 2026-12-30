@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {createSurfaceWake} from '../src/surface-wake.js';
 import {createSurfaceCurrent} from '../src/surface-current.js';
+import {lunarSky} from '../src/lunar-sky.js';
 
 // One second of propagation remains well inside the absorbing perimeter.
 const size=128,span=12,dx=span/size;
@@ -25,6 +26,28 @@ test('a level surface stays at rest above irregular bathymetry and dry islands',
   equal(w.active,false);
   ok(w.snapshot().every(h=>h===0));
   ok(w.pixels.every((b,i)=>b===(i%4===3?0:128)));
+});
+
+test('tidal tilt balances gravity separately on each side of a dry divide',()=>{
+  // Near full Moon and perigee the two pulls reinforce one another.
+  // The maximum horizontal solar tide alone is below 4.1e-7 m/s².
+  const {tide}=lunarSky(1,9);
+  ok(tide.east>8e-7);
+  const n=32,span=4;
+  const w=createSurfaceWake({size:n,span,groundAt:x=>Math.abs(x)<.1?.4:-.23,tide});
+  for(let i=0;i<=480;i++)w.update({elapsed:i/60,x:0,z:0,depth:.23,reactions:[]});
+  const net=[0,0];
+  for(const [k,h] of w.snapshot().entries()){
+    const x=k%n;
+    if(x===15||x===16)equal(h,0);
+    net[Number(x>=16)]+=h*(span/n)**2;
+  }
+  for(const volume of net)ok(Math.abs(volume)<1e-12);
+  for(const x of [-1,1]){
+    const {slopeX,currentX}=w.sample(x,0);
+    ok(Math.abs(9.81*slopeX/tide.east-1)<.01);
+    ok(Math.abs(currentX)<1e-10);
+  }
 });
 
 test('a horizontal load drives a current and raises a bow opposite the trough',()=>{

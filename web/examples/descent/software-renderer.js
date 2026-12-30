@@ -14,18 +14,20 @@ export function softwareRenderer(){
   const ground=groundRenderer(clouds);
   return function render(view,id,output){
     const {width:w,height:h,focal,reference=focal,floor,basis,time}=view;
-    clouds.setTime(time);
     if(view.ground&&view.groundWeight===1)return ground(view,id,output);
+    // At planetary scale the observer's eclipse is not global.
+    clouds.setTime(time,view.solar,floor<130000?view.sky:undefined);
     let tile=tiles[id];
     if(!tile||tile.width!==w||tile.height!==h||tile.focal!==focal||
-       tile.reference!==view.reference||tile.floor!==floor||basis.some((v,i)=>v!==tile.basis[i])){
+       tile.reference!==view.reference||tile.floor!==floor||basis.some((v,i)=>v!==tile.basis[i])||
+       tile.sky?.phase!==view.sky?.phase||view.solar?.some((v,i)=>v!==tile.solar?.[i])){
       tile=tiles[id]={...view,...projectSurface(view,id)};
     }
     const {depths,rgb,rays,ox,oy,oz}=tile;
     // A one-sample apron crosses both optical axes. Sample the shared
     // ray in double precision, independently of the worker partition.
     const cw=(w>>1)+2,ch=(h>>1)+2;
-    const sky=tile.sky??=new Float32Array(4*cw*ch);
+    const sky=tile.air??=new Float32Array(4*cw*ch);
     const sx=(id&1?1:-1)/focal,sy=(id&2?1:-1)/focal;
     const q=RADIUS+floor,base=(RADIUS+cloudFloor)**2;
     if(floor>=cloudFloor){

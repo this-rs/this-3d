@@ -7,7 +7,7 @@ import {createSurfaceCurrent} from './surface-current.js';
 // A renderer can additionally supply an interleaved Float32 surface
 // (signed slopes, metres, air fraction). Keep byte-level dirty detection
 // for resting water, but preserve submillimetre detail during a stroke.
-export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,groundAt=null,surfaceData=null,rippleData=null,dropData=null}={}) {
+export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,groundAt=null,surfaceData=null,rippleData=null,dropData=null,tide}={}) {
   if(!Number.isInteger(size)||size<8||!Number.isFinite(span)||span<=0)
     throw new RangeError('Surface wake needs at least eight cells and a positive span');
   // For a bathymetric chart use the long-wave speed at an active
@@ -47,7 +47,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
   if((dropData||rippleData)&&!current)throw new RangeError('Contact ripples require bathymetry');
   const ripples=rippleData?createContactRipples({size,spacing:dx,dt,depth:current.depth,data:rippleData}):null;
   const drops=dropData?createContactRipples({size,spacing:dx,dt,depth:current.depth,data:dropData,drops:true}):null;
-  let bankX=NaN,bankZ=NaN;
+  let bankX=NaN,bankZ=NaN,wetCells=0;
   function bank(ix,iz){
     if(bankX===ix&&bankZ===iz)return;
     const mid=(size-1)*.5;
@@ -81,6 +81,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
         }
       }
     }
+    wetCells=wetCount;
     current.connect(wetCount,deepCount);
   }
 
@@ -765,7 +766,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
 
   function propagate() {
     if(current){
-      current.step(height,flowX,flowZ,velocity,bubbles,advected,decay);
+      current.step(height,flowX,flowZ,velocity,bubbles,advected,decay,tide);
       const oldAir=bubbles;
       bubbles=advected;
       advected=oldAir;
@@ -859,6 +860,9 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
         const px=lastX+tx*t,pz=lastZ+tz*t,water=lastDepth+(depth-lastDepth)*t;
         follow(px,pz,probe||water>.02);
         if(probe||water>.02) {
+          // A tide can start a current without a stroke. Keep the
+          // dry-land fast path and the ordinary texture upload threshold.
+          if(wetCells&&(tide?.east||tide?.south))active=true;
           if(water>.02&&depth>.02&&reactions)pressureAt(reactions);
           if(contacts&&attached)contactsAt(contacts,t,duration,px,pz,lastYaw+turn*t,
             lastSwim+(swim-lastSwim)*t,prevSub+(submersion-prevSub)*t,

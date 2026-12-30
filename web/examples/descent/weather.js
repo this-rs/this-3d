@@ -394,7 +394,7 @@ float cloudPhase(float cosine){
 vec3 cloudSun(float mu,float height){
   float dip=sqrt(height*(2.*cloudR+height))/(cloudR+height);
   float visible=smoothstep(-.00465,.00465,mu+dip);
-  return visible*daySolar(mu+dip*(1.-smoothstep(0.,.18,mu)));
+  return visible*(1.-solarEclipse)*daySolar(mu+dip*(1.-smoothstep(0.,.18,mu)));
 }
 
 float cloudEnvelope(float h){
@@ -611,7 +611,8 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
       slope=mix(slope,localSlope,close);
     }
     float fill=sat(.05+.27*h+.14*detail.r+.07*edge.r-.19*density+.43*slope*sky);
-    vec3 cloud=mix(vec3(.003,.006,.014),vec3(.057,.097,.166)+fill,sky);
+    vec3 cloud=mix(vec3(.003,.006,.014)+moonlight*vec3(.012,.018,.032),
+                   (vec3(.057,.097,.166)+fill)*dayScatter(),sky);
     float exposure=smoothstep(-.19,.25,slope+.065*mu*h);
     cloud+=solar*vec3(.74,.82,.92)*beam*(.055+1.13*exposure);
     // Embedded discharge illuminates both sides of the cloud. The

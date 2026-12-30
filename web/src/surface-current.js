@@ -160,7 +160,11 @@ export function createSurfaceCurrent(size,dx,dt,c,loss){
     for(let k=size+1;k<n-size-1;k++)dest[k]=(source[k]+edge[k-along]*dest[k-along])*inverse[k];
     for(let k=n-size-2;k>size;k--)dest[k]+=up[k]*dest[k+along];
   }
-  function step(h,u,v,vertical,air,nextAir,decay){
+  function step(h,u,v,vertical,air,nextAir,decay,tide){
+    // At this chart's metre scale the tangential tidal acceleration
+    // is uniform. Integrate it on the same wet faces as pressure (m/s).
+    const east=dt*(tide?.east??0),south=dt*(tide?.south??0);
+    if(!Number.isFinite(east)||!Number.isFinite(south))throw new RangeError('Expected finite tidal acceleration');
     if(uniform)deepFilter(h);
     else {
       if(!factored){
@@ -192,8 +196,8 @@ export function createSurfaceCurrent(size,dx,dt,c,loss){
       // only for a positive component. Zero retains the original tie.
       const du=Math.abs(x)*(u[e-2*(x>0)]-x)+Math.abs(across)*(u[b-2*size*(across>0)]-x);
       const dv=Math.abs(z)*(v[b-2*size*(z>0)]-z)+Math.abs(along)*(v[e-2*(along>0)]-z);
-      const ux=(x+ratio*(du+phi-potential[e]))*friction*Math.min(loss[k],loss[e]);
-      const vz=(z+ratio*(dv+phi-potential[b]))*friction*Math.min(loss[k],loss[b]);
+      const ux=(x+ratio*(du+phi-potential[e])+east)*friction*Math.min(loss[k],loss[e]);
+      const vz=(z+ratio*(dv+phi-potential[b])+south)*friction*Math.min(loss[k],loss[b]);
       fluxX[k]=depth[e]?Math.max(-limit,Math.min(limit,ux)):0;
       fluxZ[k]=depth[b]?Math.max(-limit,Math.min(limit,vz)):0;
     }

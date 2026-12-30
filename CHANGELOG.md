@@ -12,6 +12,11 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- [Lunar sky](docs/explorer.md#the-moon-light-and-water) exposes the Moon's
+  orbit, reflected light, eclipse fractions and tidal field. Nadir draws
+  both discs and applies the tide to surface and shoreline currents.
+  Hosts can update water reflections with `setWaterSky`.
+
 - [Planet geology](docs/planet-geology.md) exposes seeded planetary relief, erosion
   windows, and the conservative single-storm solver used for Nadir's daylight maps.
 - [Explorer](docs/explorer.md) accepts paused flight destinations. Keep the

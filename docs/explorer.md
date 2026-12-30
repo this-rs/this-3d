@@ -70,6 +70,64 @@ can stream the visible cells, instantiate nearby colliders and reapply
 player edits. The current API only provides addressing. City generation
 and ecosystem history remain future work.
 
+## The Moon, light and water
+
+The headless sky accepts the unwrapped game day (starting at 1) and
+the apparent solar hour at the reference meridian. A year is 365 days.
+No wall clock or network is involved.
+
+```js
+import {lunarSky} from '@this-rs/3d/lunar-sky';
+
+const sky = lunarSky(30, 21);  // 0° N, 0° E
+console.log(sky.moon, sky.fraction, sky.waxing, sky.moonlight);
+console.log(sky.tide.east, sky.tide.south);  // m/s²
+```
+
+An optional third argument holds the three columns of a local orthonormal
+basis (east, up, south) in planet coordinates. An optional fourth argument
+keeps a precomputed global Sun direction, as in the landscape with its
+baked shadows. The two unit vectors point towards the bodies. The Moon's
+position in km, measured from the planet's centre, also lets an orbital
+camera account for its own parallax.
+
+The starting configuration is fictional. At day 1 the Moon is near full
+and at perigee. Kepler's equation gives the distance along an eccentric
+orbit (mean 384,400 km, eccentricity 0.0549, anomalistic month 27.55455
+days). The mean synodic period is 29.53059 days. The plane is inclined
+by 5.145° to the ecliptic. Its ascending node starts at 9.5° and regresses
+in 18.6 years. These choices give Nadir eclipse seasons, without tying
+a saved game to any civil date.
+
+- `phase` counts turns from new Moon. The first quarter is 0.25, full
+  Moon 0.5 and the last quarter 0.75. `fraction` measures the visible
+  sunlit area, even during an eclipse.
+- `moonlight` models reflected sunlight with a Lambert sphere phase law,
+  inverse square falloff, local extinction and the fraction outside
+  the umbra. A full Moon overhead at mean range gives 1. The renderers
+  amplify this at night for visibility. Clouds and local shadows are
+  presentation effects. The Sun's terrain shadow map does not model
+  directional shadows cast by the Moon.
+- `solarEclipse` measures local solar disc coverage. The cone of Earth's
+  shadow determines `lunarEclipse` for every observer. Both range from
+  0 to 1. The shader uses a uniform red tint in proportion to the
+  eclipsed area. A stylised corona appears near solar totality. The
+  magnified lunar surface uses procedural shading. The globe uses a
+  smooth approximation to the penumbra.
+- `tide.height` is the potential of the lunar and solar tides divided by
+  gravity, expressed as equilibrium sea level in metres. The horizontal
+  acceleration is its surface gradient times gravity. The two forces
+  reinforce at new and full Moon regardless of sunlight or eclipse.
+  The lake and shore solvers use the acceleration and conserve volume.
+  Tidal forcing scales as mass divided by distance cubed. Even at close
+  approach Venus contributes less than 0.01% of the mean lunar forcing
+  and Jupiter less than 0.001%. Other planets are omitted.
+
+The local water balance also receives runoff and precipitation from the
+independent `catchment` and `hydrometeors` modules. See the [player
+notes](../web/examples/descent/README.md) for the weather and hail
+experiments, the shared lunar fragment shader and checks of both renderers.
+
 ## Local application build
 
 Applications that require same-origin workers can build Nadir into their own

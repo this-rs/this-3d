@@ -596,7 +596,9 @@ views refine the image at rest. The unbundled player or a browser blocking
 workers can use the same rasterizer on the main thread.
 
 The CPU path has simpler lighting, lower resolution and fewer cloud
-samples. Ground views use a depth buffer and local terrain rings in
+samples. It receives the same solar instant and lunar directions as
+WebGL. Both paths draw the Moon behind the cloud layer, including the
+unlit limb over the Sun during an eclipse. Ground views use a depth buffer and local terrain rings in
 first person. Deep water keeps the eye at the surface. The animated
 characters, immersion and detailed material scans require WebGL 2.
 The displayed CPU rate counts presented images, including the deliberate
@@ -677,7 +679,8 @@ drift fields break up the surface at walking scale. Inspect both
 At altitude, two oblique material projections break the square repeat
 without changing the geographical climate samples used to site trees.
 
-The sun button opens a local solar clock and a season selector. These
+The sun button opens **Soleil et Lune**, with a local clock, seasonal
+shortcuts and a day-of-year field. These
 are apparent solar hours, not civil time zones. For example,
 `?heure=17.45&jour=80#sentier` starts at the lake at 17:27 on the
 March equinox. The reference hour at longitude zero (default 07:36)
@@ -685,6 +688,24 @@ and day of the year (default 172) remain fixed during travel. The local
 clock advances an hour per 15° east. Direct links to named snow and
 remote forest close-ups start at 09:30 local on day 80 unless overridden. Switching hours rebuilds directional
 lighting asynchronously and keeps the current camera, canvas and tracks.
+
+Changing the day or time previews the lunar phase, altitude, azimuth
+and equilibrium tide. On the ground, **Observer la Lune à la lunette (16×)**
+aims the first-person camera when the Moon is above the horizon. Turn,
+walk or choose **16× ✕** to restore the usual field of view.
+Terrain, clouds or trees can still block the view. Try these links by
+appending the query and fragment to the WebGL player's URL.
+
+| Observation | URL suffix |
+| --- | --- |
+| Evening crescent | `?heure=19&jour=19&meteo=0&viser=lune#horizon` |
+| Near full Moon | `?heure=21&jour=30&meteo=1800&viser=lune#horizon` |
+| Total lunar eclipse | `?heure=5.9&jour=89&meteo=0&viser=lune#sol=-4,-89` |
+| Total solar eclipse | `?heure=13.7&jour=251&meteo=0&viser=lune#sol=61,34` |
+
+These are [model dates](../../../docs/explorer.md#the-moon-light-and-water).
+The chosen instant stays fixed in the explorer. A game can continuously
+sample the same model from its own simulation clock.
 
 The engine accepts `solarHour` and `solarDay` in the options of
 `createDescent` and `view.travel`. Omitting the hour on first creation
@@ -697,6 +718,14 @@ atmospheric clocks advance during zoom and preparation independently of
 the fixed solar instant. Weather speed does not accelerate the waves.
 Use `node web/examples/descent/check-solar.mjs` to check the clock
 and `check-steering.mjs` to check interrupted grabs in Chromium.
+
+`node web/examples/descent/check-daylight.mjs` resolves the lunar disc
+on WebGL and checks the illuminated side at both quarters, total and
+partial solar occultation and the red tint of the eclipsed full Moon.
+The fragment helper `lunarGLSL` from `@this-rs/3d/lunar-shader` intersects
+the view ray with a sphere to place the terminator. It takes the angular
+radii in radians and the radiances before occultation. A lunar eclipse
+tints the entire disc according to the fraction in shadow.
 
 The inlet keeps its original ground, including all four corners of the
 former 4.6 km half-width. A continuous watershed now blends surrounding
@@ -1670,6 +1699,17 @@ momentum. The floating-point simulation retains disturbances too small
 to encode in the display texture. A grid
 shift preserves overlapping cells and drops outgoing cells, so volume
 checks use a stationary domain.
+
+Nadir feeds the same local `tide` to `createSurfaceWake` and `createShore`.
+Its east (+X) and south (+Z) components are accelerations in m/s².
+At each substep, a wet lake face receives a velocity increment **a** Δt.
+On the beach, the corresponding discharge increment is *h* **a** Δt
+for the layer over the common sill. Both pass through the existing drag
+and donor limits before transfer. No water is added. A closed basin
+balances a steady tide with a surface slope of about **a** / *g*, less
+than a micrometre of rise across these grids at typical accelerations.
+The ocean equilibrium height is diagnostic only. This local model does
+not predict an ocean tide or the resonance of a whole lake.
 
 With bathymetry, an optional `rippleData` buffer (four floats per cell)
 adds the short-wave field to `sample()`. The pressure footprint sweeps

@@ -23,6 +23,8 @@ export type SceneEffects={
   update(time:number,camera:Camera,options?:{viewportHeight?:number}):void;
   /** Whether one of them has to know how far what it is drawn over is, and whether any of them showed at the last `update`. */
   readonly misty:boolean;readonly shows:boolean;
+  /** Update reflected sky in linear RGB. Explicit skyColor and horizonColor still take precedence. */
+  setWaterSky(zenith:Triple,horizon:Triple):void;
   /** Sample the last updated water mesh in the effect's local frame, in metres and seconds.
    * Height above the local plane, vertical speed and interpolated unit shading normal.
    * Null before update, after disposal, outside the rectangle or for a missing/hidden water. */

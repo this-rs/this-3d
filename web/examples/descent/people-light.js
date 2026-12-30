@@ -30,7 +30,8 @@ const display='if(cameraPosition.y>=0.)gl_FragColor.rgb=dayDisplay(gl_FragColor.
 // live uniform objects only when the new site actually takes the stage.
 export function lightPeople(group,map,day){
   const {sun,axis,dayCenter,lightMap,dayExposure,dayObscuration}=day;
-  const source={...map.uniforms,sun,axis,dayCenter,terrainLightMap:lightMap,dayExposure,dayObscuration};
+  const source={...map.uniforms,sun,axis,dayCenter,terrainLightMap:lightMap,dayExposure,dayObscuration,
+    moonDirection:day.moonDirection,moonlight:day.moonlight,solarEclipse:day.solarEclipse};
   let binding=bindings.get(group);
   if(binding){binding.source=source;return;}
   binding={source};

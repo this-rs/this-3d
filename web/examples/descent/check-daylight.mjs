@@ -8,6 +8,7 @@ const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   import * as THREE from 'three';
   import {terrainMesh,createDaylight} from '@this-rs/3d/three';
   import {daylightGLSL} from '../../src/daylight.js';
+  import {lunarGLSL} from '../../src/lunar-shader.js';
   import {landscapeAirGLSL,landscapeLightGLSL} from './landscape-light.js';
   const canvas=document.querySelector('canvas'),renderer=new THREE.WebGLRenderer({canvas});
   renderer.setSize(32,32,false);
@@ -75,7 +76,30 @@ const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   sample(dielectric);
   gl.readPixels(0,16,32,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
   window.dielectric={row:[...row],error:gl.getError()};
-  dielectric.dispose();renderer.dispose();
+  dielectric.dispose();
+
+  // Resolve the lunar disc across 24 pixels. A quarter reverses sides
+  // with the Sun. A perfectly aligned equal-sized Sun leaves no seam.
+  const discs=new THREE.ShaderMaterial({
+    uniforms:{solar:{value:new THREE.Vector3()},shade:{value:0}},
+    vertexShader:probe.vertexShader,
+    fragmentShader:lunarGLSL+\`
+      uniform vec3 solar;
+      uniform float shade;
+      void main(){
+        vec3 ray=normalize(vec3((gl_FragCoord.xy-16.)*.0004,1.));
+        gl_FragColor=vec4(lunarDiscs(ray,solar,vec3(0.,0.,1.),.0048,.0048,shade,vec3(1.),.7),1.);
+      }
+    \`
+  });
+  window.lunar=[[0,1,0],[1,0,0],[-1,0,0],[0,-1,0],[0,-1,1],[.0048,1,0]].map(([x,z,shade])=>{
+    discs.uniforms.solar.value.set(x,0,z).normalize();
+    discs.uniforms.shade.value=shade;
+    sample(discs);
+    gl.readPixels(0,16,32,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+    return [...row].filter((v,i)=>i%4!==3);
+  });
+  discs.dispose();renderer.dispose();
 `},write:false,bundle:true,platform:'browser',format:'iife'}).outputFiles[0].text;
 
 const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
@@ -121,5 +145,12 @@ try {
       assert.ok(Math.abs(value-255*4*f0*beam)<1,`dielectric ${x} channel ${i} = ${value}`);
     }
   }
+  const [total,east,west,full,red,partial]=await page.evaluate(()=>window.lunar);
+  assert.ok(total.every(value=>value===0));
+  assert.ok(east[3*9]===0&&east[3*22]>100);
+  assert.ok(west[3*9]>100&&west[3*22]===0);
+  assert.ok(full[3*9]>150&&full[3*22]>150&&full[3]===0);
+  assert.ok(red[3*9]>red[3*9+1]&&red[3*9]<full[3*9]/5);
+  assert.ok(partial[3*22]===0&&partial[3*30]>245);
   console.log(JSON.stringify(s));
 } finally {await browser.close();}

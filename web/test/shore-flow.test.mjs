@@ -22,6 +22,27 @@ test('an irregular bed at rest, including dry islands, generates no flow',()=>{
   ok(u.every(q=>q===0)&&v.every(q=>q===0));
 });
 
+test('a changing tidal force respects dry sills and closed faces on every substep',()=>{
+  const n=25,{bed,water,u,v,step}=createShoreFlow(n,dx);
+  for(let k=0;k<water.length;k++){
+    bed[k]=k%n===12?.08:-.04;
+    water[k]=Math.max(0,-bed[k]);
+  }
+  const half=volume(water)/2;
+  for(const sign of [1,-1]){
+    for(let i=0;i<60;i++)step(1/20,undefined,{east:sign*6e-7,south:0});
+    for(let j=0;j<n;j++){
+      equal(water[n*j+12],0);
+      for(const x of [11,12,n-1])equal(u[n*j+x],0);
+      equal(v[n*(n-1)+j],0);
+    }
+    for(const x of [0,13]){
+      ok(sign*(water[x+11]-water[x])>0);
+      conserved(water.filter((_,k)=>k%n>=x&&k%n<x+12),half);
+    }
+  }
+});
+
 test('two basins remain separate until the upstream level overtops a sill',()=>{
   const n=25,ridge=12,{bed,water,step}=createShoreFlow(n,dx);
   for(let k=0;k<water.length;k++){
