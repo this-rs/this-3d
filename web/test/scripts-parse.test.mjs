@@ -10,11 +10,11 @@ const READER = `
 import {Script, SourceTextModule} from 'node:vm';
 import {readFileSync} from 'node:fs';
 const names = JSON.parse(readFileSync(0, 'utf8')), wrong = [];
-for (const name of names) try { const text = readFileSync(name, 'utf8'); name.endsWith('.cjs') ? new Script('(function (exports, require, module) {' + text + '\\n})', {filename: name}) : new SourceTextModule(text, {identifier: name}); } catch (error) { wrong.push(name + ': ' + error.message); }
+for (const name of names) try { const text = readFileSync(name, 'utf8'); name.endsWith('.jsbody') ? new Function(text) : name.endsWith('.cjs') ? new Script('(function (exports, require, module) {' + text + '\\n})', {filename: name}) : new SourceTextModule(text, {identifier: name}); } catch (error) { wrong.push(name + ': ' + error.message); }
 console.log(JSON.stringify({read: names.length, wrong}));`;
 
 test('every module of the package, of its examples and of its scripts reads as one, whoever runs it', t => {
-  const listed = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '--', '*.mjs', '*.cjs', 'web/src/*.js', 'web/authoring/*.js', 'web/presentation/*.js', 'web/support/*.js'], {cwd: root, encoding: 'utf8'});
+  const listed = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '--', '*.mjs', '*.cjs', '*.jsbody', 'web/src/*.js', 'web/authoring/*.js', 'web/presentation/*.js', 'web/support/*.js'], {cwd: root, encoding: 'utf8'});
   if (listed.status !== 0) return t.skip('no working copy');
   const done = spawnSync(process.execPath, ['--experimental-vm-modules', '--no-warnings', '--input-type=module', '-e', READER], {cwd: root, encoding: 'utf8', input: JSON.stringify(listed.stdout.split('\n').filter(Boolean))});
   equal(done.status, 0, done.stderr);

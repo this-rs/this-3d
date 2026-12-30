@@ -24,10 +24,12 @@ are diffuse reflectance estimates, not measured finish/BRDF or real quarry
 morphology; roughness and material distribution are explicit authored
 hypotheses. The wood vertex colour is an estimated synthetic source tint.
 
-The two original geology source files contain a factory function body read
-as text by the pinned wrapper; they are not ESM entry points and must not be
-directly imported. Geometry generation and the native packer are reused; the
-GLBs contain no images, textures or network URIs.
+The two original geology `.jsbody` source files contain a factory function
+body read as text by the pinned wrapper; they are not ESM entry points and
+must not be directly imported. The package syntax witness compiles these
+fragments as function bodies without executing them. Geometry generation
+and the native packer are reused; the GLBs contain no images, textures or
+network URIs.
 
 Reproduction with pinned Node 24.4.1 and Rust 1.101.0 on a Metal-capable
 host:

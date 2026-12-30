@@ -3976,9 +3976,10 @@ fn no_light_gets_into_a_closed_room() {
         let turn = 2.1 * turn as f32;
         let sun = unit([turn.cos(), 0.7, turn.sin()]);
         own.view.sun = [sun[0], sun[1], sun[2], 0.];
-        for _ in 0..24 {
+        for _ in 0..23 {
             own.stage.whole(own.view);
         }
+        let drawn = own.stage.whole(own.view);
         let light = own.told("light");
         let sum: f32 = light.iter().flatten().sum();
         let mean = sum / (3 * light.len()) as f32 * std::f32::consts::PI;
@@ -3986,7 +3987,127 @@ fn no_light_gets_into_a_closed_room() {
         let most = light.iter().flatten().fold(0_f32, |a, b| a.max(*b)) * std::f32::consts::PI;
         let outside = own.view.sunlight[0];
         println!("{mean} on the average and {most} at the most, of {outside} outside");
+        if most >= 1e-4 * outside {
+            inspect_closed_room(&mut own, &drawn, &light, 1e-4 * outside);
+        }
         assert!(most < 1e-4 * outside, "{most}");
+    }
+}
+
+/// Failure-only raw witness for the closed-room gate. The source ray normal and
+/// point inferred from depth are an independent approximation to the GPU
+/// receiver, while owner, light, view words and tile records are read exactly.
+fn inspect_closed_room(own: &mut Lit, drawn: &Drawn, light: &[P], limit: f32) {
+    let pi = std::f32::consts::PI;
+    let [width, height] = own.stage.size;
+    let max = |c: P| c.into_iter().fold(0.0_f32, f32::max) * pi;
+    let mut bad: Vec<_> = (0..light.len())
+        .filter(|&at| max(light[at]) >= limit)
+        .collect();
+    bad.sort_by(|&a, &b| max(light[b]).total_cmp(&max(light[a])));
+    let channels = light.iter().flatten().filter(|&&c| c * pi >= limit).count();
+    println!(
+        "closed-room pixels={} channels={channels}; gate={limit}; sun={:?}",
+        bad.len(),
+        own.view.sun
+    );
+    let stage = &own.stage;
+    let device = &stage.device;
+    let queue = &stage.queue;
+    let word =
+        |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[4 * at..4 * at + 4].try_into().unwrap());
+    let view = read(device, queue, stage.drawing.buffer("view").unwrap());
+    let tiles = [word(&view, 92), word(&view, 93)];
+    let tile = word(&view, 94);
+    let known = stage.drawing.texture("known").unwrap();
+    assert_eq!(tiles, [known.width(), known.height()]);
+    let known = pixels(device, queue, known);
+    println!(
+        "closed-room frame={} flags={:#x} tile={tile} tiles={tiles:?}",
+        word(&view, 95),
+        word(&view, 40)
+    );
+    // The test uses no temporal projection. Read the actual table used by
+    // shade, and bound the output to sixteen worst pixels.
+    let unpack = |v: u16| (f32::from(v as i16) / 32767.0).max(-1.);
+    let normal_of = |word: u32| {
+        let [x, y] = [unpack(word as u16), unpack((word >> 16) as u16)];
+        let z = 1. - x.abs() - y.abs();
+        let over = (-z).max(0.);
+        unit([x - over.copysign(x), y - over.copysign(y), z])
+    };
+    own.world.lit_by(&own.view);
+    for &at in bad.iter().take(16) {
+        let x = at as u32 % width;
+        let y = at as u32 / width;
+        let raw = light[at].map(|v| v * pi);
+        let source = own.shown_at(at);
+        let depth = drawn.depth[at];
+        let point = (depth > 0.).then(|| place_of(&own.view, [width, height], at, depth));
+        println!(
+            "closed-room pixel=({x},{y}) raw={raw:?} owner={:?} depth={depth} point={point:?} source={source:?}",
+            drawn.who[at]
+        );
+        let Some((_, source_point, surface)) = source else {
+            continue;
+        };
+        let (truth, off) = own
+            .world
+            .around(source_point, surface, 64, &mut Dice(at as u64));
+        println!("  source ambient64={truth:?} split={off:?}");
+        let Some(point) = point else { continue };
+        let t = [
+            (x as f32 + 0.5) / tile as f32 - 0.5,
+            (y as f32 + 0.5) / tile as f32 - 0.5,
+        ];
+        let first = t.map(|v| v.floor() as i32);
+        let part = [t[0] - first[0] as f32, t[1] - first[1] as f32];
+        let eye = own.view.eye;
+        let diff = [0, 1, 2].map(|k| point[k] - eye[k]);
+        let wide = 0.5 * dot(diff, diff).sqrt() * tile as f32 / own.view.focal;
+        let mut support = 0.;
+        let mut old_support = 0.;
+        for (dx, dy, share) in [
+            (0, 0, (1. - part[0]) * (1. - part[1])),
+            (1, 0, part[0] * (1. - part[1])),
+            (0, 1, (1. - part[0]) * part[1]),
+            (1, 1, part[0] * part[1]),
+        ] {
+            let [u, v] = [first[0] + dx, first[1] + dy];
+            if u < 0 || v < 0 || u >= tiles[0] as i32 || v >= tiles[1] as i32 {
+                println!("  tile=({u},{v}) outside share={share}");
+                continue;
+            }
+            let at = 4 * (v as usize * tiles[0] as usize + u as usize);
+            let record = [0, 1, 2, 3].map(|k| word(&known, at + k));
+            let normal = normal_of(record[0]);
+            let off = (dot(normal, diff) - f32::from_bits(record[1])).abs() / wide;
+            let agree = dot(normal, surface).clamp(0., 1.);
+            let a8 = agree.powi(8);
+            let weight = if record[3] != 0
+                && share > 0.
+                && off < 1.
+                && agree > 6. / 32767. + 8. * f32::EPSILON
+            {
+                share * (1. - off) * a8
+            } else {
+                0.
+            };
+            let old = if record[3] != 0 {
+                (share + 1e-3) * ((1. - off).max(0.) + 1e-4) * (a8 + 1e-3)
+            } else {
+                0.
+            };
+            support += weight;
+            old_support += old;
+            let light = [0, 9, 18].map(|shift| {
+                ((record[2] >> shift) & 511) as f32 * 2_f32.powi((record[2] >> 27) as i32 - 24)
+            });
+            println!(
+                "  tile=({u},{v}) record={record:08x?} light={light:?} share={share} off~={off} agree~={agree} new_weight~={weight} old_weight~={old}"
+            );
+        }
+        println!("  approx support={support} old={old_support}");
     }
 }
 

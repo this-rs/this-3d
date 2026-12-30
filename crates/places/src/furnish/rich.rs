@@ -1267,6 +1267,32 @@ mod atelier_materials_still_life {
         let out =
             PathBuf::from(std::env::var_os("THIS_ATELIER_OUTPUT").expect("new isolated output"));
         fs::create_dir(&out).expect("new isolated atelier output");
+        // Test-only explicit source resolution control. Do not silently
+        // change the ordinary fixture, lighting or its renderer leaf budget.
+        let stone_side = match std::env::var("THIS_ATELIER_STONE_SIDE") {
+            Err(std::env::VarError::NotPresent) => 512,
+            Ok(s) => s.parse::<usize>().expect("stone side"),
+            _ => panic!("invalid stone source profile"),
+        };
+        assert!(
+            [512, 2048, 4096].contains(&stone_side),
+            "stone source profile"
+        );
+        let organic_wood = match std::env::var("THIS_ATELIER_WOOD_PROFILE") {
+            Err(std::env::VarError::NotPresent) => false,
+            Ok(s) if s == "organic-rect-v1" => true,
+            _ => panic!("unknown wood source profile"),
+        };
+        let export = |c: &crate::interior::Compiled| {
+            crate::glb::write_labeled_with_material_profile(
+                &c.dressing,
+                crate::glb::View::Inside,
+                512,
+                stone_side,
+                organic_wood,
+                &c.ids,
+            )
+        };
         let limestone = shade(
             [0.52, 0.46, 0.38],
             [0.65, 0.58, 0.49],
@@ -1587,7 +1613,7 @@ mod atelier_materials_still_life {
         boxes_disjoint(&sample_reserves);
         // Actual room+furniture PBR source and material charts, same native
         // places/glb → clusters/read → cook → PICS pipeline as drawn.rs.
-        let glb = c.glb(512).expect("native labeled room/props");
+        let glb = export(&c).expect("native labeled room/props");
         fs::write(out.join("atelier-room.glb"), &glb).unwrap();
         let surface = read::read(&glb).expect("same native RGB PBR read path");
         let room_cooked = pack_mesh(&surface, 2f32.powi(-14)).expect("native mm room grid");
@@ -1842,7 +1868,7 @@ mod atelier_materials_still_life {
             )
             .expect("barrel fits actual courtyard");
         }
-        let exterior_glb = exterior.glb(512).expect("native exterior PBR");
+        let exterior_glb = export(&exterior).expect("native exterior PBR");
         fs::write(out.join("atelier-courtyard-exterior.glb"), &exterior_glb).unwrap();
         let exterior_surface = read::read(&exterior_glb).expect("native exterior source");
         let exterior_cooked =
@@ -1939,5 +1965,29 @@ mod atelier_materials_still_life {
             serde_json::to_vec_pretty(&report).unwrap(),
         )
         .unwrap();
+        if stone_side != 512 || organic_wood {
+            let census = |ps: &[pictures::Picture]| {
+                ps.iter()
+                    .map(|p| {
+                        let shelf = pictures::Shelf::new(p.size).unwrap();
+                        let source_bytes = (p.color.len() + p.bumps.len() + p.grain.len()) * 3;
+                        json!({"size":p.size,"source_rgb_bytes":source_bytes,
+                            "virtual_pages":shelf.pages()})
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let receipt = json!({
+                "kind":"native-atelier-explicit-material-profile-v1",
+                "common_side":512,"stone_side":stone_side,"organic_wood":organic_wood,
+                "room":census(&surface.pictures),"exterior":census(&exterior_surface.pictures),
+                "combined":census(&exterior_pictures),
+                "scope":"Actual native source dimensions and virtual pages, not resident GPU pages or rendered quality."
+            });
+            fs::write(
+                out.join("atelier-material-profile-receipt.json"),
+                serde_json::to_vec_pretty(&receipt).unwrap(),
+            )
+            .unwrap();
+        }
     }
 }

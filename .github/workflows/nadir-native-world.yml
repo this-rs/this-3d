@@ -366,6 +366,8 @@ jobs:
           # The test creates a fresh output directory and all native inputs.
           (cd "$OUT" && find assets cooked -type f -print | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) > "$OUT/source.sha256"
       - name: Render exact room and detail through the ordinary native RGB PBR path
+        env:
+          THIS_3D_PHOTOMETRY_WITNESS: '1'
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/atelier-proof"
@@ -376,6 +378,8 @@ jobs:
           done
           node "$PWD/crates/places/tests/fixtures/atelier/atelier-capture-verify.mjs" "$OUT/cooked" "$OUT/seen-room" "$OUT/seen-detail" | tee "$OUT/capture-receipt.json"
       - name: Render matched native atelier daylight and exterior controls
+        env:
+          THIS_3D_PHOTOMETRY_WITNESS: '1'
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/atelier-proof"
@@ -388,6 +392,41 @@ jobs:
             (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/cooked/scene-$view.json" "$OUT/seen-$view") | tee "$OUT/render-$view.log"
           done
           node "$VERIFY" "$OUT" | tee "$OUT/variant-capture-receipt.json"
+      - name: Verify native photographic HDR and actual display replay
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          ORACLE="$PWD/crates/places/tests/fixtures/atelier/atelier-photometry-oracle.mjs"
+          node "$ORACLE" --self-test | tee "$OUT/photometry-source-oracle.json"
+          # Read back from the same rendered frames, no rerender.
+          for view in room detail room-A-sky room-B-balanced room-C-exterior detail-C-exterior; do
+            node "$ORACLE" --capture "$OUT/cooked/scene-$view.json" "$OUT/seen-$view" | tee "$OUT/photometry-$view.json"
+          done
+      - name: Cook and verify one bounded native atelier material control
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          NEW="$OUT/material-control"
+          test ! -e "$NEW"
+          mkdir "$NEW"
+          cp -R "$OUT/assets" "$NEW/assets"
+          THIS_ATELIER_ASSETS="$NEW/assets" THIS_ATELIER_OUTPUT="$NEW/cooked" \
+            THIS_ATELIER_STONE_SIDE=2048 THIS_ATELIER_WOOD_PROFILE=organic-rect-v1 \
+            cargo test --release --locked -p this-3d-places --lib cook_new_daylight_materials_atelier -- --ignored --nocapture | tee "$NEW/cook.log"
+          (cd "$NEW" && find assets cooked -type f -print | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) > "$NEW/source.sha256"
+          # The exact predicted source page census and geometry/material/UV
+          # conservation must pass before any GPU work. Do not raise leaves.
+          node "$PWD/crates/places/tests/fixtures/atelier/atelier-material-source-diff-v4.mjs" "$OUT" "$NEW" | tee "$NEW/material-source-receipt.json"
+      - name: Render only the admitted native C material wide view
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          NEW="$OUT/material-control"
+          test -s "$NEW/material-source-receipt.json"
+          test ! -e "$NEW/seen-room-C-material"
+          (cd crates/clusters-gpu && THIS_3D_PHOTOMETRY_WITNESS=1 cargo run --release --locked --example frames -- "$NEW/cooked/scene-room-C-exterior.json" "$NEW/seen-room-C-material") | tee "$NEW/render.log"
+          node "$PWD/crates/places/tests/fixtures/atelier/atelier-material-capture-verify.mjs" "$OUT" "$NEW" | tee "$NEW/material-capture-receipt.json"
+          node "$PWD/crates/places/tests/fixtures/atelier/atelier-photometry-oracle.mjs" --capture "$NEW/cooked/scene-room-C-exterior.json" "$NEW/seen-room-C-material" | tee "$NEW/photometry-room-C-material.json"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -408,6 +447,37 @@ jobs:
             ${{ runner.temp }}/atelier-proof/cooked/scene-detail-no-reflections.json
             ${{ runner.temp }}/atelier-proof/variant-source-verification.json
             ${{ runner.temp }}/atelier-proof/variant-capture-receipt.json
+            ${{ runner.temp }}/atelier-proof/photometry-*.json
+            ${{ runner.temp }}/atelier-proof/seen-*/15.eye.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/15.view.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/31.eye.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/31.view.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/47.eye.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/47.view.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/47.light.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/47.steady.bin
+            ${{ runner.temp }}/atelier-proof/seen-*/47.depth.bin
+            ${{ runner.temp }}/atelier-proof/material-control/*.json
+            ${{ runner.temp }}/atelier-proof/material-control/*.log
+            ${{ runner.temp }}/atelier-proof/material-control/source.sha256
+            ${{ runner.temp }}/atelier-proof/material-control/cooked/*.json
+            ${{ runner.temp }}/atelier-proof/material-control/cooked/*.clus
+            ${{ runner.temp }}/atelier-proof/material-control/cooked/*.pics
+            ${{ runner.temp }}/atelier-proof/material-control/cooked/*.glb
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/told.json
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/15.rgba
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/31.rgba
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.rgba
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.seen
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/15.eye.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/15.view.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/31.eye.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/31.view.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.eye.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.view.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.light.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.steady.bin
+            ${{ runner.temp }}/atelier-proof/material-control/seen-room-C-material/47.depth.bin
             ${{ runner.temp }}/atelier-proof/cooked/atelier-courtyard-source-receipt.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-*-A-sky.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-*-B-balanced.json

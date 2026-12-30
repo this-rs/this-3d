@@ -450,6 +450,69 @@ fn gi_report(
         "checkpoints":checkpoints}).to_string()).expect("GI diagnostic receipt");
 }
 
+/// Read-only, opt-in measurement of the actual native photographic path.
+fn photograph_receipt(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    drawing: &Drawing,
+    output: &Path,
+    frame: usize,
+    final_frame: bool,
+    scene_sha: &str,
+) -> Value {
+    let save = |kind: &str, bytes: Vec<u8>, layout: Value| {
+        let file = format!("{frame}.{kind}.bin");
+        fs::write(output.join(&file), &bytes).expect("photometric witness bytes");
+        json!({"file":file,"sha256":hex(&Sha256::digest(&bytes)),"bytes":bytes.len(),"layout":layout})
+    };
+    let mut parts = serde_json::Map::new();
+    for (name, bytes) in [("view", 384), ("eye", 921632)] {
+        let buffer = drawing.buffer(name).expect("native photometric buffer");
+        assert_eq!(buffer.size(), bytes);
+        parts.insert(
+            name.into(),
+            save(
+                name,
+                read(device, queue, buffer),
+                json!({"format":"words-le","wordBytes":4}),
+            ),
+        );
+    }
+    // Preserve the actual shader render target and the temporally resolved
+    // target separately. Neither is display RGBA; alpha has different meaning.
+    // Read only the final phase's full surfaces, bounding archive traffic.
+    if final_frame {
+        for name in ["light", "steady"] {
+            let texture = drawing.texture(name).expect("native HDR texture");
+            assert_eq!(texture.format(), wgpu::TextureFormat::Rgba16Float);
+            assert!(texture.width() <= 1920 && texture.height() <= 1080);
+            let bytes = pixels(device, queue, texture);
+            assert_eq!(
+                bytes.len(),
+                (u64::from(texture.width()) * u64::from(texture.height()) * 8) as usize
+            );
+            parts.insert(name.into(), save(name, bytes, json!({"format":"rgba16float-le","width":texture.width(),"height":texture.height()})));
+        }
+        let depth = drawing.depth().expect("native depth texture");
+        assert_eq!(depth.format(), wgpu::TextureFormat::Depth32Float);
+        assert!(depth.width() <= 1920 && depth.height() <= 1080);
+        let bytes = pixels(device, queue, depth);
+        assert_eq!(
+            bytes.len(),
+            (u64::from(depth.width()) * u64::from(depth.height()) * 4) as usize
+        );
+        parts.insert(
+            "depth".into(),
+            save(
+                "depth",
+                bytes,
+                json!({"format":"depth32float-le","width":depth.width(),"height":depth.height()}),
+            ),
+        );
+    }
+    json!({"kind":"native-photograph-readback-v1","frame":frame,"sceneSHA256":scene_sha,"parts":parts})
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     assert!(
@@ -458,6 +521,24 @@ fn main() {
     );
     let (from, to) = (Path::new(&args[0]), Path::new(&args[1]));
     let static_gi = static_gi_options(&args[2..]);
+    let photograph_witness = match std::env::var("THIS_3D_PHOTOMETRY_WITNESS") {
+        Ok(value) => {
+            assert_eq!(value, "1", "photometry witness expects 1");
+            assert!(
+                static_gi.is_none(),
+                "photometry witness is ordinary RGB only"
+            );
+            true
+        }
+        Err(std::env::VarError::NotPresent) => false,
+        Err(error) => panic!("photometry witness: {error}"),
+    };
+    if photograph_witness && to.exists() {
+        assert!(
+            fs::read_dir(to).expect("output folder").next().is_none(),
+            "photometry witness requires fresh output"
+        );
+    }
     if static_gi.is_some() && to.exists() {
         assert!(
             fs::read_dir(to).expect("output folder").next().is_none(),
@@ -466,6 +547,13 @@ fn main() {
     }
     let scene_bytes = fs::read(from).expect("a scene");
     let scene: Value = serde_json::from_slice(&scene_bytes).expect("JSON");
+    let photograph_sha = photograph_witness.then(|| hex(&Sha256::digest(&scene_bytes)));
+    if photograph_witness {
+        assert!(
+            scene["views"].as_array().expect("views").len() <= 64,
+            "bounded photometry witness"
+        );
+    }
     let mut scene_builder = static_gi.map(|_| {
         require_static_scene(&scene);
         let mut receipt = SceneReceipt::new();
@@ -920,6 +1008,17 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         let mut told_view = json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
             "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "coarser": counted.shadow_coarser, "pictures": counted.pictures, "frames": frames, "near": counted.near, "short": counted.short});
+        if let Some(sha) = &photograph_sha {
+            let final_frame = k + 1 == scene["views"].as_array().expect("views").len();
+            if final_frame || matches!(k, 15 | 31) {
+                assert!(
+                    own.whole && own.show == 0 && own.environment.tone == Tone::Photograph,
+                    "photometry needs whole ordinary photographic frames"
+                );
+                told_view["photometry"] =
+                    photograph_receipt(&device, &queue, &drawing, to, k, final_frame, sha);
+            }
+        }
         if let Some(gi) = gi_told {
             told_view["staticGiV2"] = gi;
         }

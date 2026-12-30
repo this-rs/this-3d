@@ -26,8 +26,8 @@ const pinned = {
   'heterogeneous-marble.mjs':'a4b63f9c9689180b0bd90075e96d30650aa3395000bd82036005ae8da248585c',
   'heterogeneous-geometry-carrier.mjs':'2141d9ea4dfd2dc650580b3a5a7c1d15dedc5673bfaea193d5e5c1efec2be558',
   'geology-carriers.mjs':'82178e3fcdc302fc92fcdc0df67cadc50eafa67b1340309e6fe79f7f0117efe6',
-  'material-geology-coupons-source.mjs':'2002c015ddaa3d1447481580725e3ec687f552ef1fa1eb9bb90eada54c7dbc93',
-  'material-geometry-v3-source.mjs':'aeba8e39b618191271bd691943787b1bfaf38de7d67b16413c6f19ee69447853',
+  'material-geology-coupons-source.jsbody':'2002c015ddaa3d1447481580725e3ec687f552ef1fa1eb9bb90eada54c7dbc93',
+  'material-geometry-v3-source.jsbody':'aeba8e39b618191271bd691943787b1bfaf38de7d67b16413c6f19ee69447853',
   'prior-4-rock-spectra.json':'5280d46c5774db1d51dda56d9db7ece3756550a6e25bcf2801dbe494bd9eee8e',
   'constituents-spectra.json':'7f2ed19f303e6e0ca8c99b11852abdacaf5b9adcf9a17fd16f7cbe4417f7273d',
   'd65-cie21.json':'83c592635bdcdfaca48836ffc70b2aa957a5cac9f07df350ac7a12423e64f004'
@@ -73,8 +73,8 @@ const originalReceiptSHA=sha(read(path.join(ord,'heterogeneous-marble-receipt.js
 fs.rmSync(ord,{recursive:true});fs.rmSync(carrier,{recursive:true});
 
 // Exact original authored mesh generation, no studio textures imported into GLB.
-const geology=Function(checked(path.join(input,'material-geology-coupons-source.mjs'),pinned['material-geology-coupons-source.mjs']).toString('utf8'))();
-const checks=Function(checked(path.join(input,'material-geometry-v3-source.mjs'),pinned['material-geometry-v3-source.mjs']).toString('utf8'))();
+const geology=Function(checked(path.join(input,'material-geology-coupons-source.jsbody'),pinned['material-geology-coupons-source.jsbody']).toString('utf8'))();
+const checks=Function(checked(path.join(input,'material-geometry-v3-source.jsbody'),pinned['material-geometry-v3-source.jsbody']).toString('utf8'))();
 const {scenes}=geology.scenes({version:'2',materials:[],nodes:[]},checks.verify);
 const trip=v=>Array.from({length:v.length/3},(_,i)=>v.slice(3*i,3*i+3));
 const simpleScenes=path.join(out,'simple-scenes'),simpleIndependent=path.join(out,'simple-independent');

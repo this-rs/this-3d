@@ -77,6 +77,40 @@ pub(crate) fn sheets(mesh: &Mesh, metres: f32, axis: usize) -> [Sheet; 2] {
     out
 }
 
+/// Extend the longitudinal tile in bounded powers of two. Wide grain and
+/// curved wrap keep their own physical periods; this changes only chart U
+/// and its corresponding picture width, not the shape or tangent axis.
+/// A long plank must not copy the same short longitudinal motif many times.
+pub(crate) fn stretch_along(
+    sheet: &mut Sheet,
+    metres: f32,
+    face: Face,
+    side: usize,
+) -> (f32, usize) {
+    if face != Face::Along || sheet.vertices.is_empty() {
+        return (metres, side);
+    }
+    let (lo, hi) = sheet
+        .vertices
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v.at[0]), hi.max(v.at[0]))
+        });
+    let span = (hi - lo) * metres;
+    let (mut repeat, mut width) = (metres, side);
+    for _ in 0..4 {
+        if repeat >= span || repeat * 2.0 > 32.0 || width > 4096 / 2 {
+            break;
+        }
+        repeat *= 2.0;
+        width *= 2;
+    }
+    for v in &mut sheet.vertices {
+        v.at[0] *= metres / repeat;
+    }
+    (repeat, width)
+}
+
 /// A periodic, band-limited grain field: the latewood and fine fibre bands are
 /// scaled in metres before sampling. The end-grain field follows curved rings
 /// rather than incorrectly projecting longitudinal fibres across the cut ends.
@@ -87,6 +121,9 @@ struct Grain {
     fibres: f32,
     phase: f32,
     ratio_x: f32,
+    seed: u32,
+    organic: bool,
+    long_knots: i32,
 }
 impl Grain {
     fn new(side: usize, metres: f32, seed: u32) -> Self {
@@ -96,12 +133,62 @@ impl Grain {
             fibres: frequency(0.0025),
             phase: TAU * crate::noise::unit(crate::noise::hash(0, 0, seed)),
             ratio_x: 1.0,
+            seed,
+            organic: false,
+            long_knots: 3,
         }
     }
+    // A bounded periodic lattice of per-ring differences. Hermite interpolation
+    // is C1 across knot and tile boundaries. The same field drives latewood
+    // width and the paired fine fibres; variation is an authored hypothesis.
+    fn local(self, u: f32, t: f32, salt: u32) -> f32 {
+        let a = self.long_knots as f32 * u;
+        let (i, k) = (a.floor() as i32, t.floor() as i32);
+        let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+        let (x, y) = (smooth(a - a.floor()), smooth(t - t.floor()));
+        let draw = |i: i32, k: i32| {
+            crate::noise::unit(crate::noise::hash(
+                i.rem_euclid(self.long_knots),
+                k.rem_euclid(self.rings as i32),
+                self.seed ^ salt,
+            ))
+        };
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        mix(
+            mix(draw(i, k), draw(i + 1, k), x),
+            mix(draw(i, k + 1), draw(i + 1, k + 1), x),
+            y,
+        )
+    }
+
+    fn ring_coordinate(self, u: f32, v: f32) -> f32 {
+        let q = v
+            + 0.023 * (TAU * 3.0 * v + self.phase).sin()
+            + 0.011 * (TAU * (2.0 * v + u) - self.phase).sin()
+            + 0.014 * (TAU * (v - 2.0 * u) + 0.7 * self.phase).sin();
+        let t = self.rings * q;
+        // |delta| <= .25 ring; d(t+delta)/dt >= 1 - 1.5*.5 = .25.
+        // Combined with the coarse warp (> .34), rings cannot cross.
+        t + 0.5 * (self.local(u, t, 0x004B_D791) - 0.5)
+    }
+
     fn at(self, face: Face, u: f32, v: f32) -> (f32, f32) {
         let u = u.rem_euclid(1.0);
         let v = v.rem_euclid(1.0);
         let (ring, fibre, late_weight, fine_weight) = match face {
+            Face::Along if self.organic => {
+                let t = self.ring_coordinate(u, v);
+                let bend = 0.24 * (TAU * u + self.phase).sin()
+                    + 0.045 * (TAU * 4.0 * u + self.phase).sin();
+                (
+                    TAU * (t + bend) + self.phase,
+                    TAU * (self.fibres * t / self.rings
+                        + 0.085 * (TAU * 3.0 * u + self.phase).sin())
+                        + self.phase,
+                    0.55 + 0.45 * self.local(u, t, 0x0059_3D11),
+                    0.4 + 0.6 * self.local(u, t, 0x00A7_DD20),
+                )
+            }
             Face::Along => {
                 let bend = 0.22 * (TAU * u + self.phase).sin()
                     + 0.065 * (TAU * (3.0 * u + v) + self.phase).sin();
@@ -163,25 +250,58 @@ pub fn finish_metric(
     side: usize,
     metres: [f32; 2],
 ) -> Result<Picture, String> {
-    if !valid(side, metres[0]) || !valid(side, metres[1]) {
+    let p = finish_metric_rect(face, seed, side, side, metres, false)?;
+    Ok(Picture {
+        side,
+        metres: metres[0],
+        colour: p.colour,
+        lean: p.lean,
+        grain: p.grain,
+    })
+}
+
+pub(crate) struct RectPicture {
+    pub size: [usize; 2],
+    pub colour: Vec<[u8; 3]>,
+    pub lean: Vec<[u8; 3]>,
+    pub grain: Vec<[u8; 3]>,
+}
+
+/// A deliberately opt-in rectangular chart; dimensions are capped at the
+/// existing 4096 source-admission bound. Both metric texel pitches are kept
+/// by the caller when a tile is stretched. No default picture is changed.
+pub(crate) fn finish_metric_rect(
+    face: Face,
+    seed: u32,
+    width: usize,
+    side: usize,
+    metres: [f32; 2],
+    organic: bool,
+) -> Result<RectPicture, String> {
+    if !valid(width, metres[0]) || !valid(side, metres[1]) || width < side || width > side * 16 {
         return Err("invalid wood finish dimensions".into());
     }
     let mut g = Grain::new(side, metres[1], seed);
     g.ratio_x = metres[0] / metres[1];
-    let pixel = 1.0 / side as f32;
-    let texel_x = metres[0] * pixel;
-    let texel_y = metres[1] * pixel;
-    let mut texels = vec![[[0u8; 3]; 3]; side * side];
+    g.organic = organic;
+    // Keep the longitudinal local-variation knot pitch in metres, not
+    // only texel pitch. New knots are seeded, not copies of the old tile.
+    g.long_knots = 3 * (width / side) as i32;
+    let pixel_x = 1.0 / width as f32;
+    let pixel_y = 1.0 / side as f32;
+    let texel_x = metres[0] * pixel_x;
+    let texel_y = metres[1] * pixel_y;
+    let mut texels = vec![[[0u8; 3]; 3]; width * side];
     let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    rows(side, &mut texels, |j, row| {
+    rows(width, &mut texels, |j, row| {
         for (i, t) in row.iter_mut().enumerate() {
-            let u = (i as f32 + 0.5) * pixel;
-            let v = 1.0 - (j as f32 + 0.5) * pixel;
+            let u = (i as f32 + 0.5) * pixel_x;
+            let v = 1.0 - (j as f32 + 0.5) * pixel_y;
             let (late, fine) = g.at(face, u, v);
             let dx =
-                (g.height(face, u + pixel, v) - g.height(face, u - pixel, v)) / (2.0 * texel_x);
+                (g.height(face, u + pixel_x, v) - g.height(face, u - pixel_x, v)) / (2.0 * texel_x);
             let dy =
-                (g.height(face, u, v + pixel) - g.height(face, u, v - pixel)) / (2.0 * texel_y);
+                (g.height(face, u, v + pixel_y) - g.height(face, u, v - pixel_y)) / (2.0 * texel_y);
             let lean = Vec3::new(-dx, -dy, 1.0).normalize();
             let light = 0.985 - 0.19 * late - 0.033 * fine;
             let screen = if light <= 0.003_130_8 {
@@ -201,9 +321,8 @@ pub fn finish_metric(
         }
     });
     let part = |k: usize| texels.iter().map(|t| t[k]).collect();
-    Ok(Picture {
-        side,
-        metres: metres[0],
+    Ok(RectPicture {
+        size: [width, side],
         colour: part(0),
         lean: part(1),
         grain: part(2),
@@ -427,6 +546,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rings_stay_ordered_and_long_tiles_keep_the_metric() {
+        let g = Grain::new(512, 0.34, 17);
+        for i in 0..17 {
+            let u = i as f32 / 16.0;
+            let mut last = g.ring_coordinate(u, 0.0);
+            for j in 1..=1024 {
+                let t = g.ring_coordinate(u, j as f32 / 1024.0);
+                assert!(t > last);
+                last = t;
+            }
+            assert!((last - g.ring_coordinate(u, 0.0) - g.rings).abs() < 1e-4);
+        }
+        let m = board();
+        let [mut along, mut across] = sheets(&m, 0.34, axis(&m).unwrap());
+        let before: Vec<_> = along.vertices.iter().map(|v| v.at).collect();
+        let (repeat, width) = stretch_along(&mut along, 0.34, Face::Along, 512);
+        assert_eq!((repeat, width), (1.36, 2048));
+        assert_eq!(repeat / width as f32, 0.34 / 512.0);
+        for (v, p) in along.vertices.iter().zip(before) {
+            assert!((v.at[0] * repeat - p[0] * 0.34).abs() < 1e-6);
+            assert_eq!(v.at[1], p[1]);
+        }
+        let before: Vec<_> = across.vertices.iter().map(|v| v.at).collect();
+        assert_eq!(
+            stretch_along(&mut across, 0.34, Face::Across, 512),
+            (0.34, 512)
+        );
+        assert!(across.vertices.iter().zip(before).all(|(v, p)| v.at == p));
+        let p = finish_metric_rect(Face::Along, 17, 256, 64, [1.36, 0.34], true).unwrap();
+        assert_eq!(p.size, [256, 64]);
+        assert_eq!(p.colour.len(), 256 * 64);
+        assert_eq!(p.lean.len(), p.colour.len());
+        assert_eq!(p.grain.len(), p.colour.len());
+        assert!(finish_metric_rect(Face::Along, 17, 8192, 512, [5.44, 0.34], true).is_err());
     }
 
     pub(super) fn board() -> Mesh {

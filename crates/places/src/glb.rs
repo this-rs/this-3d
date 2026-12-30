@@ -39,13 +39,16 @@ impl File {
     }
     /// A picture, as a JPEG. (Of noise a file without loss would be five times as long, and nobody sees which one it is.)
     fn picture(&mut self, side: usize, l: &[[u8; 3]]) -> usize {
+        self.picture_rect([side, side], l)
+    }
+    fn picture_rect(&mut self, size: [usize; 2], l: &[[u8; 3]]) -> usize {
         let start = self.bin.len();
         let mut e = jpeg_encoder::Encoder::new(&mut self.bin, 92);
         e.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
         e.encode(
             l.as_flattened(),
-            side as u16,
-            side as u16,
+            size[0] as u16,
+            size[1] as u16,
             jpeg_encoder::ColorType::Rgb,
         )
         .expect("a picture of 65,535 texels at most, into memory");
@@ -150,7 +153,7 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
 }
 /// The same with pictures of so many texels on a side, a power of two: for whoever looks from afar, or has no time.
 pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
-    write_impl(d, view, side, None, None)
+    write_impl(d, view, side, side, false, None, None)
 }
 
 // The checked path refuses malformed picture finishes; legacy write_with has no error return.
@@ -192,14 +195,39 @@ pub fn write_labeled(
     side: usize,
     labels: &[String],
 ) -> Result<Vec<u8>, String> {
-    if !(16..=4096).contains(&side) || !side.is_power_of_two() {
-        return Err("invalid quarry picture size".into());
+    write_labeled_with_material_profile(d, view, side, side, false, labels)
+}
+
+/// Explicit authoring/qualification profile only. Existing exporters keep
+/// the same square finishes and quarry atlas dimensions. The source chart
+/// decisions and measured solid geometry do not depend on these resolutions.
+pub(crate) fn write_labeled_with_material_profile(
+    d: &Dressing,
+    view: View,
+    side: usize,
+    stone_side: usize,
+    organic_wood: bool,
+    labels: &[String],
+) -> Result<Vec<u8>, String> {
+    if [side, stone_side]
+        .into_iter()
+        .any(|n| !(16..=4096).contains(&n) || !n.is_power_of_two())
+    {
+        return Err("invalid material picture size".into());
     }
     if labels.len() != d.stands.len() || labels.iter().any(|id| id.is_empty() || id.len() > 128) {
         return Err("labels do not match the dressing stands".into());
     }
     validate_labeled_materials(d, side)?;
-    Ok(write_impl(d, view, side, Some(labels), None))
+    Ok(write_impl(
+        d,
+        view,
+        side,
+        stone_side,
+        organic_wood,
+        Some(labels),
+        None,
+    ))
 }
 
 /// Same GLB exporter and shared meshes, with one stable editable source
@@ -228,7 +256,7 @@ pub fn write_spot_labeled(
         return Err("duplicate source instance identity".into());
     }
     validate_labeled_materials(d, side)?;
-    Ok(write_impl(d, view, side, None, Some(labels)))
+    Ok(write_impl(d, view, side, side, false, None, Some(labels)))
 }
 fn validate_labeled_materials(d: &Dressing, side: usize) -> Result<(), String> {
     for (i, p) in d.parts.iter().enumerate() {
@@ -272,6 +300,8 @@ fn write_impl(
     d: &Dressing,
     view: View,
     side: usize,
+    stone_side: usize,
+    organic_wood: bool,
     labels: Option<&[String]>,
     spot_labels: Option<&[Vec<String>]>,
 ) -> Vec<u8> {
@@ -290,7 +320,7 @@ fn write_impl(
         Plaster,
         Book(Surface),
     }
-    let mut finish_faces: HashMap<(FinishFace, u32, u32), usize> = HashMap::new();
+    let mut finish_faces: HashMap<(FinishFace, u32, u32, usize), usize> = HashMap::new();
     let mut images: Vec<Value> = Vec::new();
     let mut flame = None;
     for (stand, s) in d.stands.iter().enumerate() {
@@ -358,10 +388,16 @@ fn write_impl(
                 faces
                     .iter()
                     .map(|face| {
+                        // Keep the original atlas's cut/colour-placement
+                        // decisions fixed even when the displayed picture
+                        // is sampled more finely from the same source recipe.
                         let made = quarry(m.stone, *face, 7, side, QUARRY.0);
-                        for l in [&made.colour, &made.lean, &made.grain] {
+                        let fine = (stone_side != side)
+                            .then(|| quarry(m.stone, *face, 7, stone_side, QUARRY.0));
+                        let shown = fine.as_ref().unwrap_or(&made);
+                        for l in [&shown.colour, &shown.lean, &shown.grain] {
                             images.push(
-                                json!({"mimeType": "image/jpeg", "bufferView": f.picture(side, l)}),
+                                json!({"mimeType": "image/jpeg", "bufferView": f.picture(stone_side, l)}),
                             );
                         }
                         (made, images.len() - 3)
@@ -474,6 +510,12 @@ fn write_impl(
             let mean = [0, 1, 2].map(|k| (m.colours[0][k] + m.colours[1][k]) / 2.0);
             let mut primitives = Vec::new();
             for (mut sheet, face, repeat_v, tangents) in sheets {
+                let (repeat_u, width) = match face {
+                    FinishFace::Wood(which) if organic_wood => {
+                        wood::stretch_along(&mut sheet, m.metres, which, side)
+                    }
+                    _ => (m.metres, side),
+                };
                 // Local part-slot variation, with no extra images. All stands of
                 // one part share its grain. Labels only name output nodes; adding
                 // or changing a label must not change exported material/mesh data.
@@ -497,20 +539,30 @@ fn write_impl(
                 // The shared picture writer and reader, as for stone. A repeat at
                 // this physical size is generated once per type of cut.
                 let first = *finish_faces
-                    .entry((face, m.metres.to_bits(), repeat_v.to_bits()))
+                    .entry((face, repeat_u.to_bits(), repeat_v.to_bits(), width))
                     .or_insert_with(|| {
-                        let made = match face {
-                            FinishFace::Wood(which) => {
-                                wood::finish_metric(which, 17, side, [m.metres, repeat_v])
+                        if let FinishFace::Wood(which) = face {
+                            let made = wood::finish_metric_rect(
+                                which, 17, width, side, [repeat_u, repeat_v], organic_wood,
+                            )
+                            .expect("checked metric dimensions");
+                            for l in [&made.colour, &made.lean, &made.grain] {
+                                images.push(
+                                    json!({"mimeType": "image/jpeg", "bufferView": f.picture_rect(made.size, l)}),
+                                );
                             }
-                            FinishFace::Plaster => plaster::finish(17, side, m.metres),
-                            FinishFace::Book(kind) => book_finish::finish(kind, 17, side, m.metres),
-                        }
-                        .expect("checked dimensions");
-                        for l in [&made.colour, &made.lean, &made.grain] {
-                            images.push(
-                                json!({"mimeType": "image/jpeg", "bufferView": f.picture(side, l)}),
-                            );
+                        } else {
+                            let made = match face {
+                                FinishFace::Plaster => plaster::finish(17, side, m.metres),
+                                FinishFace::Book(kind) => book_finish::finish(kind, 17, side, m.metres),
+                                FinishFace::Wood(_) => unreachable!(),
+                            }
+                            .expect("checked dimensions");
+                            for l in [&made.colour, &made.lean, &made.grain] {
+                                images.push(
+                                    json!({"mimeType": "image/jpeg", "bufferView": f.picture(side, l)}),
+                                );
+                            }
                         }
                         images.len() - 3
                     });
@@ -547,10 +599,15 @@ fn write_impl(
                         "roughnessFactor": m.roughness, "metallicFactor": 0.0,
                     },
                     "normalTexture": {"index": first+1}, "occlusionTexture": {"index": first+2},
-                    "extras": {"kind": "solid", "surface": surface(m.surface.expect("checked finish")), "metres": m.metres, "cut": match face { FinishFace::Wood(wood::Face::Along) => "along", FinishFace::Wood(wood::Face::Across) => "across", FinishFace::Plaster => "trowel", FinishFace::Book(_) => "binding-microfinish" }},
+                    "extras": {"kind": "solid", "surface": surface(m.surface.expect("checked finish")), "metres": repeat_u, "cut": match face { FinishFace::Wood(wood::Face::Along) => "along", FinishFace::Wood(wood::Face::Across) => "across", FinishFace::Plaster => "trowel", FinishFace::Book(_) => "binding-microfinish" }},
                 });
                 if tangents.is_some() {
                     made["extras"]["metric_chart"] = json!(true);
+                }
+                if repeat_u != m.metres {
+                    made["extras"]["base_repeat_m"] = json!(m.metres);
+                }
+                if tangents.is_some() || repeat_u != repeat_v {
                     made["extras"]["metres_v"] = json!(repeat_v);
                 }
                 materials.push(made);
@@ -1000,6 +1057,80 @@ mod tests {
         assert_eq!(&read.uvs[..mid], &read.uvs[mid..]);
         assert_ne!(&read.positions[..mid], &read.positions[mid..]);
         assert_eq!(d.triangles(), read.triangles.len());
+        // Explicit organic rectangle keeps source shape and metric density.
+        assert_eq!(
+            file,
+            write_labeled_with_material_profile(&d, View::Inside, 128, 128, false, &labels)
+                .unwrap()
+        );
+        let organic = this_3d_clusters::glb::read(
+            &write_labeled_with_material_profile(&d, View::Inside, 128, 128, true, &labels)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(organic.positions, read.positions);
+        assert_eq!(organic.normals, read.normals);
+        assert_eq!(organic.triangles, read.triangles);
+        assert_eq!(organic.materials, read.materials);
+        assert_eq!(organic.matters, read.matters);
+        assert_eq!(organic.tints, read.tints);
+        assert_eq!(organic.pictures[0].size, [256, 128]);
+        assert_eq!(organic.pictures[1], read.pictures[1]);
+        assert_eq!(
+            this_3d_clusters::pictures::Shelf::new(organic.pictures[0].size)
+                .unwrap()
+                .pages(),
+            4
+        );
+        assert!(
+            write_labeled_with_material_profile(&d, View::Inside, 128, 8192, false, &labels)
+                .is_err()
+        );
+        assert!(
+            write_labeled_with_material_profile(&d, View::Inside, 128, 63, false, &labels).is_err()
+        );
+
+        // Resolution control on shared source stone: fixed cut decisions, UV,
+        // geometry and all nonstone map bytes. Only stone image data changes.
+        let mut mixed = d.clone();
+        let mut part = mixed.parts[0].clone();
+        part.matter = part.matter.of(Surface::CutStone, 0.55);
+        mixed.parts.push(part);
+        let mut stand = mixed.stands[0].clone();
+        stand.part = 1;
+        for s in &mut stand.spots {
+            s.p.z += 2.0;
+        }
+        mixed.stands.push(stand);
+        let mixed_labels = ["board".to_owned(), "stone".to_owned()];
+        let render = |stone_side| {
+            this_3d_clusters::glb::read(
+                &write_labeled_with_material_profile(
+                    &mixed,
+                    View::Inside,
+                    64,
+                    stone_side,
+                    false,
+                    &mixed_labels,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let (a, b) = (render(64), render(128));
+        assert_eq!(a.positions, b.positions);
+        assert_eq!(a.normals, b.normals);
+        assert_eq!(a.uvs, b.uvs);
+        assert_eq!(a.tints, b.tints);
+        assert_eq!(a.triangles, b.triangles);
+        assert_eq!(a.materials, b.materials);
+        assert_eq!(a.matters, b.matters);
+        assert_eq!(&a.pictures[..2], &b.pictures[..2]);
+        assert!(a.pictures.len() > 2);
+        assert_eq!(a.pictures.len(), b.pictures.len());
+        assert!(a.pictures[2..].iter().all(|p| p.size == [64, 64]));
+        assert!(b.pictures[2..].iter().all(|p| p.size == [128, 128]));
+
         let other = this_3d_clusters::glb::read(
             &write_labeled(&d, View::Inside, 128, &["second-board".into()]).unwrap(),
         )
