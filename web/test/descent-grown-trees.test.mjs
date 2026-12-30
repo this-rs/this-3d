@@ -1,16 +1,16 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {Frustum,Group,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
-import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
+import {Frustum,Group,Line3,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
+import {bakeForest,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
-import {buildTree,createTimber,each,treeForm,treeShape} from '../examples/descent/timber.js';
+import {buildTree,createTimber,each,full,shaded,treeForm,treeShape} from '../examples/descent/timber.js';
 import {createClearance} from '../examples/descent/clearance.js';
-import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
+import {places,ranges,sprayBytes,inWood} from '../examples/descent/tree-mesh.js';
 import {plantWindGLSL} from '../examples/descent/plant-light.js';
 import {shootBatches} from '../examples/descent/shoots.js';
 import {createSunMap} from '../examples/descent/sun-map.js';
 import {elevation} from '../examples/descent/site.js';
-import {grown,impostors,standing,trees} from './support/grown-stand.mjs';
+import {grown,impostors,standing,trees,wood as solved} from './support/grown-stand.mjs';
 
 const sun=new Vector3(.748,.36,-.567).normalize();
 const at=(tree,k)=>{
@@ -122,6 +122,20 @@ test('atlas and sites reuse packed vertices with independent GPU handles',t=>{
   equal(treeShape(trees,0,1),atlas);
 });
 
+test('whoever stands within reach of a leaf does not see its picture too',t=>{
+  // A crown is wide: its leaves can be at the eye while its stem is of the
+  // second level. `reach` in forest.js goes that far.
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const tallest=1.3*Math.max(...trees.map(tree=>tree.height)),furthest=.62*tallest+5;
+  const [beside,further]=timber.samples.map(m=>m.material.defines);
+  ok('NEAR' in beside&&'NEAR' in further);
+  // What a frame needs is compiled before it is met: one program for all
+  // families, whatever is nearby.
+  equal(new Set(timber.samples.map(m=>JSON.stringify(m.material.defines))).size,4);
+  ok(furthest<ranges[1],'leaves from '+furthest+' m on, and the third level from '+ranges[1]);
+});
+
 test('tree and shadow batches upload only changed records, including a temporarily hidden tail',t=>{
   const timber=createTimber(trees,{sun});
   t.after(()=>timber.dispose());
@@ -139,22 +153,22 @@ test('tree and shadow batches upload only changed records, including a temporari
   draw([0,1,2]);
   const versions=[day.version,cast.version];
   for(const buffer of [day,cast]){
-    deepEqual(buffer.updateRanges,[{start:0,count:48}]);
+    deepEqual(buffer.updateRanges,[{start:0,count:63}]);
     buffer.onUploadCallback();
   }
   draw([0,1,2]);
   deepEqual([day.version,cast.version],versions);
   draw([0,1,2],.37);
-  deepEqual(day.updateRanges,[{start:23,count:1}]);
-  equal(day.array[23],Math.fround(.37));
+  deepEqual(day.updateRanges,[{start:28,count:1}]);
+  equal(day.array[28],Math.fround(.37));
   deepEqual(cast.updateRanges,[]);
   day.onUploadCallback();
   draw([0,2,1]);
   draw([0]);
   draw([0,2,1]);
   for(const buffer of [day,cast]){
-    deepEqual(buffer.updateRanges,[{start:16,count:32}]);
-    deepEqual([buffer.array[0],buffer.array[16],buffer.array[32]],[1,3,2]);
+    deepEqual(buffer.updateRanges,[{start:21,count:42}]);
+    deepEqual([buffer.array[0],buffer.array[21],buffer.array[42]],[1,3,2]);
   }
 });
 
@@ -201,12 +215,12 @@ test('draw ranges omit only sprays already collapsed by the shader, even on a sh
       ok(rank.getX(vertex)>=kept&&local.getW(vertex)===0);
     }
   }
-  verify(shade,.39);
-  verify(day,26/56);
+  verify(shade,shaded[0]);
+  verify(day,full[0]/56);
   eye.z=40;
   draw();
   equal(day.drawRange.count,day.index.count);
-  verify(shade,.39);
+  verify(shade,shaded[0]);
 });
 
 test('a downward look keeps the trunk and restores the entire shared range for a visible crown',t=>{
@@ -225,21 +239,23 @@ test('a downward look keeps the trunk and restores the entire shared range for a
     timber.finish();
     return timber.group.children.find(m=>m.visible)?.geometry;
   }
-  const g=draw([0]);
-  equal(g.drawRange.count,source.userData.trunkEnd);
-  ok(g.drawRange.count>0&&g.drawRange.count<g.index.count/10);
+  // The stem alone, that has a mesh of its own. What would come next in
+  // the mesh of the tree is its limbs.
+  ok(draw([0]).attributes.sheet);
+  const g=draw([0,1]),{trunkEnd}=source.userData;
+  ok(!g.attributes.sheet&&g.drawRange.start===trunkEnd);
   // Even the lowest omitted vertex remains above the eye. Wind and
   // lean act horizontally. Allow maximum spray growth and wood width.
   const {position,local}=g.attributes;
-  for(let k=g.index.array[g.drawRange.count];k<position.count;k++){
+  for(let k=g.index.array[trunkEnd];k<position.count;k++){
     const scale=20/trees[form].height;
     const dy=1.5*Math.abs(local.getY(k))*(local.getW(k)===0?2.05:1);
     ok(scale*((position.getY(k)-1/32)*trees[form].size-dy)-.01>camera.position.y);
   }
   equal(draw([2]),undefined);
-  equal(draw([0,1]).drawRange.count,g.index.count);
-  equal(draw([0]).drawRange.count,source.userData.trunkEnd);
-  equal(draw([0],false).drawRange.count,g.index.count);
+  equal(draw([0,1]).drawRange.count,g.index.count-trunkEnd);
+  ok(draw([0]).attributes.sheet);
+  equal(draw([0],false).drawRange.count,g.index.count-trunkEnd);
 });
 
 test('near shoots match a full distance scan in drawing order across cell boundaries',t=>{
@@ -337,24 +353,30 @@ test('the wood is as tall as real trees, and rarely a sapling',()=>{
   equal(tall(10),17);
 });
 
-test('bark keeps dark fissures and raised lips across the repeated atlas seam',t=>{
-  const atlas=barkRelief();
-  t.after(()=>atlas.dispose());
-  const {data,width,height}=atlas.image;
-  const relief=(x,y)=>data[4*((y%height)*width+x%width)+3];
-  let dark=0,light=0,edge=0,interior=0;
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-    const a=relief(x,y);
-    dark+=a<55;
-    light+=a>170;
-    const dx=Math.abs(a-relief(x+1,y)),dy=Math.abs(a-relief(x,y+1));
-    if(x===width-1)edge+=dx;
-    if(y===height-1)edge+=dy;
-    interior+=dx+dy;
+test('the bark of each family is as it was solved, and goes on over the seam of its picture',()=>{
+  const {data,wide,tall,layers}=solved.bark;
+  // Moss comes after the three barks, and goes on over its edges as they do.
+  equal(layers,4);
+  const area=wide*tall,steep=[],cracks=[];
+  for(let layer=0;layer<layers;layer++){
+    const at=(x,y)=>4*(layer*area+(y%tall)*wide+x%wide);
+    let lean=0,shut=0,edge=0,interior=0;
+    for(let y=0;y<tall;y++)for(let x=0;x<wide;x++){
+      const k=at(x,y);
+      lean+=Math.abs(data[k]-127.5)+Math.abs(data[k+1]-127.5);
+      shut+=data[k+2]<150;
+      const dx=Math.abs(data[k+3]-data[at(x+1,y)+3]),dy=Math.abs(data[k+3]-data[at(x,y+1)+3]);
+      if(x===wide-1)edge+=dx;
+      if(y===tall-1)edge+=dy;
+      interior+=dx+dy;
+    }
+    ok(edge/(wide+tall)<1.3*interior/(2*area),'a seam in '+layer);
+    steep.push(lean/area);cracks.push(shut/area);
   }
-  const area=width*height;
-  ok(dark>.025*area&&light>.08*area);
-  ok(edge/(width+height)<1.25*interior/(2*area));
+  // A spruce has scales, a beech the skin of its first year, a pine plates.
+  ok(cracks[0]>.05&&cracks[1]<.005&&cracks[2]>.08,cracks.join(' '));
+  ok(steep[1]<.35*Math.min(steep[0],steep[2]),steep.join(' '));
+  ok(steep[3]>2*steep[1]);
 });
 
 test('the view from the sun follows the eye by whole texels, and only when it has walked',t=>{
@@ -520,4 +542,27 @@ test('discarded shadows skip clearance and primed empty results are definitive',
   equal(solves,1);
   timber.prime(32,mask);
   ok(timber.cut(32,root,0)!==mask);
+});
+
+test('the leaves of a twig begin at the bark of what bears it, not in its wood',()=>{
+  let begun=0;
+  for(const tree of [trees[4],trees[10],trees[16]]){
+    const {point,spray}=places(tree),bark=inWood(tree),starts=[0];
+    for(let axis=0;axis<tree.axes;axis++)starts.push(starts[axis]+tree.runs[2*axis+1]);
+    const p=new Vector3(),a=new Vector3(),b=new Vector3();
+    for(let i=0;i<tree.sprays;i+=7){
+      const o=8*i,axis=spray[o+7],bearer=tree.runs[2*axis],l=Math.hypot(spray[o+3],spray[o+4],spray[o+5]);
+      ok(bark[i]>=0&&bark[i]<=.6*l+1e-6);
+      // One that is hardly longer than its bearer is thick keeps its end.
+      if(!l||!axis||starts[bearer+1]-starts[bearer]<2||bark[i]>.59*l)continue;
+      if(bark[i])begun++;
+      p.fromArray(spray,o).addScaledVector(a.fromArray(spray,o+3),bark[i]/l);
+      for(let j=starts[bearer]+1;j<starts[bearer+1];j++){
+        const line=new Line3(a.fromArray(point,4*j-4),b.fromArray(point,4*j)),t=line.closestPointToPointParameter(p,true)||0;
+        const deep=point[4*j-1]+t*(point[4*j+3]-point[4*j-1])-line.at(t,new Vector3()).distanceTo(p);
+        ok(deep<.0025,'leaves '+deep+' m deep in the wood');
+      }
+    }
+  }
+  ok(begun>1000,begun+' twigs that start in wood');
 });

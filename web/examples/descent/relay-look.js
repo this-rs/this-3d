@@ -1,5 +1,5 @@
 import {Euler,Matrix4} from 'three';
-import {fov,route} from './site.js';
+import {fieldOfView,route} from './site.js';
 
 const groundPitch=route(1).pitch;
 
@@ -11,7 +11,7 @@ export function lookWindow({w,h,progress,third,swim,steps,look}){
   const pad=(n,max)=>2*Math.floor(Math.min(.04*n,(max-n)/4));
   const x=pad(w,w>=h?1920:1080),y=pad(h,h>w?1920:1080);
   if(x<4||y<4)return;
-  const focal=Math.min(h,w/.85)/(2*Math.tan(fov*Math.PI/360));
+  const focal=h/(2*Math.tan(fieldOfView(w/h)*Math.PI/360));
   return {x,y,focal};
 }
 

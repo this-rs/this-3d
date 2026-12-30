@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {equal,ok,rejects} from 'node:assert/strict';
-import {BufferAttribute,Group,Matrix4,Mesh,PerspectiveCamera} from 'three';
+import {BufferAttribute,Group,Matrix4,Mesh,OrthographicCamera,PerspectiveCamera,Vector3,Vector4} from 'three';
+import {createFaceSun} from '../presentation/people-sun.js';
 import {createPeopleHair,peopleHairShadowLayer} from '../presentation/people-hair.js';
 
 function setup(){
@@ -97,6 +98,29 @@ test('a late or invalid People hair set leaves the authored ribbons intact',asyn
   ok(hair.visible);
 });
 
+test('strand coverage uses the projected pixel diameter without widening the light pass',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const layer=head.children[1],light=layer.faceShadow(),{material}=layer;
+  equal(material.defines.PEOPLE_STRAND_FILTER,1);
+  equal(light.material.defines.PEOPLE_STRAND_FILTER,undefined);
+  equal(material.transparent,true);
+  equal(material.forceSinglePass,true);
+  for(const view of [camera,new OrthographicCamera(-1,1,1,-1,.05,30)]){
+    for(const depth of [.5,1.3]){
+      view.position.set(0,1.6,depth);
+      strands.update(view,960);
+      const projection=view.projectionMatrix;
+      const clip=new Vector4(0,.0001,-depth,1).applyMatrix4(projection);
+      const pixels=material.uniforms.focalPixels.value*.0001/clip.w;
+      ok(pixels>0&&pixels<1);
+      ok(Math.abs(pixels-480*clip.y/clip.w)<1e-8);
+    }
+  }
+  light.geometry.dispose();light.material.dispose();strands.dispose();
+});
+
 test('the upload redirects temple tips along the jaw without shortening or mutating the GLB',async()=>{
   const {head,hair,gltf,attrs}=setup(),source=attrs[0].array;
   const scale=65535/.6;
@@ -138,6 +162,8 @@ test('age follows the same live uniform through curve and ribbon LODs',async()=>
 
 test('front follicles follow the skin and the sun samples the same curves within the card budget',async()=>{
   const {head,hair,gltf,attrs,camera,scene}=setup();
+  hair.material.map={name:'atlas'};
+  hair.material.alphaTest=.4;
   hair.userData.this.meches.length=1;
   hair.geometry.setIndex(new Array(2*19*6).fill(0));
   const face=new Mesh();
@@ -159,6 +185,11 @@ test('front follicles follow the skin and the sun samples the same curves within
   const proxy=head.getObjectByName('People hair shadow');
   const long=head.getObjectByName('People strands 20');
   equal(proxy.geometry.instanceCount,2);
+  // The shadow renderer copies these flags before compiling the depth
+  // program. A curve proxy has no UV stream for the ribbon atlas.
+  ok(!proxy.material.map&&!proxy.material.alphaTest);
+  equal(hair.material.map.name,'atlas');
+  equal(hair.material.alphaTest,.4);
   const shader={uniforms:{}};
   proxy.customDepthMaterial.onBeforeCompile(shader);
   equal(shader.uniforms.curves,long.material.uniforms.curves);
@@ -221,6 +252,11 @@ test('exposed fibres subdivide only the outer layer, keeping guide IDs, dyes and
   equal(wisps.geometry.attributes.guide.array[0],3);
   equal(wisps.geometry.attributes.dye.array[0],88);
   equal(body.geometry.attributes.guide.array[3],4);
+  const {guide,mobility}=body.geometry.attributes;
+  const core=body.getObjectByName('People follicle groups');
+  equal(core.geometry.attributes.guide,guide);
+  equal(core.material.defines.PEOPLE_SELECTION,1);
+  equal(core.material.uniforms.groom,body.material.uniforms.groom);
   const position=body.material.uniforms.curves.value.image.data;
   const jaw=80*3+4*10;
   ok(position[jaw]>points.array[jaw]+.01*scale);
@@ -232,6 +268,8 @@ test('exposed fibres subdivide only the outer layer, keeping guide IDs, dyes and
     equal(wisps.visible,count>0);
     if(wisps.visible){
       equal(wisps.geometry.instanceCount,count);
+      equal(body.geometry.attributes.guide,guide);
+      equal(body.geometry.attributes.mobility,mobility);
       const total=body.geometry.instanceCount+count;
       ok(Math.abs(total*body.material.uniforms.widthScale.value-18400)<1e-8);
     }
@@ -311,4 +349,174 @@ test('adjacent short and long temple locks meet smoothly and share one optical v
   groom.value.addEventListener('dispose',()=>released++);
   strands.dispose();
   equal(released,1);
+});
+
+test('the portrait depth sample keeps a fixed follicle budget and sight-independent coverage',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const long=head.children[1],sample=long.faceShadow();
+  const {geometry,material}=sample;
+  const count=geometry.instanceCount;
+  ok(count<9200);
+  equal(material.uniforms.curves,long.material.uniforms.curves);
+  for(const z of [.3,1.3]){
+    camera.position.set(0,1.6,z);strands.update(camera,800);
+    ok(Math.abs(count*material.uniforms.widthScale.value-
+      long.geometry.instanceCount*long.material.uniforms.widthScale.value)<1e-8);
+  }
+  equal(material.colorWrite,false);
+  geometry.dispose();material.dispose();strands.dispose();
+});
+
+test('the local sun map shades strands once and owns only its sample geometry and depth materials',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const sun=createFaceSun(gltf.scene);
+  camera.position.set(0,1.6,1);
+  strands.update(camera,800);
+  let released=0;
+  const renderer={getRenderTarget(){},setRenderTarget(){},autoClear:true,autoClearDepth:true,
+    render(scene){
+      equal(scene.children.length,2);
+      for(const sample of scene.children){
+        equal(sample.material.colorWrite,false);
+        for(const resource of [sample.material,sample.geometry])
+          resource.addEventListener('dispose',()=>released++);
+      }
+    }};
+  sun.shade(renderer,camera,800,new Vector3(.3,1,.1));
+  const long=head.children[1],bundle=long.getObjectByName('People follicle groups');
+  for(const key of ['faceDepth','faceDirectionWorld','faceBlend','faceProjection','shadowRange'])
+    equal(bundle.material.uniforms[key],long.material.uniforms[key]);
+  for(const layer of head.children.slice(1,3)){
+    equal(layer.material.uniforms.faceDepth,sun.uniforms.faceDepth);
+    equal(layer.material.uniforms.faceBlend.value,1);
+    equal(layer.material.uniforms.shadowRange.value,.64);
+  }
+  sun.dispose();
+  equal(released,4);
+  strands.dispose();
+});
+
+test('portrait spline budget tracks projected head size and never leaks into the sun pass',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const [long,short]=head.children.slice(1);
+  const light=long.faceShadow();
+  const coarse=long.geometry;
+  let fine;
+  for(const [z,cuts] of [[1,1],[.39,2],[.16,3],[.08,4],[.4,2],[1,1]]){
+    camera.position.set(0,1.6,z);
+    strands.update(camera,800);
+    equal(long.material.uniforms.cuts.value,cuts);
+    equal(short.material.uniforms.cuts.value,1);
+    equal(light.material.uniforms.cuts.value,1);
+    equal(light.geometry.index.count,6*19);
+    if(cuts===1)equal(long.geometry,coarse);
+    else{
+      fine??=long.geometry;
+      equal(long.geometry,fine);
+      equal(fine.drawRange.count,cuts*6*(19+4+4));
+      equal(fine.getAttribute('dye'),coarse.getAttribute('dye'));
+      const {start,count}=fine.drawRange;
+      equal(fine.index.getX(start+cuts*6*19-2),2*cuts*19+1);
+      equal(fine.index.getX(start+count-2),2*(160+cuts*4)+1);
+      for(let j=start;j<start+count;j+=3){
+        const lane=i=>Math.floor(fine.index.getX(i)/160);
+        equal(lane(j),lane(j+1));
+        equal(lane(j),lane(j+2));
+      }
+    }
+    equal(light.material.uniforms.split.value,0);
+    equal(short.material.uniforms.split.value,0);
+    const w=long.material.uniforms.split.value;
+    ok(w>=0&&w<=.5);
+    if(cuts===1)equal(w,0);
+    if(cuts>=3)equal(w,.5);
+  }
+  let released=0;
+  fine.addEventListener('dispose',()=>released++);
+  strands.dispose();
+  equal(released,1);
+  light.geometry.dispose();light.material.dispose();
+});
+
+test('neighbouring straight guides can slip independently without moving the scalp or the contact lengths',async()=>{
+  const {head,gltf,attrs,camera}=setup();
+  const source=attrs[0].array,step=.6/65535,count=18;
+  // Parallel guides 0.19 mm apart, away from the crown and temple
+  // correctives. Vary only the follicle position, not pigment or curl.
+  for(let id=0;id<count;id++)for(let k=0;k<20;k++){
+    const xyz=[.2+.00019*id,.385,.30-.015*k];
+    source.set([...xyz.map(x=>Math.round(x/step)),1000],80*id+4*k);
+  }
+  // An identical guide under a different draw ID must move identically.
+  source.copyWithin(80*count,0,80);
+  const original=source.slice(),groom=createPeopleHair(gltf);
+  await groom.ready;
+  const long=head.getObjectByName('People strands 20');
+  const data=long.material.uniforms.curves.value.image.data;
+  const length=(array,i)=>Math.hypot(...[0,1,2].map(j=>array[i+j]-array[i-4+j]));
+  let slip=0,spans=0;
+  for(let id=0;id<count;id++)for(let k=0;k<20;k++){
+    const i=80*id+4*k;
+    for(let j=0;j<4;j++){
+      equal(source[i+j],original[i+j]);
+      if(!k||k>=8||j===3)equal(data[i+j],source[i+j]);
+      if(!id)equal(data[i+j],data[i+j+80*count]);
+    }
+    if(!k||k>=9)continue;
+    const change=length(data,i)/length(source,i);
+    ok(change>.97&&change<1.03);
+    const radius=array=>Math.hypot(...[0,1,2].map(j=>array[i+j]*step-[.2,.3,.2][j]));
+    ok(radius(data)>=radius(source)-step);
+    if(id&&k<6){
+      const offset=index=>data[index]-source[index];
+      slip+=Math.abs(offset(i)-offset(i-80))*step;
+      spans++;
+    }
+  }
+  ok(slip/spans>.00035&&slip/spans<.002);
+  for(const z of [.12,5,.3]){
+    camera.position.set(0,1.6,z);groom.update(camera,800);
+    equal(long.material.uniforms.curves.value.image.data,data);
+  }
+  groom.dispose();
+});
+
+test('nape fibres diverge gradually below knot eight and keep the same path under a different draw ID',async()=>{
+  const {head,gltf,attrs}=setup(),source=attrs[0].array;
+  const step=.6/65535,count=64;
+  // Straight 10 mm edges on the back of the head, spaced by 190 µm.
+  // The earlier crown correction ends above the section being measured.
+  for(let id=0;id<count;id++)for(let k=0;k<20;k++){
+    const xyz=[.194+.00019*id,.415-.010*k,.101];
+    source.set([...xyz.map(x=>Math.round(x/step)),1000],80*id+4*k);
+  }
+  source.copyWithin(80*count,0,80);
+  const groom=createPeopleHair(gltf);
+  await groom.ready;
+  const data=head.getObjectByName('People strands 20').material.uniforms.curves.value.image.data;
+  for(let i=0;i<80;i++)equal(data[i],data[80*count+i]);
+  const offset=i=>(data[i]-source[i])*step;
+  const slope=i=>(offset(i)-offset(i-4))/.010;
+  const edge=(a,i)=>Math.hypot(a[i]-a[i-4],a[i+1]-a[i-3],a[i+2]-a[i-2]);
+  let divergence=0,slip=0,samples=0;
+  for(let id=1;id<count;id++)for(let k=8;k<17;k++){
+    const i=80*id+4*k;
+    equal(data[i+3],source[i+3]);
+    ok(Math.abs(edge(data,i)/edge(source,i)-1)<.03);
+    ok(Math.abs(slope(i)-slope(i-4))<.25);
+    divergence+=Math.abs(slope(i)-slope(i-80));
+    slip+=Math.abs(offset(i)-offset(i-80));
+    samples++;
+  }
+  // Keep the shared fall of the lock. A fixed sideways offset for
+  // each strand would pass the spacing check but leave parallel lines.
+  ok(slip/samples>.00045&&slip/samples<.0015);
+  ok(divergence/samples>.04&&divergence/samples<.14);
+  groom.dispose();
 });

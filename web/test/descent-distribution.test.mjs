@@ -17,11 +17,14 @@ test('desktop Nadir builds from a read-only engine with local worker, scans and 
   const html = read('index.html');
   equal(html.match(/<script[^>]*>/g)?.join(''), '<script type="module" src="./player.js">');
   ok(!html.includes('<video'));
+  ok(!html.includes('people-voice'));
+  ok(!readdirSync(join(outdir, 'materials')).includes('bonjour.mp3'));
   const player = read('player.js'), worker = read('bake-worker.js');
   const bytes = readFileSync(planet, 'base64');
   ok(player.includes(bytes) && worker.includes(bytes));
   ok(player.includes('./bake-worker.js'));
   ok(!player.includes('/nadir-frame'));
+  ok(!player.includes('Tu viens avec moi'));
   equal(readdirSync(join(outdir, 'materials')).filter(name=>name.endsWith('.jpg')).length,4);
   for (const stem of Object.values(maps)) {
     const file = 'materials/' + stem + '.jpg';

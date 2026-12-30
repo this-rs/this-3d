@@ -54,7 +54,9 @@ fn tri(path: &Path) -> R<Vec<[u32; 3]>> {
     if b.len() % 12 != 0 {
         return Err("triangle byte length".into());
     }
-    Ok(b.chunks_exact(12)
+    Ok(b.as_chunks::<12>()
+        .0
+        .iter()
         .map(|p| {
             std::array::from_fn(|i| u32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap()))
         })
@@ -101,7 +103,7 @@ fn finest_triangles(p: &Packed) -> R<usize> {
         return Err("incomplete native cluster record".into());
     }
     let mut total = 0usize;
-    for c in words.chunks_exact(CLUSTER) {
+    for c in words.as_chunks::<CLUSTER>().0 {
         if (c[14] >> 16) & 31 == 0 {
             total = total
                 .checked_add(((c[12] & 127) + 1) as usize)
@@ -243,7 +245,9 @@ fn main() -> R<()> {
         return Err("district source length".into());
     }
     let orig: Vec<_> = raw_old
-        .chunks_exact(6)
+        .as_chunks::<6>()
+        .0
+        .iter()
         .map(|p| {
             std::array::from_fn(|i| {
                 u16::from_le_bytes(p[i * 2..i * 2 + 2].try_into().unwrap()) as u32
@@ -269,17 +273,23 @@ fn main() -> R<()> {
     let mut pictures = Vec::new();
     for i in 0..6 {
         let color = atlas
-            .chunks_exact(256 * 256 * 4)
-            .nth(i)
+            .as_chunks::<{ 256 * 256 * 4 }>()
+            .0
+            .get(i)
             .unwrap()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| [srgb(f32::from(c[2]) / 255.); 3])
             .collect();
         let bumps = atlas
-            .chunks_exact(256 * 256 * 4)
-            .nth(i)
+            .as_chunks::<{ 256 * 256 * 4 }>()
+            .0
+            .get(i)
             .unwrap()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| {
                 norm([
                     (f32::from(c[0]) - 128.) / 128.,
@@ -290,10 +300,13 @@ fn main() -> R<()> {
             })
             .collect();
         let grain = atlas
-            .chunks_exact(256 * 256 * 4)
-            .nth(i)
+            .as_chunks::<{ 256 * 256 * 4 }>()
+            .0
+            .get(i)
             .unwrap()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| [255, c[3], 0])
             .collect();
         pictures.push(Picture {
@@ -319,7 +332,9 @@ fn main() -> R<()> {
             let row = y.min(s.1 - 1) as usize;
             let start = row * s.0 as usize * 4;
             shop_raw[start..start + s.0 as usize * 4]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| [c[0], c[1], c[2]])
         })
         .collect();

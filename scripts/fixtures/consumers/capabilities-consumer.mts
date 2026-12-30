@@ -6,6 +6,10 @@ import {AnimationClip, Group, Object3D, PerspectiveCamera, VectorKeyframeTrack} 
 import {createAssetAnimator} from '@this-rs/3d/asset-animation';
 import {createAssetLod} from '@this-rs/3d/asset-lod';
 import {assetLevels, createAssetCatalog, placeAsset, type AssetMetadata, type AssetRecord, type PlacedAsset} from '@this-rs/3d/assets';
+import {createCatchment} from '@this-rs/3d/catchment';
+import {hailJourney} from '@this-rs/3d/hail';
+import {hydrometeor} from '@this-rs/3d/hydrometeors';
+import {hailImpact} from '@this-rs/3d/material-impact';
 import {combustion} from '@this-rs/3d/combustion';
 import {createFireView} from '@this-rs/3d/fire';
 import {createHydrostaticPlate1D} from '@this-rs/3d/hydrostatic-plate';
@@ -36,6 +40,18 @@ const near = (value: number, expected: number, within: number, what: string) => 
   const grid = solvePlanetDrainage({size: 3, spacing: 10, steps: 1, elevation: [8, 8, 2, 8, 8, 3, 8, 8, 8]});
   equal(grid.receiver[4], 5);
   near(grid.budget.exported, 5, 1e-12, 'sediment volume');
+}
+
+// Check the public units of both precipitation models.
+{
+  const {ground} = hailJourney({base: 5000, top: 9500, freezing: 1030, updraft: 29, supercooled: 1});
+  ok(ground);
+  near(hailImpact(ground, 'rock').energy, .5 * (ground.ice + ground.water) * ground.speed ** 2, 1e-12, 'normal energy');
+  near(hydrometeor('rain', .004).mass, 1000 * Math.PI / 6 * .004 ** 3, 1e-12, 'drop mass');
+  const cell = createCatchment({nx: 1, nz: 1, dx: 2, bed: 3});
+  cell.advance(10, {rain: 36, temperature: 7});
+  near(cell.ledger().input, .0004, 1e-12, 'rain volume');
+  near(cell.ledger().residual, 0, 1e-12, 'water balance');
 }
 
 // Burn one mole of methane in dry air and use the heat in the Three.js view.

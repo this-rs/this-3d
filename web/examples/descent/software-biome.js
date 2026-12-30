@@ -1,10 +1,10 @@
 // Near-field materials and plants for the CPU depth renderer. Placement
 // uses the two planetary charts of the WebGL scene, even after re-landing.
 import {noise,radius as R,trailDistance} from './site.js';
-import {niche,regionalClimate,stemTraits,tall,trunkRadius} from './ecology.js';
+import {regionalClimate,tall,trunkRadius} from './ecology.js';
 import {highlight} from './software-light.js';
 import {worldFrame} from './world.js';
-import {createPlacement,randomStream,climate,grade} from './placement.js';
+import {createPlacement,randomStream,climate,grade,woodStems} from './placement.js';
 
 const clamp=t=>Math.max(0,Math.min(1,t));
 function smooth(t){t=clamp(t);return t*t*(3-2*t);}
@@ -33,16 +33,9 @@ function rootSites(frame){
   }
   function stand(x,z,treeRadius,rockRadius,plant){
     const inlet=p=>p.sign>0&&Math.abs(p.u)<448&&p.v>-181&&p.v<361;
-    visit(x,z,5.6,treeRadius,84188,(p,rand,seed)=>{
-      if(inlet(p))return;
-      const site=climate(p),{y,trees,wet}=site;
-      if(y<1.4||rand()>=trees)return;
-      const terrain=grade(p,y);
-      const habitat=niche(p,site,terrain);
-      if(rand()*trees>=habitat.cover)return;
-      const {h,family}=stemTraits(p,y,wet,trees,habitat,rand());
-      plant(p,y,h,seed,'pine',family,habitat.spread);
-    },true);
+    // Look a little further, for those that a stem has to give way to.
+    for(const {point,y,h,seed,family,habitat} of woodStems(accept=>visit(x,z,5.6,treeRadius+3,84188,accept,true)))
+      if((point.x-x)**2+(point.z-z)**2<=treeRadius*treeRadius)plant(point,y,h,seed,'pine',family,habitat.spread);
     if(nearby){
       // Keep the original clearing on its own planting grid, even when
       // the search circle straddles the boundary with the global atlas.

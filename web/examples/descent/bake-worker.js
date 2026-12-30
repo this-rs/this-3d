@@ -8,12 +8,12 @@ import {grid} from './site.js';
 import {createFooting} from './footing.js';
 import {treadSurface} from './tread.js';
 import {bakeCanopy} from './foliage.js';
-import {bakeTwigs} from './twigs.js';
-import {bakeForest,siteHabitat,standIndex} from './forest.js';
+import {bakeForest,moundsOf,siteHabitat,standIndex} from './forest.js';
 import {bakeHiker,trailPose} from './hiker.js';
-import {bakeGrove} from './grove.js';
-import {bakeTreeline,localStand} from './treeline.js';
+import {around,bakeGrove} from './grove.js';
+import {bakeTreeline,localStand,slopesAround} from './treeline.js';
 import {formOf,prepareShape} from './timber.js';
+import {bakeFloor} from './forest-floor.js';
 import {createClearance} from './clearance.js';
 import {lakeWind} from './lake-wind.js';
 import {substrate,trailMask,bedding} from './soil.js';
@@ -29,11 +29,13 @@ function roots(data,origin){
   };
 }
 
-function plants(h,origin,sun){
+function plants(h,origin,sun,rooted){
   const forest=bakeForest(h,sun,origin);
-  const floor=treadSurface(h,origin.seed,origin);
-  const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024},roots:forest.packed},origin.seed,floor.height,origin);
-  const result={forest,grove};
+  rooted?.(forest.packed);
+  const slopes=slopesAround(sun,origin,h,forest.packed,around);
+  const floor=treadSurface(h,origin.seed,origin,moundsOf(forest.packed,slopes));
+  const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024},roots:forest.packed,slopes},origin.seed,floor.height,origin);
+  const result={forest,grove,slopes,floor:bakeFloor(forest.packed,slopes,grove.stand)};
   if(origin.home)result.hiker=bakeHiker({...trailPose,sun,height:floor.height});
   return result;
 }
@@ -73,35 +75,44 @@ function prepareCuts({ground,packed,stand,trees,all,grid,jobs},origin){
   prepare(2);
 }
 
+function received(port){
+  return new Promise((resolve,reject)=>{
+    port.onmessage=event=>resolve(event.data);
+    port.onmessageerror=()=>reject(new Error('Invalid near terrain'));
+  });
+}
+
 install(async(job,origin,dir,port,options,stand)=>{
   if(job==='clearance'){
     prepareCuts(stand,origin);
     return {};
   }
   const sun=new Vector3(dir.x,dir.y,dir.z);
-  if(job==='light+planet')return {...terrainJob('light',origin,sun),planetFaces:bakePlanetFaces(),foliar:bakeCanopy(),twigs:bakeTwigs()};
+  if(job==='light+planet')return {...terrainJob('light',origin,sun),planetFaces:bakePlanetFaces(),foliar:bakeCanopy()};
   if(job==='materials'){
     const region=siteHabitat(origin.seed,origin)?.seed??0;
     const result={textures:{grains:substrate(region).image.data,path:trailMask(origin.home,region).image.data,
       rockFace:bedding(origin.generation).image.data,wind:lakeWind(region).mipmaps}};
     if(port){
-      const ground=await new Promise((resolve,reject)=>{
-        port.onmessage=event=>resolve(event.data);
-        port.onmessageerror=()=>reject(new Error('Invalid near terrain'));
-      });
-      port.close();
-      Object.assign(result,plants(roots(ground,origin),origin,sun));
+      const ground=await received(port);
+      // The far trees are made beside this, and leave their place to these.
+      Object.assign(result,plants(roots(ground,origin),origin,sun,near=>{
+        port.postMessage(near);
+        port.close();
+      }));
     }
     return result;
   }
+  let near;
   const result=terrainJob(job,origin,sun,port?ground=>{
+    near=received(port);
     port.postMessage(ground,Array.from(buffers(ground)));
-    port.close();
   }:undefined,options);
   if(job==='mesh'){
     const h=roots(result.data,origin);
     if(!port)Object.assign(result,plants(h,origin,sun));
-    result.trees=bakeTreeline(result.data,sun,origin,h);
+    result.trees=bakeTreeline(result.data,sun,origin,h,near?await near:result.forest.packed);
+    port?.close();
   }
   return result;
 });
