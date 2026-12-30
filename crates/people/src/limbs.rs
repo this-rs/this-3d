@@ -198,6 +198,7 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
     );
     let hands = [Hand::of("l_"), Hand::of("r_")];
 
+    let grain = crate::skin::grain(g);
     let own = (g.seed as u32).wrapping_mul(977) & 0xffff;
     let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
     let fair = 1.0 - lisse(0.1, 0.55, g.melanin);
@@ -283,7 +284,11 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
         b += 0.22 * own_part * mesh * (0.4 + 0.6 * far.max(calf)) * (0.3 + 0.7 * fair);
         // (A palm is mottled: blood comes and goes in it.)
         b += palm * (0.35 * cloud(q, 0.0032, own + 55) + 0.30 * cloud(q, 0.009, own + 56));
+        // Keep the fitted point for the cranial field at the neck. Only the grain moves.
+        let place = q;
         // The relief: the fine net of lines, longer across the fingers and the wrist, a few pores, the slack of age.
+        // (The same chance as on the head it bears: `skin::grain`.)
+        let q = place + grain;
         let net = |size: f32, s: u32| {
             let (a, b, _) = cells(
                 q + Vec3::splat(cloud(q, size * 3.0, s + 9) * size * 0.3),
@@ -434,7 +439,7 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
             let proximal = body[side].at(p, n, flesh);
             // The body and head share fitted coordinates at the seam.
             let jugular = if p.y > 1.31 && p.x.abs() < 0.125 {
-                neck.at(q, flesh)
+                neck.at(place, flesh)
             } else {
                 0.
             };

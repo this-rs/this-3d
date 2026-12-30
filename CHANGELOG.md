@@ -29,6 +29,9 @@ This file starts on 24 December 2026. What came before is told by the
   near to what people find beautiful a face and a body are drawn. People stand as they do when nobody measures them. A sports top, a tank top, leggings and cycling shorts are cut to a pattern
   and drawn tight, with their band, their seams and their creases.
   What each point of a mouth or of a shoe is made of is an attribute of its own (`_KIND`), never a part of its colour, and no triangle is of two matters.
+- **[Surface](docs/surface.md)** (`this-3d-surface`, experimental): where any surface made of layers folds when it is pressed, or tears when it is pulled, by one law and one solver
+  asked again at every thickness. The lines of a face are its first use: they come from what this person's face does and from their age, no longer from twenty-four lines that everyone
+  shared, so a sheet gives another skin than before. Pores have their own places on everyone.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the
