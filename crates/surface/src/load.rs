@@ -74,8 +74,12 @@ impl Load {
     }
 
     /// What this move does to the surface, `much` times. (`moved`: where each cell goes; a cell that is not there may be anywhere.)
-    pub fn add(&mut self, sheet: &Sheet, moved: &[Vec3], which: Way, much: f32) {
-        for (i, on) in self.on.iter_mut().enumerate().take(moved.len()) {
+    /// Returns false without changing the load if either array does not match the sheet.
+    pub fn add(&mut self, sheet: &Sheet, moved: &[Vec3], which: Way, much: f32) -> bool {
+        if moved.len() != sheet.cells() || self.on.len() != sheet.cells() {
+            return false;
+        }
+        for (i, on) in self.on.iter_mut().enumerate() {
             let (Some([[u, v], [p, q]]), Some([a, b])) =
                 (sheet.goes_once(i, moved), sheet.frame(i))
             else {
@@ -104,6 +108,7 @@ impl Load {
                 }
             }
         }
+        true
     }
 
     /// Leaves only this part of it on a cell: something else bears the rest.

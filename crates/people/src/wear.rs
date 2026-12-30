@@ -356,7 +356,7 @@ mod tests {
         let lines = |seed| {
             let g = someone(seed, 62.0);
             of(&g, &Habits::of(&g))
-                .lines
+                .into_lines()
                 .into_iter()
                 .filter(|l| l.scale == 0)
                 .flat_map(|l| l.points)

@@ -10,6 +10,7 @@
 use crate::load::{Load, Tensor};
 use crate::sheet::Sheet;
 use glam::{Vec2, Vec3};
+use std::borrow::Cow;
 use this_inert_generator::cdcl_open::Budget;
 use this_inert_generator::descent::{Below, Descended, Limits, Question, Refusal, Scales, descend};
 
@@ -109,6 +110,7 @@ const PARTS: f32 = 100.0;
 
 #[derive(Clone, Debug)]
 struct Line {
+    island: u32,
     points: Vec<Vec2>,
     places: Vec<Vec3>,
     /// How much more than it bears it is pressed.
@@ -124,7 +126,7 @@ struct Places {
     /// The side of a box, in cells.
     side: usize,
     wide: usize,
-    of: Vec<Vec<(u32, Vec3)>>,
+    of: Vec<Vec<(u32, u32, Vec3)>>,
 }
 impl Places {
     fn new(size: [usize; 2], side: usize) -> Self {
@@ -141,17 +143,17 @@ impl Places {
     fn put(&mut self, line: u32, l: &Line) {
         for (p, q) in l.points.iter().zip(&l.places) {
             let k = self.of(*p);
-            self.of[k].push((line, *q));
+            self.of[k].push((line, l.island, *q));
         }
     }
     fn drop(&mut self, line: u32, l: &Line) {
         for p in &l.points {
             let k = self.of(*p);
-            self.of[k].retain(|(l, _)| *l != line);
+            self.of[k].retain(|(l, _, _)| *l != line);
         }
     }
     /// How far the nearest is from `q`, the place of `p`, if it is within so many cells.
-    fn nearest(&self, p: Vec2, q: Vec3, within: f32) -> f32 {
+    fn nearest(&self, p: Vec2, q: Vec3, within: f32, island: u32) -> f32 {
         let high = self.of.len() / self.wide;
         let boxes = |x: f32, n: usize| {
             let k = |x: f32| (x.max(0.0) as usize / self.side).min(n - 1);
@@ -160,8 +162,10 @@ impl Places {
         let mut d = f32::MAX;
         for y in boxes(p.y, high) {
             for x in boxes(p.x, self.wide) {
-                for (_, o) in &self.of[y * self.wide + x] {
-                    d = d.min(o.distance_squared(q));
+                for (_, chart, o) in &self.of[y * self.wide + x] {
+                    if *chart == island {
+                        d = d.min(o.distance_squared(q));
+                    }
                 }
             }
         }
@@ -207,6 +211,7 @@ fn soft(a: f32, b: f32, x: f32) -> f32 {
 /// What a point of the surface is, for one layer.
 struct Here {
     cell: usize,
+    island: u32,
     place: Vec3,
     /// The way a line goes on here, and how much more than it bears the layer is pressed.
     on: Vec3,
@@ -260,7 +265,7 @@ impl Folding<'_> {
             let near = &self.near[WAYS * k + level % WAYS];
             let rests = (RESTS * self.ask.layers[k].apart(i)).max(1e-9);
             // (Past twice as far, less than a fiftieth of it is left.)
-            let d = near.nearest(p, place, sheet.reach(i, 2.0 * rests)) / rests;
+            let d = near.nearest(p, place, sheet.reach(i, 2.0 * rests), sheet.island(i)) / rests;
             much *= 1.0 - REST * (-d * d).exp();
         }
         let over = much / layer.bears - 1.0;
@@ -271,6 +276,7 @@ impl Folding<'_> {
         let (s, c) = (0.8 * self.ask.uneven * chance(1.7 * apart, 2)).sin_cos();
         Some(Here {
             cell: i,
+            island: sheet.island(i),
             place,
             on: (across * c + way * s).normalize_or(across),
             over,
@@ -291,8 +297,14 @@ impl Folding<'_> {
         let (mut p, mut way, mut long) = (from, first, 0.0);
         while let Some(h) = self.here(scale, p) {
             let near = NEAR * h.apart;
-            if long > most * h.apart
-                || self.near[scale].nearest(p, h.place, self.ask.sheet.reach(h.cell, near)) < near
+            if out.last().is_some_and(|(_, prev)| prev.island != h.island)
+                || long > most * h.apart
+                || self.near[scale].nearest(
+                    p,
+                    h.place,
+                    self.ask.sheet.reach(h.cell, near),
+                    h.island,
+                ) < near
             {
                 break;
             }
@@ -330,6 +342,7 @@ impl Folding<'_> {
             .map(|(_, h)| STEP * h.apart * h.apart * h.over.min(6.0) * mm)
             .sum();
         Line {
+            island: of[0].1.island,
             points: of.iter().map(|x| x.0).collect(),
             places: of.iter().map(|x| x.1.place).collect(),
             over: of.iter().map(|x| x.1.over).collect(),
@@ -427,6 +440,9 @@ impl Folding<'_> {
 
 /// Whether two lines come too near one another.
 fn clash(a: &Line, b: &Line, a_from: usize, b_from: usize) -> bool {
+    if a.island != b.island {
+        return false;
+    }
     let far = |l: &Line| l.apart.iter().fold(0.0f32, |m, x| m.max(*x)) * NEAR;
     let near = far(a).max(far(b));
     let bounds = |l: &Line, from: usize| {
@@ -538,13 +554,31 @@ fn windows(
     cuts(1).flat_map(move |(a, b)| cuts(0).map(move |(c, d)| ([c, a], [d, b])))
 }
 
+/// The indexed lines can be read through `Folds` but never reordered in place.
+pub struct FoldLines {
+    pub lines: Vec<Fold>,
+}
+
 /// The folds of a surface, and what they make of its height.
+///
+/// ```compile_fail
+/// fn invalidate(folds: &mut this_3d_surface::Folds) {
+///     folds.lines.clear();
+/// }
+/// ```
 pub struct Folds {
     sheet: Sheet,
-    pub lines: Vec<Fold>,
+    geometry: FoldLines,
     /// What was asked of the solver, scale by scale.
     pub told: Descended,
     touch: Vec<Touch>,
+}
+
+impl std::ops::Deref for Folds {
+    type Target = FoldLines;
+    fn deref(&self) -> &FoldLines {
+        &self.geometry
+    }
 }
 
 /// Which stretches of the lines of a scale touch each box of the picture, or come near it.
@@ -552,6 +586,8 @@ struct Touch {
     /// How many boxes there are to a cell, along and across.
     boxes: usize,
     wide: usize,
+    /// How far every stretch has already been indexed on either side, in cells.
+    padding: f32,
     /// Of each box, the first of its stretches; after the last box, how many there are.
     first: Vec<u32>,
     of: Vec<(u32, u32)>,
@@ -560,11 +596,13 @@ impl Touch {
     fn new(sheet: &Sheet, lines: &[Fold], scale: usize, boxes: usize) -> Self {
         let [wide, high] = sheet.size().map(|n| n * boxes);
         let mut met: Vec<(u32, u32, u32)> = Vec::new();
+        let mut padding = f32::INFINITY;
         for (rank, l) in lines.iter().enumerate().filter(|(_, l)| l.scale == scale) {
             for k in 0..l.points.len().saturating_sub(1) {
                 let (a, b) = (l.points[k], l.points[k + 1]);
                 let Some(i) = sheet.cell(a) else { continue };
                 let r = sheet.reach(i, SEEN * l.wide[k].max(l.wide[k + 1]));
+                padding = padding.min(r);
                 let n = boxes as f32;
                 let (low, top) = ((a.min(b) - r) * n, (a.max(b) + r) * n);
                 for y in (low.y.max(0.0) as usize)..=(top.y.max(0.0) as usize).min(high - 1) {
@@ -585,14 +623,35 @@ impl Touch {
         Self {
             boxes,
             wide,
+            padding,
             first,
             of: met.into_iter().map(|m| (m.1, m.2)).collect(),
         }
     }
-    fn at(&self, p: Vec2) -> &[(u32, u32)] {
-        let q = p * self.boxes as f32;
-        let i = q.y as usize * self.wide + q.x as usize;
-        &self.of[self.first[i] as usize..self.first[i + 1] as usize]
+    fn at(&self, p: Vec2, reach: Vec2) -> Cow<'_, [(u32, u32)]> {
+        if self.of.is_empty() {
+            return Cow::Borrowed(&[]);
+        }
+        // A wide pixel can make a crease visible beyond the boxes it was indexed in.
+        let extra = (reach - self.padding).max(Vec2::ZERO);
+        let low = (p - extra) * self.boxes as f32;
+        let top = (p + extra) * self.boxes as f32;
+        let high = (self.first.len() - 1) / self.wide;
+        let (x0, y0) = (low.x as usize, low.y as usize);
+        let x1 = (top.x as usize).min(self.wide - 1);
+        let y1 = (top.y as usize).min(high - 1);
+        let row = |y: usize| {
+            let i = y * self.wide;
+            &self.of[self.first[i + x0] as usize..self.first[i + x1 + 1] as usize]
+        };
+        if x0 == x1 && y0 == y1 {
+            return Cow::Borrowed(row(y0));
+        }
+        // A stretch may be in several boxes. Compare all stretches of each line together.
+        let mut of: Vec<_> = (y0..=y1).flat_map(row).copied().collect();
+        of.sort_unstable();
+        of.dedup();
+        Cow::Owned(of)
     }
 }
 
@@ -695,7 +754,7 @@ pub fn fold(ask: &Ask) -> Result<Folds, Refusal> {
         .collect();
     Ok(Folds {
         sheet: sheet.clone(),
-        lines,
+        geometry: FoldLines { lines },
         told,
         touch,
     })
@@ -712,6 +771,11 @@ const STEEP: f32 = 0.344;
 const SEEN: f32 = 6.4;
 
 impl Folds {
+    /// Take ownership of the lines, discarding the spatial index.
+    pub fn into_lines(self) -> Vec<Fold> {
+        self.geometry.lines
+    }
+
     /// How much the folds raise or sink the surface at a point of the picture (in cells), in metres. `point`: how much of the surface one point of the finer picture that this
     /// is for covers, in metres: what is thinner than that is told as wide as it, and as much shallower.
     pub fn height(&self, p: Vec2, point: f32) -> f32 {
@@ -721,19 +785,41 @@ impl Folds {
     /// The same, and how much of the sky the folds hide there, from 0 to 1. At the bottom of a groove whose sides rise at an angle `a`, a sky that shines the same all over
     /// gives `cos(a)^2` of what it gives on a plain.
     pub fn carved(&self, p: Vec2, point: f32) -> (f32, f32) {
-        if self.sheet.cell(p).is_none() {
+        let Some(cell) = self.sheet.cell(p) else {
             return (0.0, 0.0);
-        }
+        };
+        let island = self.sheet.island(cell);
         // (How the picture stretches the surface is blended from cell to cell: a fold has no steps.)
         let [u, v] = self.sheet.goes_at(p);
         let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+        // The circle covered on the surface is an ellipse on the picture. Its extents
+        // come from the lengths of the two dual basis vectors, including any skew.
+        let pixel = (0.9 * point).max(0.0);
+        let reach = if pixel == 0.0 {
+            Vec2::ZERO
+        } else {
+            let area = u.cross(v).length();
+            if area > 0.0 {
+                Vec2::new(vv.sqrt(), uu.sqrt()) * (SEEN * pixel / area)
+            } else {
+                // Blending can flatten the basis at a seam.
+                Vec2::splat(f32::INFINITY)
+            }
+        };
         let on = |d: Vec2, e: Vec2| uu * d.x * e.x + uv * (d.x * e.y + d.y * e.x) + vv * d.y * e.y;
         let (mut h, mut seen) = (0.0, 1.0f32);
         for touch in &self.touch {
             let (mut sinks, mut rises) = (0.0f32, 0.0f32);
             // (Of each line, the stretch that is the nearest: its rims run beside it, not across it.)
-            for of in touch.at(p).chunk_by(|a, b| a.0 == b.0) {
+            for of in touch.at(p, reach).chunk_by(|a, b| a.0 == b.0) {
                 let l = &self.lines[of[0].0 as usize];
+                if self
+                    .sheet
+                    .cell(l.points[0])
+                    .is_none_or(|i| self.sheet.island(i) != island)
+                {
+                    continue;
+                }
                 let mut near = (f32::MAX, 0, 0.0);
                 for (_, k) in of {
                     let k = *k as usize;
@@ -748,7 +834,7 @@ impl Folds {
                 }
                 let (d, k, t) = near;
                 let own = l.wide[k] + (l.wide[k + 1] - l.wide[k]) * t;
-                let wide = own.max(0.9 * point);
+                let wide = own.max(pixel);
                 let x = d.sqrt() / wide;
                 if x > SEEN {
                     continue;
@@ -766,5 +852,143 @@ impl Folds {
             h += rises - sinks;
         }
         (h, 1.0 - seen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn islands() -> Sheet {
+        // Neighbours on the picture but 99 mm apart and facing opposite ways.
+        let points: Vec<_> = (0..8)
+            .map(|i| {
+                let x = [0.0, 1.0, 100.0, 99.0][i % 4];
+                Some(Vec3::new(x, (i / 4) as f32, 0.0) * 0.001)
+            })
+            .collect();
+        Sheet::new(4, &points, 0.02).unwrap()
+    }
+
+    #[test]
+    fn a_short_move_does_not_change_the_load() {
+        let sheet = islands();
+        let mut load = Load::none(&sheet);
+        let before = load.on.clone();
+        assert!(!load.add(&sheet, &[Vec3::ZERO], crate::Way::Pressed, 1.0));
+        assert!(!load.add(&sheet, &[Vec3::ZERO; 9], crate::Way::Pressed, 1.0));
+        assert_eq!(load.on, before);
+    }
+
+    #[test]
+    fn interpolation_stops_at_a_seam() {
+        let sheet = islands();
+        let p = Vec2::new(1.99, 0.5);
+        let dx = sheet.goes_at(p)[0].x;
+        assert!((dx - 0.001).abs() < 1e-8, "{dx}");
+        assert!(
+            sheet
+                .around(p)
+                .into_iter()
+                .flatten()
+                .all(|(i, _)| i % 4 < 2)
+        );
+    }
+
+    #[test]
+    fn a_trace_cannot_jump_to_the_next_island() {
+        let sheet = islands();
+        let mut load = Load::none(&sheet);
+        load.on.fill(Tensor::along(Vec3::Y, 0.2));
+        let layers = [Layer::tears(vec![0.0005; 8], 4.0, 0.08, 0.3)];
+        let ask = Ask {
+            sheet: &sheet,
+            load: &load,
+            layers: &layers,
+            uneven: 0.0,
+            chance: &|_, _, _| 0.0,
+            seed: 1,
+            enough: 1.0,
+        };
+        let folding = Folding {
+            ask: &ask,
+            lines: vec![],
+            asked: vec![],
+            sides: vec![4],
+            near: vec![Places::new(sheet.size(), 1)],
+        };
+        let line = folding.trace(0, Vec2::new(0.6, 0.5), Vec3::X, 0.0, 4.0);
+        assert!(line.len() >= 3);
+        for pair in line.windows(2) {
+            let step = pair[0].1.place.distance(pair[1].1.place);
+            assert!((step - 0.0004).abs() < 1e-7, "{step}");
+        }
+        assert!(line.iter().all(|(p, _)| p.x < 2.0));
+    }
+
+    #[test]
+    fn a_wide_pixel_cannot_pick_up_a_fold_on_another_island() {
+        let sheet = islands();
+        let lines = vec![Fold {
+            scale: 0,
+            crosses: false,
+            points: vec![Vec2::new(2.5, 0.5), Vec2::new(2.5, 1.5)],
+            wide: vec![0.0001; 2],
+            deep: vec![0.0002; 2],
+        }];
+        let folds = Folds {
+            touch: vec![Touch::new(&sheet, &lines, 0, 2)],
+            sheet,
+            geometry: FoldLines { lines },
+            told: Descended::default(),
+        };
+        assert!(folds.height(Vec2::new(2.5, 1.0), 0.001) < 0.0);
+        assert_eq!(folds.carved(Vec2::new(1.5, 1.0), 0.001), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_pixel_wider_than_a_crease_also_widens_its_reach() {
+        check_reach(0.0, Vec2::new(3.5, 2.0));
+        check_reach(0.0, Vec2::new(8.5, 2.0));
+        // A shift of twelve cells across and four down is just four millimetres on this plate.
+        check_reach(3.0, Vec2::new(13.5, 6.0));
+    }
+
+    fn check_reach(shear: f32, p: Vec2) {
+        let mm = 0.001;
+        let points: Vec<_> = (0..16 * 8)
+            .map(|i| {
+                let (x, y) = ((i % 16) as f32, (i / 16) as f32);
+                Some(Vec3::new(x - shear * y, y, 0.0) * mm)
+            })
+            .collect();
+        let sheet = Sheet::new(16, &points, 0.02).unwrap();
+        let crease = |wide: f32, deep: f32| {
+            let lines = vec![Fold {
+                scale: 0,
+                crosses: false,
+                points: vec![
+                    Vec2::new(1.5, 0.5),
+                    Vec2::new(1.5, 2.5),
+                    Vec2::new(1.5, 4.5),
+                ],
+                wide: vec![wide; 3],
+                deep: vec![deep; 3],
+            }];
+            Folds {
+                sheet: sheet.clone(),
+                touch: vec![Touch::new(&sheet, &lines, 0, 2)],
+                geometry: FoldLines { lines },
+                told: Descended::default(),
+            }
+        };
+        let narrow = crease(0.1 * mm, 0.2 * mm);
+        let point = 1.5 * mm;
+        let wide = 0.9 * point;
+        let equivalent = crease(wide, 0.2 * mm * (0.1 * mm) / wide);
+        assert_eq!(narrow.carved(p, 0.0), (0.0, 0.0));
+        let expected = equivalent.carved(p, 0.0);
+        assert_ne!(expected.0, 0.0);
+        assert_eq!(narrow.carved(p, point), expected);
     }
 }

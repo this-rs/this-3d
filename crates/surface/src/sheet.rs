@@ -14,6 +14,8 @@ pub struct Sheet {
     frames: Vec<Option<[Vec3; 2]>>,
     /// Of each cell, the two that its `goes` was measured between, along and across.
     between: Vec<[[u32; 2]; 2]>,
+    /// Connected components of the physical neighbour links, independent of atlas layout.
+    islands: Vec<u32>,
 }
 
 impl Sheet {
@@ -69,14 +71,29 @@ impl Sheet {
                 })
             })
             .collect();
-        Some(Self {
+        let mut sheet = Self {
             wide,
             high,
             frames,
             at: at.iter().map(|p| p.unwrap_or_default()).collect(),
             goes,
             between,
-        })
+            islands: vec![u32::MAX; at.len()],
+        };
+        let mut stack = Vec::new();
+        for i in 0..sheet.cells() {
+            if !sheet.there(i) || sheet.islands[i] != u32::MAX {
+                continue;
+            }
+            stack.push(i);
+            while let Some(k) = stack.pop() {
+                if sheet.islands[k] == u32::MAX {
+                    sheet.islands[k] = i as u32;
+                    stack.extend(sheet.beside(k));
+                }
+            }
+        }
+        Some(sheet)
     }
 
     pub fn size(&self) -> [usize; 2] {
@@ -87,6 +104,9 @@ impl Sheet {
     }
     pub fn there(&self, i: usize) -> bool {
         self.goes[i].is_some()
+    }
+    pub(crate) fn island(&self, i: usize) -> u32 {
+        self.islands[i]
     }
     pub fn at(&self, i: usize) -> Vec3 {
         self.at[i]
@@ -134,13 +154,16 @@ impl Sheet {
     }
     /// The cells around a point of the picture, and the share of each.
     pub(crate) fn around(&self, p: Vec2) -> [Option<(usize, f32)>; 4] {
+        let Some(center) = self.cell(p) else {
+            return [None; 4];
+        };
         let c = p - Vec2::splat(0.5);
         let (low, t) = (c.floor(), c - c.floor());
         std::array::from_fn(|k| {
             let d = Vec2::new((k % 2) as f32, (k / 2) as f32);
             let w = (1.0 - (d.x - t.x).abs()) * (1.0 - (d.y - t.y).abs());
             self.cell(low + d + Vec2::splat(0.5))
-                .filter(|_| w > 0.0)
+                .filter(|&i| w > 0.0 && self.island(i) == self.island(center))
                 .map(|i| (i, w))
         })
     }
