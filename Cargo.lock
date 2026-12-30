@@ -885,6 +885,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
  "miniz_oxide 0.8.9",
+ "this-inert-generator",
 ]
 
 [[package]]
@@ -1000,7 +1001,7 @@ dependencies = [
 [[package]]
 name = "this-inert-generator"
 version = "0.1.0"
-source = "git+https://github.com/this-rs/this.git?rev=7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d#7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d"
+source = "git+https://github.com/this-rs/this.git?rev=a7a0e5181034e0a3126ffcedf893c021c57caf5d#a7a0e5181034e0a3126ffcedf893c021c57caf5d"
 dependencies = [
  "serde",
  "serde_json",

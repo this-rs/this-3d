@@ -111,6 +111,16 @@ be decided — proven, not guessed. Each system exposes its local rules to
 the CDCL solver the way `bond.rs` does; global coherence is proven, detail
 is lazy.
 
+The descent itself (`this_inert_generator::descent`, this-rs/this#679) is
+wired for the ground of a wood, in `crates/flora/src/ground.rs`: a piece of
+land asks which stems stand and turned which way (no two woods in each other,
+no two crowns in each other's light, the stand worth the most), and the foot
+of each stem that stands asks which stones, ferns, moss and sticks lie there
+(none in wood or in another, moss on what holds it). Each answer keeps a
+receipt of what it read, as in this-rs/this#680: after a change only the
+parts that read it are asked again, the others are given back and checked
+again on the ground, and the result is the one asking everything again gives.
+
 ## What makes whole worlds possible, and what blocks them today
 
 Possible, already in tree: virtual geometry and LOD for scale, a proven
@@ -119,7 +129,7 @@ of unresolved designs, a physical skin model to generalise, vegetation and
 landscape morphology as the best-defined domains.
 
 Blocking today: no shared surface/material, noise, ageing or export layer
-(people and places duplicate them); solver wired to masonry only; flora is
+(people and places duplicate them); solver wired to masonry and the ground of a wood only; flora is
 an enum and fauna absent in `main`; rules hard-coded per domain, so nothing
 composes across domains; millions of inhabitants need the agents system on
 the flow/structure foundations plus lazy scale activation — none of which
