@@ -375,6 +375,19 @@ jobs:
             (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/cooked/scene-$view.json" "$OUT/seen-$view") | tee "$OUT/render-$view.log"
           done
           node "$PWD/crates/places/tests/fixtures/atelier/atelier-capture-verify.mjs" "$OUT/cooked" "$OUT/seen-room" "$OUT/seen-detail" | tee "$OUT/capture-receipt.json"
+      - name: Render matched native atelier daylight and exterior controls
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/atelier-proof"
+          VERIFY="$PWD/crates/places/tests/fixtures/atelier/atelier-variants-verify.mjs"
+          node "$VERIFY" "$OUT" --sources-only | tee "$OUT/variant-source-verification.json"
+          # Keep the original render and its full gate unchanged. Three wide
+          # adjacent controls plus the final matched detail; no extra workflow.
+          for view in room-A-sky room-B-balanced room-C-exterior detail-C-exterior; do
+            test ! -e "$OUT/seen-$view"
+            (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/cooked/scene-$view.json" "$OUT/seen-$view") | tee "$OUT/render-$view.log"
+          done
+          node "$VERIFY" "$OUT" | tee "$OUT/variant-capture-receipt.json"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -388,10 +401,22 @@ jobs:
             ${{ runner.temp }}/atelier-proof/assets/atelier-fixture-manifest.json
             ${{ runner.temp }}/atelier-proof/assets/*.log
             ${{ runner.temp }}/atelier-proof/assets/wood-fine.glb.receipt.json
+            ${{ runner.temp }}/atelier-proof/assets/*.glb
             ${{ runner.temp }}/atelier-proof/cooked/atelier-source-receipt.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-room.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-detail.json
             ${{ runner.temp }}/atelier-proof/cooked/scene-detail-no-reflections.json
+            ${{ runner.temp }}/atelier-proof/variant-source-verification.json
+            ${{ runner.temp }}/atelier-proof/variant-capture-receipt.json
+            ${{ runner.temp }}/atelier-proof/cooked/atelier-courtyard-source-receipt.json
+            ${{ runner.temp }}/atelier-proof/cooked/scene-*-A-sky.json
+            ${{ runner.temp }}/atelier-proof/cooked/scene-*-B-balanced.json
+            ${{ runner.temp }}/atelier-proof/cooked/scene-*-C-exterior.json
+            ${{ runner.temp }}/atelier-proof/cooked/scene-*-C-no-bounce-diagnostic.json
+            ${{ runner.temp }}/atelier-proof/cooked/scene-*-D-exposure-diagnostic.json
+            ${{ runner.temp }}/atelier-proof/cooked/*.clus
+            ${{ runner.temp }}/atelier-proof/cooked/*.pics
+            ${{ runner.temp }}/atelier-proof/cooked/*.glb
             ${{ runner.temp }}/atelier-proof/seen-*/told.json
             ${{ runner.temp }}/atelier-proof/seen-*/15.rgba
             ${{ runner.temp }}/atelier-proof/seen-*/31.rgba

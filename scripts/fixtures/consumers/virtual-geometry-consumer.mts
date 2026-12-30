@@ -23,21 +23,25 @@ assert.throws(() => readClusters(file().subarray(0, 100)), /not as long as it sa
 Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, VERTEX: 32, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
   GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2, STORAGE_BINDING: 8}});
 const asked: string[] = [], alive = new Set<string>(), written = new Map<string, ArrayBuffer>();
-const deferred: string[] = [];
+const deferred: string[] = [], selected: string[] = [], variants: (number | undefined)[] = [];
+let refuseCompile = '', refuseLedgerWrite = false;
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
-const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, setVertexBuffer() {}, drawIndirect() { asked.push(`${label}: by tiles`); }, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
+const pass = (label: string) => ({setPipeline(pipeline: {label?: string}) { if (pipeline?.label) selected.push(pipeline.label); }, setBindGroup() {}, setIndexBuffer() {}, setVertexBuffer() {}, drawIndirect() { asked.push(`${label}: by tiles`); }, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => ({})};
 const device = {
+  limits: {maxBufferSize: 2 ** 30, maxStorageBufferBindingSize: 2 ** 30},
   queue: {writeBuffer(target: {label: string}, _offset: number, data: ArrayBuffer | ArrayBufferView) {
+    if (refuseLedgerWrite && target.label === 'glow static GI v2') throw new Error('injected ledger write');
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     written.set(target.label, bytes.slice().buffer);
   }, writeTexture() {}, submit(_buffers?: unknown[]) {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
   createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
-  createComputePipeline({label, compute}: {label: string, compute: {entryPoint: string}}) {
+  createComputePipeline({label, compute}: {label: string, compute: {entryPoint: string, constants: {LAMPS?: number}}}) {
     assert.ok(compute.entryPoint);
-    deferred.push(label);
-    return {};
+    deferred.push(label); variants.push(compute.constants.LAMPS);
+    if (label === refuseCompile) throw new Error('injected pipeline compilation');
+    return {label};
   },
   createRenderPipeline({label}: {label: string}) {
     assert.fail(`unexpected synchronous render pipeline: ${label}`);
@@ -69,6 +73,10 @@ drawing.draw(encoder, {...view, steady: true, bounced: true, reflections: true},
 assert.equal(deferred.filter(name => name === 'begin_near').length, 1);
 assert.equal(deferred.length, 19);
 assert.equal(new Set(deferred).size, 17);
+const legacyPrograms = ['begin_near', 'stand_near', 'descend_near', 'choose_near', 'leave', 'set_walks', 'follow', 'back', 'back',
+  'glance', 'shine', 'shine', 'settle_cells', 'settle_guides', 'go_on_from', 'smooth_one', 'smooth_two', 'smooth_four', 'unfold'];
+assert.deepEqual(deferred, legacyPrograms);
+assert.equal(variants[8], 0); assert.equal(variants[11], 0);
 const own = asked.splice(first).filter(step => /^near|^light/.test(step));
 assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 2048 × 1', 'light, follow: 16384 × 1',
   ...Array(4).fill('light, settle: 40 × 23')]);
@@ -134,5 +142,41 @@ assert.deepEqual([bone(lifted(.5)), bone(lifted(.75))], [[32, 0], [48, 32]]);
 // What moves is looked for in each frame, and its shadow is apart from that of what stands.
 assert.equal(asked.filter(step => step === 'shadow, pages: 1 × 1').length >= 2, true);
 arm.dispose();
+// Static GI is an explicitly opt-in JS experiment; it does not yet have a declaration in VirtualGeometry.
+const staticDraw = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12, near: 64}});
+await staticDraw.ready(); staticDraw.resize(640, 360); staticDraw.stand([things[0]!]); staticDraw.make([slate]); staticDraw.shine([torch]);
+assert.ok('enableStaticGiV2' in staticDraw && typeof staticDraw.enableStaticGiV2 === 'function');
+const enableStaticGiV2 = staticDraw.enableStaticGiV2.bind(staticDraw) as (view: View, receipt: Uint32Array) => void;
+const startStatic = deferred.length, fixed = {...view, whole: true, bounced: true}, receipt = new Uint32Array([1, 2, 3, 4, 5, 6, 7, 8]);
+for (let k = 0; k < 40; k++) { staticDraw.draw(encoder, fixed, {}); device.queue.submit([encoder.finish()]); }
+assert.deepEqual(deferred.slice(startStatic), legacyPrograms, 'static warmup is still legacy');
+const oldGlow = staticDraw.buffers.glow, v2 = ['follow_v2', 'back_v2', 'back_v2', 'settle_v2'];
+assert.throws(() => enableStaticGiV2({...fixed, reflections: true}, receipt), /static GI requires/);
+assert.equal(deferred.length, startStatic + 19);
+let startV2 = deferred.length;
+refuseCompile = 'settle_v2';
+assert.throws(() => enableStaticGiV2(fixed, receipt), /injected pipeline compilation/);
+refuseCompile = '';
+assert.deepEqual(deferred.slice(startV2), v2);
+assert.equal(staticDraw.buffers.glow, oldGlow); assert.ok(!alive.has('glow static GI v2'));
+selected.length = 0; staticDraw.draw(encoder, fixed, {});
+assert.ok(selected.includes('follow') && !selected.some(name => name.endsWith('_v2')));
+startV2 = deferred.length; refuseLedgerWrite = true;
+assert.throws(() => enableStaticGiV2(fixed, receipt), /injected ledger write/);
+refuseLedgerWrite = false;
+assert.deepEqual(deferred.slice(startV2), v2);
+assert.equal(staticDraw.buffers.glow, oldGlow); assert.ok(!alive.has('glow static GI v2'));
+startV2 = deferred.length; enableStaticGiV2(fixed, receipt);
+assert.deepEqual(deferred.slice(startV2), v2);
+assert.deepEqual(variants.slice(startV2), [undefined, undefined, 0, undefined]);
+assert.notEqual(staticDraw.buffers.glow, oldGlow); assert.ok(alive.has('glow static GI v2'));
+const built = deferred.length;
+for (let k = 0; k < 2; k++) {
+  selected.length = 0; staticDraw.draw(encoder, fixed, {});
+  assert.deepEqual(selected.filter(name => name.endsWith('_v2')), ['follow_v2', 'back_v2', 'settle_v2']);
+  assert.ok(!selected.includes('follow') && !selected.includes('back'));
+  assert.equal(deferred.length, built, 'enabled static GI reuses its pipelines');
+}
+staticDraw.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
 console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; a picture was hung, and a bone carried what hangs on it.');

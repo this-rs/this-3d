@@ -9,6 +9,8 @@ const MAGIC = 0x53554c43, EDITION = 3, HEAD = 32, NODE = 96, CLUSTER = 20, TABLE
 const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 64, DRAWN = 64, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
 /** The world as light will meet it once it is told to its end; how many clusters of it a frame tells at the most, if it has time; and for how many frames nothing has to have changed in it, for what changes then to be told at once. */
 const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
+// The explicit static GI mode has its own entry points, built only when it is admitted.
+const STATIC_GI_PROGRAMS = ['follow_v2', 'back_v2', 'settle_v2'];
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -529,7 +531,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     }
     for (const name of ['near', NEXT]) device.queue.writeBuffer(buffers[name], 0, new Uint32Array([held.near]));
     for (const [name, program] of Object.entries(frame.programs)) {
-      if (program.room === 'near') programs[name] = makeProgram(name, program, false);
+      if (program.room === 'near' && !STATIC_GI_PROGRAMS.includes(name)) programs[name] = makeProgram(name, program, false);
     }
     // What was one pixel for want of a view that asks is now as large as the screen has it.
     if (textures) {
@@ -588,12 +590,22 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     if(abi.version!==2||buffers.glow.size!==4*abi.headerAt||
       bytes>device.limits.maxBufferSize||bytes>device.limits.maxStorageBufferBindingSize)
       throw new TypeError('Virtual geometry: static GI buffer ABI or device limit');
+    // Prepare all optional pipelines before publishing any change to the live drawing.
+    // The existing synchronous WebGPU API can throw here; legacy drawing remains valid.
+    const key=staticGiKey(view);
+    const optional=Object.fromEntries(STATIC_GI_PROGRAMS.map(name=>[name,makeProgram(name,frame.programs[name],false)]));
     // WebGPU newly allocated buffer is zero initialized; no old cache is admitted.
     const next=buffer('glow static GI v2',bytes);
     const header=new Uint32Array([0x444c4947,abi.version,abi.slotWords,abi.tiles,count+1,0,0,0,...sceneReceipt]);
-    device.queue.writeBuffer(next,4*abi.headerAt,header);
+    try {
+      device.queue.writeBuffer(next,4*abi.headerAt,header);
+    } catch (error) {
+      next.destroy();
+      throw error;
+    }
+    Object.assign(programs,optional);
     buffers.glow.destroy();buffers.glow=next;groups=null;
-    staticGiV2=staticGiKey(view);
+    staticGiV2=key;
   }
 
   /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */
