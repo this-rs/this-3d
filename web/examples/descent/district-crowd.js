@@ -83,11 +83,35 @@ function sections(mesh,actor){
   return new T.BufferAttribute(trimmed,1);
 }
 
+// Compact walkers do not run the near-field textile solver. Allow for
+// the lost thickness when a coarse outer panel spans the hip or armpit.
+// The overlap comes from the fitted waistband, in this body's bind space.
+function fitOuterPanel(shape,waist,material){
+  if(!(waist>0))return;
+  const knit=material==='sweater'||material==='jacket';
+  const p=shape.attributes.position.clone(),n=shape.attributes.normal;
+  const scale=T.MathUtils.clamp(waist,.75,1.3);
+  const v=new T.Vector3(),out=new T.Vector3();
+  for(let i=0;i<p.count;i++){
+    v.fromBufferAttribute(p,i);
+    out.fromBufferAttribute(n,i).normalize();
+    const lap=1-T.MathUtils.smoothstep(v.y,waist-.04*scale,waist+.12*scale);
+    const allowance=scale*(knit?.0035+.0035*lap:.0015+.002*lap);
+    v.addScaledVector(out,allowance);
+    p.setXYZ(i,v.x,v.y,v.z);
+  }
+  shape.setAttribute('position',p);
+}
+
 function batch(actor,capacity,{scene,sun,sunMap,light}){
-  let skeleton;
+  let skeleton,waist=0;
   const pieces=[];
   actor.group.traverse(o=>{
     if(o.isSkinnedMesh&&o.material.name==='body')skeleton=o.skeleton;
+    if(o.isSkinnedMesh&&['jeans','leggings','trousers'].includes(o.material.name)){
+      const p=o.geometry.attributes.position;
+      for(let i=0;i<p.count;i++)waist=Math.max(waist,p.getY(i));
+    }
   });
   const {bones,boneInverses}=skeleton;
   // Copy only the rig. The portrait retains its pose and tissue history.
@@ -137,7 +161,10 @@ function batch(actor,capacity,{scene,sun,sunMap,light}){
       shape.setAttribute('normal',a.normal.clone());
       shape.applyMatrix4(matrix.copy(boneInverses[head]).invert().multiply(actor.restEyes.get(o)));
     }
-    if(['t-shirt','sweater','sports top','shirt','jacket'].includes(m.name))defines.TINT=1;
+    if(['t-shirt','sweater','sports top','shirt','jacket'].includes(m.name)){
+      defines.TINT=1;
+      fitOuterPanel(shape,waist,m.name);
+    }
     if(m.map)defines.MAP=1;
     const material=new T.ShaderMaterial({vertexShader:vertex,fragmentShader:fragment,
       defines,side:m.side,uniforms:{...uniforms,sheet:{value:m.map}}});

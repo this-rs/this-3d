@@ -91,6 +91,22 @@ test('the world batches distinct People poses, culls and releases the active pop
   });
   const heads=surfaces('head'),faces=surfaces('face');
   equal(heads.length,models.length);
+  // The compact fit is baked once per design. Never move the full
+  // solver's live mesh or inflate it again when the light changes.
+  const panels=s=>s.children.filter(m=>m.name==='People crowd sweater'||m.name==='People crowd t-shirt');
+  ok(panels(scene).length>0);
+  for(const panel of panels(scene)){
+    const id=panel.name.slice('People crowd '.length);
+    let source;
+    scene.traverse(m=>{if(m.isSkinnedMesh&&m.material.name===id)source=m.geometry;});
+    if(!source)continue;
+    const p=panel.geometry.attributes.position,original=source.attributes.position;
+    ok(p!==original);
+    let max=0;
+    const u=new Vector3(),v=new Vector3();
+    for(let i=0;i<p.count;i++)max=Math.max(max,u.fromBufferAttribute(p,i).distanceTo(v.fromBufferAttribute(original,i)));
+    ok(max>.002&&max<.012,'outer panel fit, metres '+max);
+  }
   for(const [i,head] of heads.entries()){
     const face=faces[i];
     const seam=[...head.all].filter(p=>face.all.has(p));
@@ -117,6 +133,8 @@ test('the world batches distinct People poses, culls and releases the active pop
   deepEqual(copy.data.slice(0,width),first);
   const eye=s=>s.getObjectByName('People crowd eyes').geometry.attributes.position.array;
   deepEqual(eye(other),eye(scene));
+  deepEqual(panels(scene).map(m=>m.geometry.attributes.position.array),
+    panels(other).map(m=>m.geometry.attributes.position.array));
   b.dispose();relit.dispose();a.dispose();light.dispose();wardrobe.forEach(g=>g.dispose());
   equal(scene.children.length,0);
   equal(other.children.length,0);
