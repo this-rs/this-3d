@@ -398,8 +398,10 @@ test('while something moves the world that light meets is told a part in each fr
       dispatchWorkgroups(x, y = 1, z = 1) { if (label === 'near, unfold') seen.push(x * y * z); },
       setBindGroup(k, own) { if (k === 1 && own.label === 'follow') seen.push(own.entries.find(({binding}) => binding === 0).resource.buffer.label); }});
     let view;
+    const late = [];
     const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'view') view = new Float32Array(data.slice(0)); }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
-      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({})};
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
+      createComputePipeline(own) { late.push(own.label); return own; }};
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer(from, _, to) { if (/^near(, next)?$/.test(to.label ?? '')) seen.push(`after ${from.label}`); }};
     const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {near: 3000}});
     await drawing.ready();
@@ -413,7 +415,9 @@ test('while something moves the world that light meets is told a part in each fr
       return [...seen, ...seen.length > 1 ? [`${view[91]} of ${view[90]}`] : []].join(', ').replaceAll('near, next', 'one').replaceAll('near', 'other');
     };
     // The first eight are told at once, one time into the one and one into the other.
+    assert.deepEqual(late, [], 'no synchronous pipelines before a view asks for bounced light');
     for (let k = 0; k < 8; k++) assert.equal(frame(0.1 * k), k % 2 ? 'after one, 3000, other, 0 of 3' : 'after other, 3000, one, 0 of 3', `frame ${k}`);
+    assert.equal(late.filter(name => name === 'begin_near').length, 1, 'near is compiled once and reused');
     const parts = [0, 1].flatMap(k => k ? ['after one, 1000, one, 0 of 3', '1000, one, 1 of 3', '1000, other, 2 of 3'] : ['after other, 1000, other, 0 of 3', '1000, other, 1 of 3', '1000, one, 2 of 3']);
     assert.deepEqual(parts.map((_, k) => frame(1 + 0.1 * k)), parts, 'and the next ones a part in each frame');
     // What stands still again is told once more, for it moved while it was told; and then no more.

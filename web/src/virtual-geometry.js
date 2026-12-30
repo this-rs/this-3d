@@ -245,15 +245,17 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const made = (without = [], sort = null) => {
       const constants = {...Object.fromEntries(Object.entries(knows).map(([what, own]) => [what, own ? 1 : 0])),
         ...sort !== null && {SORTED: 1, ...Object.fromEntries(frame.sorts.of.map((what, bit) => [what, sort >> bit & 1]))}, ...Object.fromEntries(without.map(what => [what, 0]))};
+      if (!draws) {
+        const compute = {label: name, layout, compute: {module, entryPoint: program.entry, constants}};
+        return waited ? device.createComputePipelineAsync(compute) : device.createComputePipeline(compute);
+      }
       const render = {label: name, layout,
         vertex: {module, entryPoint: sort === null ? program.entry[0] : program.sorted, constants,
           ...sort !== null && {buffers: [{arrayStride: 4, stepMode: 'instance', attributes: [{format: 'uint32', offset: 0, shaderLocation: 0}]}]}},
         fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
         primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
         ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}};
-      const compute = {label: name, layout, compute: {module, entryPoint: program.entry, constants}};
-      return draws ? waited ? device.createRenderPipelineAsync(render) : device.createRenderPipeline(render)
-        : waited ? device.createComputePipelineAsync(compute) : device.createComputePipeline(compute);
+      return waited ? device.createRenderPipelineAsync(render) : device.createRenderPipeline(render);
     };
     const each = sort => (program.without ?? []).map(without => ({without, pipeline: made(without, sort)}));
     // Of those that light sorted pixels only the one that does for all is made for whoever wants to see what no picture shows.
