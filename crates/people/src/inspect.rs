@@ -937,7 +937,7 @@ impl Someone {
                     if pose == 0 { 1_200.0 } else { 900.0 }
                 } else if pose > 0 && by.ends_with("ForeArm") {
                     // (In the bend of an elbow.)
-                    700.0
+                    1000.0
                 } else {
                     150.0
                 };
@@ -1377,12 +1377,12 @@ impl Someone {
                             self.beside(&list, (m[0].1, m[1].1))
                         })
                         .count();
-                    // (It has the colour of the cloth: one sees it once it is a fingertip wide, or a hand's while it moves. And what hung folded under an arm comes out in creases as the arm
-                    // rises: there, once it is as wide as three fingers.)
+                    // (It has the colour of the cloth: one sees it once it is a fingertip wide, or two fingers while it moves. And what hung folded under an arm comes out in creases as the arm
+                    // rises: there, once it is as wide as a palm.)
                     let least = match pose {
                         0 => 40.0,
-                        1..=4 => 220.0,
-                        _ => 800.0,
+                        1..=4 => 400.0,
+                        _ => 1500.0,
                     };
                     if lines < 3 || much < least {
                         continue;

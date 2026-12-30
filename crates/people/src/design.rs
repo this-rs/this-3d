@@ -10,6 +10,7 @@ use crate::attire::{self, Attire};
 use crate::fit::{TRAITS, Wish};
 use crate::genes::{Comb, Dice, Genes};
 use crate::glb;
+use crate::inspect::{Fault, Someone};
 use crate::model::Model;
 use crate::mood;
 use crate::person::{Finish, Person, make};
@@ -528,6 +529,26 @@ impl Design {
                 .collect::<Vec<_>>(),
             self.form,
         )
+    }
+
+    /// The same, looked at from all around as they stand, walk and hold their arms up (`inspect`): with it, whatever is still wrong, and how many times they were dressed again. Whoever was not
+    /// told what to wear (`dressed`) wears something else, up to three times, when what they were given does not hold as they move: bones carry a loose cloth, and it does not give way to an
+    /// elbow as it would.
+    pub fn sound(&mut self, dressed: bool) -> Result<(Vec<u8>, Vec<Fault>, u64), String> {
+        let mut turn = 0;
+        loop {
+            let f = self.file()?;
+            let who = Someone::read(&f)?;
+            let faults = who.faults(&who.moves());
+            if faults.is_empty() || dressed || turn == 3 {
+                return Ok((f, faults, turn));
+            }
+            turn += 1;
+            self.wears = Attire {
+                apart: self.wears.apart,
+                ..Attire::drawn(self.genes.seed ^ (turn << 24))
+            };
+        }
     }
 }
 

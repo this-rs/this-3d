@@ -118,10 +118,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 side: 256,
                 ..d.finish
             };
-            let f = d.file()?;
-            let faults = inspected(&f, None)?;
+            let (f, faults, again) = d.sound(false)?;
             println!(
-                "{seed}: {} of {:.0}, {} and {}, in {:.0} s: {}",
+                "{seed}: {} of {:.0}, {} and {}{}, in {:.0} s: {}",
                 if d.genes.sex > 0.0 {
                     "a man"
                 } else {
@@ -130,6 +129,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 d.genes.age,
                 this_3d_people::attire::TOPS[d.wears.top.0].0,
                 this_3d_people::attire::BOTTOMS[d.wears.bottom.0].0,
+                match again {
+                    0 => String::new(),
+                    n => format!(" (dressed again: {n})"),
+                },
                 t.elapsed().as_secs_f32(),
                 if faults.is_empty() { "nothing" } else { "" }
             );

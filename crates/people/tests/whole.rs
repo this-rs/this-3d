@@ -223,7 +223,7 @@ fn whoever_is_whole_is_found_so_and_each_fault_is_named() {
             let all = f.text["nodes"].as_array_mut().unwrap();
             let n = all.iter_mut().find(|n| n["name"] == "LeftForeArm").unwrap();
             let x = n["translation"][0].as_f64().unwrap();
-            n["translation"][0] = (x - 0.07).into();
+            n["translation"][0] = (x - 0.10).into();
         },
         Kind::Inside,
     );

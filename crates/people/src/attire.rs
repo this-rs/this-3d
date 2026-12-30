@@ -1664,6 +1664,9 @@ fn moves() -> Vec<Vec<(usize, Quat)>> {
             (joint("r_uparm"), x(-0.60)),
             (joint("spine1"), x(0.10)),
         ],
+        // (A leg that passes the other is bent at its knee as far as a walk bends it: trousers stay over a boot then too.)
+        vec![(joint("l_upleg"), x(-0.06)), (joint("l_lowleg"), x(0.87))],
+        vec![(joint("r_upleg"), x(-0.06)), (joint("r_lowleg"), x(0.87))],
         // (From here on, `UP`.)
         vec![
             (joint("l_clavicle"), z(0.30)),
@@ -1681,7 +1684,7 @@ fn moves() -> Vec<Vec<(usize, Quat)>> {
     ]
 }
 /// Which of those have the arms up.
-const UP: usize = 5;
+const UP: usize = 7;
 
 /// Where the bones are, how far the flesh has gone before they have it, and how it stands once they do.
 type Pose = (Vec<Bone>, Vec<[f32; 6]>, Vec<crate::live::Stands>);
@@ -2011,17 +2014,20 @@ fn keeps_over(
         let one = close::weld(&w.mesh.places);
         let mut out = vec![Vec3::ZERO; w.mesh.places.len()];
         for (pose, how) in poses.iter().enumerate() {
-            // (Arms are held up only over what fits closely: a shirt that was let out for that would stand off whoever has theirs down.)
-            if pose >= UP && is_loose {
-                continue;
-            }
+            // (Arms are held up only over what fits closely: a shirt that was let out for that would stand off whoever has theirs down. Its sleeve gives half a centimetre, no more: a muscle
+            // that works came through the end of it.)
+            let up = pose >= UP && is_loose;
+            let reach = if up { 0.005 } else { reach };
             let at: Vec<(Vec3, Vec3)> = each(under.len(), |i| goes(&under[i].0, under[i].1, how));
             let mut near: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
             for (i, (q, _)) in at.iter().enumerate() {
                 near.entry(of(*q)).or_default().push(i as u32);
             }
             let lacks = each(w.mesh.places.len(), |i| {
-                if one[i] as usize != i || w.under.get(i).is_some_and(|u| *u > 0.0) {
+                if one[i] as usize != i
+                    || w.under.get(i).is_some_and(|u| *u > 0.0)
+                    || up && !matches!(own[i], 1 | 2)
+                {
                     return Vec3::ZERO;
                 }
                 let point = (

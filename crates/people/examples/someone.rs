@@ -6,7 +6,12 @@
 //! - `someone dress <person.glb> <clothes.glb> <out.glb>`: one puts on the other, in place of theirs.
 //!
 //! Whoever was not told what to wear wears something else when that does not hold as they move. Whoever has a fault all the same — skin that opens, cloth that goes through a limb, a head that lost its hair — is not written: it is said where. (`--even-so` writes them.)
-use this_3d_people::{attire::Attire, design::Design, glb::Form, inspect::Someone, wardrobe};
+use this_3d_people::{
+    design::Design,
+    glb::Form,
+    inspect::{Fault, Someone},
+    wardrobe,
+};
 
 type Bad = Box<dyn std::error::Error>;
 
@@ -20,7 +25,9 @@ fn text(what: &str) -> std::io::Result<String> {
 /// Who has no fault, standing, walking, and holding their arms as people do.
 fn sound(file: &[u8]) -> Result<(), Bad> {
     let who = Someone::read(file)?;
-    let faults = who.faults(&who.moves());
+    told(&who.faults(&who.moves()))
+}
+fn told(faults: &[Fault]) -> Result<(), Bad> {
     if faults.is_empty() {
         return Ok(());
     }
@@ -83,7 +90,7 @@ fn main() -> Result<(), Bad> {
         d.wears.apart |= only_clothes;
         d
     };
-    let g = d.genes.clone();
+    let g = &d.genes;
     println!(
         "{} of {:.0}, skin {:.2}, hair {:.2}/{:.2}, grey {:.2}",
         if g.sex > 0.0 { "a man" } else { "a woman" },
@@ -94,24 +101,17 @@ fn main() -> Result<(), Bad> {
         g.hair.grey
     );
     let t = std::time::Instant::now();
-    let mut f = d.file()?;
     // (A head alone, or what an engine puts together itself, is not looked at here.)
-    if d.finish.body && d.form != Form::Portrait && !even_so {
-        // (Whoever did not say what they wear wears something else when that does not hold.)
-        for turn in 1u64.. {
-            match sound(&f) {
-                Ok(()) => break,
-                Err(_) if !dressed && turn < 4 => {
-                    let apart = d.wears.apart;
-                    d.wears = Attire::drawn(g.seed ^ (turn << 24));
-                    d.wears.apart = apart;
-                    println!("what they wore does not hold as they move: something else");
-                    f = d.file()?;
-                }
-                Err(e) => return Err(e),
-            }
+    let mut f = if d.finish.body && d.form != Form::Portrait && !even_so {
+        let (f, faults, again) = d.sound(dressed)?;
+        told(&faults)?;
+        if again > 0 {
+            println!("dressed again: what they wore did not hold as they moved");
         }
-    }
+        f
+    } else {
+        d.file()?
+    };
     if only_clothes {
         f = wardrobe::clothes(&f)?;
     }
