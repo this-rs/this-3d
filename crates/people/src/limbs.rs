@@ -1,7 +1,6 @@
 //! The skin of a body, and above all of its hands: what is seen of someone who is dressed. The bones of a hand show at its knuckles and its tendons, its veins stand out, the skin
 //! folds where fingers bend, the palm has its lines and hardly any pigment, and each finger has its nail.
 
-use crate::body::Stand;
 use crate::frame::{Frame, joint};
 use crate::genes::{Genes, lisse};
 use crate::noise::{cells, cloud, spots};
@@ -175,34 +174,42 @@ fn nail(s: &Spot, k: usize) -> (f32, f32, f32, f32, f32) {
     )
 }
 
+/// The skin to paint: its points, where each is on the ordinary body and how it looks there, its triangles, and where it is on its picture.
+pub struct Skin<'a> {
+    pub places: &'a [Vec3],
+    pub mean: &'a [Vec3],
+    pub looks: &'a [Vec3],
+    pub triangles: &'a [[u32; 3]],
+    pub uv: &'a [Vec2],
+}
 /// The colour and the relief of the body's skin, on its own picture, `side` pixels wide. `seen` and `flesh`: what each point sees of the outside, and how deep the flesh under it is.
-pub fn paint(
-    g: &Genes,
-    s: &Stand,
-    shown: &[usize],
-    seen: &[f32],
-    flesh: &[f32],
-    side: usize,
-) -> Maps {
+/// How much more blood is seen in a skin than its dermis has on average: it is nearest the surface, in the loops under the epidermis.
+pub const MORE: f32 = 0.6;
+
+pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> Maps {
     let flat = Flat::laid(
-        &mut shown
+        &mut s
+            .triangles
             .iter()
-            .map(|k| (s.triangles[*k], s.on[*k].map(|i| s.uv[i as usize]))),
+            .map(|t| (*t, t.map(|i| s.uv[i as usize]))),
         side,
     );
     let hands = [Hand::of("l_"), Hand::of("r_")];
-    let mean_normals = crate::body::normals(s.mean, &s.triangles);
+
     let own = (g.seed as u32).wrapping_mul(977) & 0xffff;
     let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
     let fair = 1.0 - lisse(0.1, 0.55, g.melanin);
     let man = lisse(-0.3, 0.5, g.sex);
     let lean = (0.75 - 0.35 * g.build.weight + 0.25 * man + 0.35 * old).clamp(0.2, 1.5);
+    let bones = &Frame::shipped().joints;
+    let [knee, ankle, shoulder, hip] =
+        ["l_lowleg", "l_foot", "l_uparm", "l_upleg"].map(|k| bones[joint(k)]);
     let elbows = [joint("l_lowarm"), joint("r_lowarm")].map(|k| Frame::shipped().joints[k]);
-    pictures(&flat, &s.places, tone(g.melanin, g.blood), |i| {
+    pictures(&flat, s.places, tone(g.melanin, g.blood), |i| {
         let (q, p, n) = (
-            flat.read(i, &s.places),
+            flat.read(i, s.places),
             flat.read(i, s.mean),
-            flat.read(i, &mean_normals).normalize_or(Vec3::Y),
+            flat.read(i, s.looks).normalize_or(Vec3::Y),
         );
         let (seen, flesh) = (
             flat.read(i, seen).clamp(0.0, 1.0),
@@ -219,14 +226,19 @@ pub fn paint(
         let deep = 0.25 + g.melanin;
         // Its pigment, as on a face: clouds of every size, spots the sun left, none in a palm.
         let sun = lisse(0.30, 0.46, p.x.abs()) * (1.0 - palm);
-        let mut m = g.melanin + deep * (0.03 * sun - 0.05 * (1.0 - sun));
-        m += 0.028
-            * deep
-            * (cloud(q, 0.012, own + 1)
-                + 0.9 * cloud(q, 0.0034, own + 2)
-                + 1.1 * cloud(q, 0.0013, own + 3)
-                + cloud(q, 0.000_6, own + 5)
-                + 1.4 * cloud(q, 0.035, own + 4))
+        let side = Vec3::new(p.x.abs(), p.y, p.z);
+        // (What a summer in a shirt left: arms, the top of the chest and the lower legs are darker than what cloth covered.)
+        let shirt =
+            lisse(shoulder.y - 0.10, shoulder.y + 0.02, p.y) * lisse(0.0, 0.5, n.z.max(n.y));
+        let calf = lisse(knee.y + 0.12, knee.y - 0.10, p.y) * lisse(0.02, 0.10, p.y);
+        // (A neck goes on with the skin of its head, which knows nothing of all this.)
+        let own_part = 1.0 - lisse(1.33, 1.42, p.y) * lisse(0.20, 0.12, side.x);
+        let out = sun.max(0.7 * shirt * own_part).max(0.6 * calf);
+        let hidden =
+            lisse(hip.y + 0.12, hip.y + 0.02, p.y) * lisse(hip.y - 0.22, hip.y - 0.10, p.y);
+        let mut m = g.melanin + deep * (0.16 * out - 0.05 * (1.0 - out) - 0.10 * hidden);
+        let [dm, db, dw] = crate::matched::varies(q, 0.25, own);
+        m += (0.7 * dm * (deep / 0.31).min(1.5) + 0.018 * deep * cloud(q, 0.03, own + 4))
             * (1.0 - 0.6 * palm);
         m += g.freckles
             * fair
@@ -244,11 +256,26 @@ pub fn paint(
                 + old * 0.16 * spots(q, 0.013, 0.03 + 0.22 * old, [0.001, 0.0036], own + 30));
         let mole = spots(q, 0.034, 0.03, [0.000_5, 0.001_3], own + 40) * (1.0 - palm);
         m *= 1.0 - 0.55 * palm * lisse(0.12, 0.5, g.melanin);
-        let mut b = g.blood - 0.22 + 0.16 * z.hand + 0.60 * palm;
-        b += 0.2 * cloud(q, 0.008, own + 50)
-            + 0.22 * cloud(q, 0.0026, own + 51)
-            + 0.22 * cloud(q, 0.02, own + 52)
-            + 0.22 * cloud(q, 0.001, own + 53);
+        // Its blood. It is near the surface where a joint is under little flesh, and at the ends of the limbs, where it goes slowly; there is less of it over a belly and a flank.
+        let near = |at: Vec3, wide: f32| (-(side.distance(at) / wide).powi(2)).exp();
+        let cap = near(knee + Vec3::new(0.0, 0.0, 0.055), 0.062);
+        let far = lisse(0.42, 0.64, p.x.abs()).max(lisse(ankle.y + 0.16, ankle.y - 0.02, p.y));
+        let tops = near(shoulder + Vec3::new(0.02, 0.06, 0.0), 0.085);
+        let belly = lisse(hip.y, hip.y + 0.10, p.y)
+            * lisse(shoulder.y - 0.10, shoulder.y - 0.25, p.y)
+            * lisse(0.20, 0.12, p.x.abs());
+        let mut b = g.blood + MORE - 0.22 + 0.55 * z.hand + 0.60 * palm;
+        b += 0.95 * cap + 0.45 * far + 0.45 * tops * own_part - 0.18 * belly + 0.18 * calf;
+        b += (0.8 + 0.4 * own_part) * db
+            + 0.34 * own_part * cloud(q, 0.055, own + 53)
+            + (0.20 + 0.10 * own_part) * cloud(q, 0.018, own + 52);
+        // (A net of small vessels, seen through a fair skin: paler in its meshes.)
+        let mesh = {
+            let e = q + Vec3::splat(cloud(q, 0.02, own + 57)) * 0.006;
+            let (a, d, _) = cells(e, 0.024, own + 58);
+            line((d - a) / 0.35, 1.0)
+        };
+        b += 0.22 * own_part * mesh * (0.4 + 0.6 * far.max(calf)) * (0.3 + 0.7 * fair);
         // (A palm is mottled: blood comes and goes in it.)
         b += palm * (0.35 * cloud(q, 0.0032, own + 55) + 0.30 * cloud(q, 0.009, own + 56));
         // The relief: the fine net of lines, longer across the fingers and the wrist, a few pores, the slack of age.
@@ -266,7 +293,7 @@ pub fn paint(
             * net(0.001_25 + 0.000_5 * back, 311)
             - 0.000_008 * net(0.000_6, 321)
             + (0.000_016 + 0.000_05 * old) * cloud(q, 0.0032, 330) * (1.0 - palm);
-        let mut rough = 0.50 + 0.05 * cloud(q, 0.002, 880) - 0.05 * palm;
+        let mut rough = 0.58 + 0.05 * cloud(q, 0.002, 880) - 0.05 * palm;
         let mut c_nail = 0.0;
         let mut nails = Vec3::ZERO;
         let mut fold = 0.0f32;
@@ -360,7 +387,7 @@ pub fn paint(
                 high += 0.000_60 * back * lean.min(1.2) * line(d, 0.0024) * lisse(0.0, 0.35, t);
                 // (Over a knuckle the skin is drawn, pale, and folds.)
                 let k = p.distance(f.at[0]);
-                b += 0.30 * back * line(k, 0.011);
+                b += 0.80 * back * line(k, 0.010);
                 fold += 0.30 * back * line(k, 0.010) * net(0.0021, 341);
             }
             // The palm's own lines: around the thumb, across, and under the fingers.
@@ -418,11 +445,38 @@ pub fn paint(
             .fold(0.0f32, f32::max);
         fold += 0.55 * elbow * net(0.0030, 361);
         m += deep * 0.14 * elbow;
-        b += 0.35 * elbow;
+        b += 1.0 * elbow;
+        // The feet: toes that are red at their tips and fold over their joints, their nails, a sole as thick and as pale as a palm.
+        let t = crate::feet::spot(p, n);
+        fold += 0.8 * t.fold + 0.9 * t.between;
+        b += 0.5 * t.tip + 0.45 * t.sole + 0.5 * t.groove;
+        m -= 0.10 * deep * t.sole;
+        if t.nail > 0.0 || t.groove > 0.0 {
+            c_nail = c_nail.max(t.nail);
+            high = high * (1.0 - t.nail) + t.nail * t.high - 0.000_30 * t.groove;
+            rough = rough * (1.0 - t.nail) + 0.33 * t.nail;
+            if t.nail > 0.0 {
+                let bed =
+                    tone((g.melanin * 0.55).min(0.6), 1.35).lerp(Vec3::new(0.56, 0.36, 0.30), 0.35);
+                nails = bed.lerp(Vec3::new(0.60, 0.53, 0.43), t.free * 0.8);
+            }
+        }
+        // A man's nipples: darker, and finely creased.
+        if man > 0.5 && p.y > 1.2 && p.y < 1.36 && n.z > 0.0 {
+            let d = Vec2::new(
+                p.x.abs() - crate::atlas::NIPPLE[0],
+                p.y - crate::atlas::NIPPLE[1],
+            )
+            .length();
+            let on = lisse(0.0130, 0.0095, d + 0.0014 * cloud(q, 0.004, own + 150));
+            m += on * deep * (0.42 + 0.12 * cloud(q, 0.0016, own + 151));
+            b += on * 1.0;
+            high += on * 0.000_06 * cloud(q, 0.0011, own + 152);
+        }
         fold = fold.min(1.6);
         high -= (0.000_16 + 0.000_10 * old) * fold;
         m += deep * 0.05 * fold * (1.0 - palm);
-        let mut c = tone(m.clamp(0.0, 1.0), b + 0.30 * fold);
+        let mut c = tone(m.clamp(0.0, 1.0), b + 0.30 * fold) * (dw - 0.07).exp();
         c *= Vec3::ONE.lerp(
             Vec3::new(0.80, 0.93, 0.98),
             (0.55 * vein * (0.35 + 0.65 * fair)).min(0.8),
