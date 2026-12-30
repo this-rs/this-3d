@@ -328,21 +328,24 @@ test('raised skin, colour and both shadows agree on where papillary ridges end',
     ok(support);
     mask??=support;
     equal(support,mask);
-    match(v,/palmar=palmarChart\.z\*\(1\.-palmarChart\.w\)/);
+    match(v,/palmar=volarMask\(palmarChart\.z\)\*\(1\.-palmarChart\.w\)/);
     ok(!v.includes('palmDetail('));
     if(pass!==m)continue;
     ok(f.includes(support));
-    match(f,/handPalm=palmarChart\.z\*palmarChart\.w/);
+    match(f,/handPalm=supportPalm\*palmarChart\.w/);
     match(f,/palmVisible\*palmDetail\(palmarChart\.xy/);
     // Both sides must lose the ridge wave, the sweat ducts and their
     // unresolved variance together. The dorsal network stays available.
     match(f,/if\(support>\.001\)[^]*?variance=.*\*support;[^]*?ridgeWave\([^]*?sweatDuct\(/);
-    match(f,/printMetrics,palmarChart\.z,smoothstep\([^)]*,-digitFold\.z\)/);
-    // Lateral detail must survive when the nail-plane projection
-    // collapses. It uses 3-D bind coordinates, including in flexion.
-    match(f,/sideSkin\(skinBind,printPixel,printFrame.z,compressed\)/);
-    const side=f.match(/vec4 sideSkin\([^]*?\n}/)?.[0];
-    ok(side&&!/ridgeWave|sweatDuct|printFlow/.test(side));
+    match(f,/printMetrics,supportPalm,smoothstep\([^)]*,-digitFold\.z\)/);
+    // The base tissue no longer changes with a digit number, UV
+    // projection or the availability of the high-detail patch.
+    match(f,/float supportPalm=volarMask\(palmarChart\.z\)/);
+    match(f,/skinNetwork\(grainPoint,footprintMM,pad,pressure,compressed,softMaturity,skinOrigin\)/);
+    match(f,/vec3 grainPoint=skinBind;/);
+    match(f,/fingerGloss=vec2\(handArea,pad\)/);
+    ok(!/sideSkin\(|perfusion\+=visible|perfusion\+=.*palmVisible/.test(f));
+    ok(!v.includes('tissueCells('));
     // A skeleton with no wrist frame retains neutral palm dimensions.
     deepEqual(shader.uniforms.palmScale.value.toArray(),[1,1]);
   }

@@ -1,3 +1,4 @@
+import {atlasSpans} from './people-epidermis.js';
 import {expressionNormals,livingShader} from './people-flesh.js';
 import {lidContact} from './people-lid.js';
 // WebGL adaptations of crates/people/gpu/{surface,light}.wgsl. Keep the
@@ -104,16 +105,19 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
   // specular on down, especially where a normal map faces past the eye.
   light.color*=beam.b*comes*openness*smoothstep(0.,.16,dot(n,v))*mix(.69,1.,lipFilm);
   m.roughness=mix(m.roughness,mix(.81,.34,lipFilm),pow(1.-saturate(dot(n,v)),3.));
-  #ifdef PEOPLE_FACE
-    // Split the same dielectric response into a rough stratum corneum
-    // and a smoother surface film. Preserve the incident shadow on both.
+  #if defined(PEOPLE_FACE) || defined(PEOPLE_BODY)
+    // Share the incident energy between the stratum corneum and its
+    // surface film. On the body the film thins along the same furrows
+    // that deflect the normal. Skip the second BRDF at crowd distances.
     float coat=(1.-lipFilm)*film*.48;
-    IncidentLight glint=light;
-    glint.color*=coat;
-    light.color*=1.-coat;
-    PhysicalMaterial top=m;
-    top.roughness=clamp(.405-.122*film+.23*(m.roughness-.45),.285,.5);
-    RE_Direct_Physical(glint,p,n,v,cc,top,lit);
+    if(coat>.001){
+      IncidentLight glint=light;
+      glint.color*=coat;
+      light.color*=1.-coat;
+      PhysicalMaterial top=m;
+      top.roughness=clamp(.405-.122*film+.23*(m.roughness-.45),.285,.5);
+      RE_Direct_Physical(glint,p,n,v,cc,top,lit);
+    }
   #endif
   RE_Direct_Physical(light,p,n,v,cc,m,lit);
   lit.directDiffuse=diffuse;
@@ -427,9 +431,10 @@ export function digitalFrames(mesh,seed=0,hands){
     spans.push(new Vector4(Math.round(reach/repeat)*repeat,
       meta.y*(.183+.061*Math.cos(meta.x*32.45)),tip.z,radius));
   }
-  const axes=[],scale=new Vector2(1,1);
+  const axes=[],scale=new Vector2(1,1),wrists=[new Vector4(0,0,0,0),new Vector4(0,0,0,0)];
   for(const [side,h] of hands.entries()){
     if(!h){axes.push(new Vector4(),new Vector4());continue;}
+    wrists[side].set(h.origin.x*1000,h.origin.y*1000,h.origin.z*1000,1/(1000*h.length));
     for(const v of [h.radial,h.forward])
       axes.push(new Vector4(1000*v.x,1000*v.y,1000*v.z,-1000*v.dot(h.origin)));
     // Scale only the placement of the eminences and creases from the
@@ -437,7 +442,8 @@ export function digitalFrames(mesh,seed=0,hands){
     scale.setComponent(side,h.length/.07851);
   }
   return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans},
-    palmAxes:{value:axes},palmScale:{value:scale}};
+    palmAxes:{value:axes},palmScale:{value:scale},wristFrame:{value:wrists},
+    atlasMM:{value:new Vector2(...atlasSpans(mesh.geometry,hands))}};
 }
 
 const digitVertex=/* glsl */`
@@ -458,18 +464,21 @@ void fingerChart(){
   printFrame=vec4(digitPad.xy,.5,17.);
   printMetrics=vec4(7.,.428,3.860038,3.);
   #if defined(PEOPLE_DIGIT_FRAME) && defined(USE_SKINNING)
-    float a=skinIndex.x-digitStart.x,b=skinIndex.x-digitStart.y;
-    // Both hands use the same material coordinates in millimetres.
-    // The pair of weights is independent of the macro edge taper.
-    int hand=abs(a-7.)<abs(b-7.)?0:2;
+    int side=abs(skinIndex.x-digitStart.x-7.)<abs(skinIndex.x-digitStart.y-7.)?0:1;
+    int hand=side*2;
     vec4 pointMM=vec4(position,1.);
-    // Support fades between 40 and 55 degrees away from the volar
-    // normal, or sooner where the measured shell turns into the flank.
-    palmarChart=vec4(dot(palmAxes[hand],pointMM),dot(palmAxes[hand+1],pointMM),
-      smoothstep(.575,.765,digitPad.z),digitPad.w);
-    float index=a>=0.&&a<15.?a:b;
+    // Interpolate signed support before applying the angular taper.
+    // The palm stores its rest chart so smoothing a triangle does not
+    // also slide the crease lines across it.
+    vec2 palm=vec2(dot(palmAxes[hand],pointMM),dot(palmAxes[hand+1],pointMM));
+    palmarChart=vec4(digitPad.w>0.?digitPad.xy:palm,digitPad.zw);
+    float index=skinIndex.x-digitStart[side];
+    // Extend the finger frame one ring into the hand. Interpolating
+    // against a zero origin instead would drop 30–80 mm across one
+    // edge and over-filter the crests on the proximal phalanx.
+    if((index<0.||index>=15.)&&(digitChart.y>0.||digitPad.w>0.))index=skinIndex.y-digitStart[side];
     if(index>=0.&&index<15.){
-      int row=3*int(floor(index/3.))+(a>=0.&&a<15.?0:15);
+      int row=3*int(floor(index/3.))+side*15;
       printFrame=vec4(dot(digitAxes[row],pointMM),dot(digitAxes[row+1],pointMM),digitAxes[row+2].xy);
       vec4 span=digitSpan[row/3];
       printMetrics=vec4(digitAxes[row+2].zw,span.xy);

@@ -62,7 +62,7 @@ export function palmFrames({skeleton:s}){
 // Constrain the normal test by where the point lies in the actual
 // phalanx section. The thumb opposes the other fingers: its nail faces
 // the radial side, not the back of the hand.
-function mapPalm(g,charts,hands,pads){
+function mapPalm(g,charts,hands,pads,folds){
   const {position,normal,skinIndex,skinWeight}=g.attributes;
   const delta=new Vector3(),surface=new Vector3(),handAt=[];
   for(const h of hands)if(h)handAt[h.id]=h;
@@ -88,33 +88,63 @@ function mapPalm(g,charts,hands,pads){
     c.left=Math.min(c.left,x);c.right=Math.max(c.right,x);
     c.bottom=Math.min(c.bottom,z);c.top=Math.max(c.top,z);
   }
+  // A triangle spanning two proximal phalanges is webbing. Assign
+  // both UV copies to the palm so incompatible ridge phases are never
+  // interpolated through the same active triangle.
+  const bridges=new Set();
+  const key=i=>position.getX(i)+','+position.getY(i)+','+position.getZ(i);
+  if(g.index)for(let f=0;f<g.index.count;f+=3){
+    const i=g.index.getX(f),j=g.index.getX(f+1),k=g.index.getX(f+2);
+    const a=charts[skinIndex.getX(i)],b=charts[skinIndex.getX(j)],c=charts[skinIndex.getX(k)];
+    if(a?.k!==1||b?.k!==1||c?.k!==1||a.thumb||b.thumb||c.thumb||a===b&&b===c)continue;
+    bridges.add(key(i));bridges.add(key(j));bridges.add(key(k));
+  }
   for(let i=0;i<position.count;i++){
-    const bone=skinIndex.getX(i);
-    if(!charts[bone]&&!handAt[bone])continue;
+    const bone=skinIndex.getX(i),primary=charts[bone];
+    const hand=handAt[bone]??primary?.hand;
+    if(!primary&&!hand)continue;
     surface.fromBufferAttribute(normal,i).normalize();
-    let support=0,base=0;
-    for(let k=0;k<4;k++){
-      const w=skinWeight.getComponent(i,k);
-      if(!w)continue;
-      const j=skinIndex.getComponent(i,k),c=charts[j];
-      // The first thumb bone spans the thenar eminence (CMC to MCP).
-      const h=handAt[j]??(c?.thumb&&c.k===1?c.hand:undefined);
-      if(h){
-        delta.fromBufferAttribute(position,i).sub(h.origin);
-        const t=delta.dot(h.forward)/h.length,z=-delta.dot(h.dorsal)/h.length;
-        const palm=w*smoothstep(t,.015,.19);
-        base+=palm;
-        support+=palm*Math.min(-surface.dot(h.dorsal),.29+4*z);
-      }else if(c){
-        delta.fromBufferAttribute(position,i).sub(c.origin);
-        const width=c.right-c.left,height=c.top-c.bottom;
-        const x=width>.002?Math.abs(2*delta.dot(c.side)-c.left-c.right)/width:0;
-        const depth=height>.002?(c.top+c.bottom-2*delta.dot(c.back))/height:1;
-        // Interpolate signed support before thresholding. Premature
-        // clamping leaks positive coverage across a coarse triangle
-        // even at the side of the finger or on the dorsal cap.
-        support+=w*Math.min(-surface.dot(c.back),depth+.12,2*(1.09-x));
+
+    // A remote finger can influence motion at the palm through a tiny
+    // skin weight. Its lateral distance is not a measurement of *this*
+    // section. Only blend sections of the same anatomical digit.
+    let support=0,weight=0,web=0;
+    for(let k=0;primary&&k<4;k++){
+      const w=skinWeight.getComponent(i,k),c=charts[skinIndex.getComponent(i,k)];
+      if(!w||!c||c.thumb&&c.k===1&&hand)continue;
+      if(c.digit!==primary.digit){web+=w;continue;}
+      delta.fromBufferAttribute(position,i).sub(c.origin);
+      const width=c.right-c.left,height=c.top-c.bottom;
+      const x=width>.002?Math.abs(2*delta.dot(c.side)-c.left-c.right)/width:0;
+      const depth=height>.002?(c.top+c.bottom-2*delta.dot(c.back))/height:1;
+      support+=w*Math.min(-surface.dot(c.back),depth+.12,2*(1.09-x));
+      weight+=w;
+    }
+    if(weight)support/=weight;
+
+    // The thumb metacarpal belongs to the thenar eminence. Across a
+    // finger root the palm tapers over the proximal phalanx instead
+    // of receding at every change in the skeleton's weight palette.
+    let base=0;
+    if(hand&&(!primary||primary.k<=(primary.thumb?2:1))){
+      const c=primary;
+      if(!c||c.thumb&&c.k===1||!c.thumb&&bridges.has(key(i)))base=1;
+      else{
+        const t=delta.fromBufferAttribute(position,i).sub(c.origin).dot(c.axis)/c.length;
+        // Preserve the interdigital web when both adjacent roots
+        // pull on it. It is still palm skin, not two superposed prints.
+        base=1-smoothstep(t,.04,.40)*smoothstep(weight-web,.24,.77);
       }
+      delta.fromBufferAttribute(position,i).sub(hand.origin);
+      const y=delta.dot(hand.forward),t=y/hand.length,z=-delta.dot(hand.dorsal)/hand.length;
+      // A low CMC weight at the wrist is a motion constraint. Fade
+      // that contribution before it can stamp a knuckle at the cuff.
+      if(!primary||c.thumb&&c.k===1)folds.setY(i,folds.getY(i)*smoothstep(t,.21,.42));
+      const palm=Math.min(-surface.dot(hand.dorsal),.29+4*z)*smoothstep(t,0,.08);
+      support+=base*(palm-support);
+      base*=smoothstep(t,.015,.19);
+      // Persist rest millimetres through the curved close-up patch.
+      pads.setXY(i,1000*delta.dot(hand.radial),1000*y);
     }
     pads.setZ(i,support);
     pads.setW(i,base);
@@ -173,7 +203,7 @@ export function bindKnuckles(mesh){
     }
   }
   const hands=palmFrames(mesh);
-  mapPalm(g,charts,hands,pads);
+  mapPalm(g,charts,hands,pads,result);
   thickness(g,result);
   g.setAttribute('digitPad',pads);
   g.setAttribute('digitChart',result);

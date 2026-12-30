@@ -173,7 +173,7 @@ export function tessellatePad(g,id,step=.105){
     const dst=new BufferAttribute(new src.array.constructor(size*width),width,src.normalized);
     geometry.setAttribute(name,dst);
     if(name==='position'||name==='normal')dst.array.set((name==='position'?p:n).subarray(0,3*size));
-    else if(name==='digitPad'){
+    else if(!hand&&name==='digitPad'){
       // X is spare on this private geometry. ZW must follow the
       // anatomical masks even when the patch replaces the whole hand.
       for(let i=0;i<size;i++)dst.setX(i,mask[i]);
@@ -185,8 +185,10 @@ export function tessellatePad(g,id,step=.105){
     }else if(name==='skinIndex'||name==='skinWeight'||name==='liveLink'){
       const value=name==='skinIndex'?id:name==='skinWeight'?1:65535;
       if(hand&&name==='skinIndex'){
-        for(let i=0;i<source.length;i++)dst.setX(i,skinIndex.getX(source[i]));
-        for(let i=source.length;i<size;i++)dst.setX(i,dst.getX(a[i]));
+        // The second index carries the root's chart across the hand
+        // boundary. Its skin weight stays zero on this render patch.
+        for(let i=0;i<source.length;i++)dst.setXY(i,skinIndex.getX(source[i]),skinIndex.getY(source[i]));
+        for(let i=source.length;i<size;i++)dst.setXY(i,dst.getX(a[i]),dst.getY(a[i]));
       }else for(let i=0;i<size;i++)dst.setX(i,value);
     }else if(name==='fingerOffset'||name==='fingerTurn')dst.setUsage(DynamicDrawUsage);
     else if(!['jointOffset','jointTurn'].includes(name)){

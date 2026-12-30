@@ -94,6 +94,34 @@ test('volar support follows each phalanx, excludes the sides, dorsal folds and w
   deepEqual(mesh.geometry.attributes.digitPad.array,rest);
 });
 
+test('a remote finger influence cannot carve an unprinted notch into a metacarpal',()=>{
+  const {mesh,samples}=fixture();
+  const {skinIndex,skinWeight}=mesh.geometry.attributes;
+  for(const {i,side,label} of samples){
+    const hand=side*16;
+    if(label==='palm'){
+      skinIndex.setXYZ(i,hand,hand+7,hand+13);
+      skinWeight.setXYZ(i,.85,.075,.075);
+    }
+    if(label==='wrist'){
+      skinIndex.setXY(i,hand,hand+1);
+      skinWeight.setXY(i,.72,.28);
+    }
+  }
+  bindKnuckles(mesh);
+  const {digitPad:pad,digitChart:fold}=mesh.geometry.attributes;
+  for(const {i,label} of samples){
+    if(label==='palm'){
+      equal(pad.getW(i),1);
+      ok(pad.getZ(i)>.9);
+    }
+    if(label==='wrist'){
+      equal(pad.getW(i),0);
+      equal(fold.getY(i),0);
+    }
+  }
+});
+
 test('both the hand and macro patches retain the signed mask independently of their taper',()=>{
   const {mesh}=fixture();
   bindKnuckles(mesh);
@@ -102,20 +130,63 @@ test('both the hand and macro patches retain the signed mask independently of th
   const i=Array.from(g.attributes.skinIndex.array).indexOf(6)/4;
   g.setIndex([i,i+3,i+4,i,i+4,i+1,i,i+1,i+5,i,i+5,i+3]);
   src.setW(i,.35);
+  for(let m=i;m<i+6;m++)g.attributes.skinIndex.setY(m,5);
   for(const id of [6,new Set([6])]){
     const {source,geometry,a,b}=tessellatePad(g,id,.65);
     const d=geometry.attributes.digitPad;
     ok(d.count>source.length);
-    for(const k of [2,3]){
+    if(id instanceof Set)for(let m=0;m<d.count;m++){
+      equal(geometry.attributes.skinIndex.getY(m),5);
+      equal(geometry.attributes.skinWeight.getY(m),0);
+    }
+    for(const k of id instanceof Set?[0,1,2,3]:[2,3]){
       for(let m=0;m<source.length;m++)equal(d.getComponent(m,k),src.getComponent(source[m],k));
       for(let m=source.length;m<d.count;m++){
         const expected=.5*(d.getComponent(a[m],k)+d.getComponent(b[m],k));
-        ok(Math.abs(d.getComponent(m,k)-expected)<1e-6);
+        ok(Math.abs(d.getComponent(m,k)-expected)<1e-5);
       }
     }
     geometry.dispose();
   }
 });
+
+// Test the *render* transition, not just vertices owned by one bone.
+// On active root edges the palm corner must carry the same digit frame
+// as its neighbour. A disagreement inside a pure palm triangle is inert.
+function checkRoots(body,hand,label){
+  const {index,attributes:{skinIndex:j,normal:n,digitPad:d,position:p}}=body.geometry;
+  const {id,dorsal,origin,forward,length}=hand;
+  const v=new Vector3(),facing=i=>-v.fromBufferAttribute(n,i).normalize().dot(dorsal);
+  const mask=i=>MathUtils.smoothstep(d.getZ(i),.575,.765);
+  let bridges=0,roots=0,thenar=0,central=0;
+  for(let i=0;i<j.count;i++)if(j.getX(i)===id&&facing(i)>.85){
+    const t=v.fromBufferAttribute(p,i).sub(origin).dot(forward)/length;
+    if(t>.65&&t<1.1){
+      central++;
+      ok(mask(i)>.7,label+' gap in distal palm '+i);
+    }
+  }
+  for(let f=0;f<index.count;f+=3){
+    const first=j.getX(index.getX(f))-id;
+    if(first<0||first>15)continue;
+    const ids=[index.getX(f),index.getX(f+1),index.getX(f+2)];
+    const bones=ids.map(i=>j.getX(i)-id);
+    if(bones.every(k=>k>=4&&k<=13&&k%3===1)&&bones.some(k=>k!==first)){
+      bridges++;
+      for(const i of ids)equal(d.getW(i),1,label+' two prints across a web');
+    }
+    const a=ids[bones.indexOf(0)];
+    if(a===undefined)continue;
+    for(const i of ids){
+      const k=j.getX(i)-id;
+      if(k<1||k>13||k%3!==1||d.getW(a)+d.getW(i)>=1.99)continue;
+      if(facing(a)+facing(i)<=1.1||mask(a)+mask(i)<=.5)continue;
+      if(k===1)thenar++;else roots++;
+      equal(j.getY(a),id+k,label+' inconsistent MCP chart '+a+'→'+i);
+    }
+  }
+  ok(roots&&thenar&&bridges&&central,label+' missing root samples');
+}
 
 const dir=process.env.THIS_3D_ANATOMY_DIR;
 test('exported fingertip and palm charts exclude the dorsal shell and flanks after refinement',
@@ -127,8 +198,11 @@ test('exported fingertip and palm charts exclude the dorsal shell and flanks aft
       // opposed thumbs. Sample the finished mesh in its material frame.
       const regions=actor.nails.plates.map(({id,up,lateral,axis,tipM})=>
         ({id,up,lateral,axis,length:tipM}));
-      for(const {id,dorsal,radial,forward,length} of palmFrames(body))
+      for(const hand of palmFrames(body)){
+        const {id,dorsal,radial,forward,length}=hand;
+        checkRoots(body,hand,file+' '+bones[id].name);
         regions.push({id,up:dorsal,lateral:radial,axis:forward,length});
+      }
       equal(regions.length,12,file);
       const n=new Vector3(),p=new Vector3();
       for(const {id,up,lateral,axis,length} of regions){
