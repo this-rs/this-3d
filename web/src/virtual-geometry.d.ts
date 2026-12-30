@@ -101,7 +101,8 @@ export interface View extends Seen, Lights {
   steady?: boolean;
   /**
    * Whether light goes on from what it falls on (default false): from the sun, the lamps, the sky and what shines by itself, as many
-   * times as it does, through the world around the eye, for which `rooms.near` has to have room.
+   * times as it does, through the world around the eye, for which `rooms.near` has to have room. The first view that asks for it is
+   * the one that has its programs made and its buffers held; room alone compiles and holds nothing.
    */
   bounced?: boolean;
   /**
@@ -271,7 +272,7 @@ export interface Told {
 }
 
 export interface VirtualGeometry {
-  /** To be awaited before the first `draw`: the programs are made ready. */
+  /** To be awaited before the first `draw`: the programs are made ready, but for those light goes on by, which come with the first view that asks for it. */
   ready(): Promise<void>;
   /**
    * In pixels of the screen. To be called before the first `draw`. Of each side of it, `share` is drawn (default 1): the rest is told

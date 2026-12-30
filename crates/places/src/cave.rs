@@ -362,6 +362,123 @@ fn breaks(p: Vec3, seed: u32) -> (f32, f32) {
     }
     (face, d2.sqrt() - d1.sqrt())
 }
+/// Gradient noise in space, from about −1 to 1, patterns a metre wide: the
+/// same construction the world's terrain relief is made of
+/// (`this_3d_world::terrain_relief`, there in two dimensions because a height
+/// field cannot close over a cave), carried into three. Value noise, which
+/// this rock used before, has no crests: its bumps are round at every size,
+/// and a wall of it reads as wax however many octaves are summed. Gradient
+/// noise crosses zero with a slope, so folding it makes the sharp crests and
+/// gullies the terrain recipe calls `ridge`.
+fn gradient_noise(p: Vec3, seed: u32) -> f32 {
+    let i = p.floor();
+    let t = p - i;
+    let f = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let corner = |a: i32, b: i32, d: i32| {
+        let (x, y, z) = (i.x as i32 + a, i.y as i32 + b, i.z as i32 + d);
+        // A unit-ish gradient from the hash, as the terrain kernel draws its
+        // two-dimensional ones: no table, the same bits everywhere.
+        let g = Vec3::new(
+            hash(x, y, z, seed) * 2.0 - 1.0,
+            hash(x, y, z, seed ^ 0x51) * 2.0 - 1.0,
+            hash(x, y, z, seed ^ 0xA7) * 2.0 - 1.0,
+        )
+        .normalize_or(Vec3::X);
+        g.dot(t - Vec3::new(a as f32, b as f32, d as f32))
+    };
+    let line = |b: i32, d: i32| {
+        let (u, v) = (corner(0, b, d), corner(1, b, d));
+        u + (v - u) * f.x
+    };
+    let plan = |d: i32| {
+        let (u, v) = (line(0, d), line(1, d));
+        u + (v - u) * f.y
+    };
+    let (u, v) = (plan(0), plan(1));
+    ((u + (v - u) * f.z) * 1.9).clamp(-1.0, 1.0)
+}
+/// How far rock draws back at every size at once, from about 0 to 1: the
+/// world's relief recipe at cave scale. The recipe the terrain is defined by
+/// (`ReliefRecipe`) is read at the sizes a cave has: octaves at lacunarity 2
+/// with gain `2^-H`, H = 0.75, the Hurst exponent of natural fracture and
+/// dissolution surfaces; every octave folded toward its crests (`ridge`);
+/// the sum terraced into beds (`terrace_step`, flat tread then riser, as
+/// strata weather); and a cliff mask (`cliff_height`) that lifts whole
+/// faces. The cascade stops where the mesh stops seeing (wavelength under
+/// twice its pitch would only alias), so the number of octaves is read off
+/// the mesh, not chosen. Vertically the pattern is stretched: water runs
+/// down, and dissolution flutes follow it.
+fn cascade(q: Vec3, seed: u32, mesh: f32) -> f32 {
+    const H: f32 = 0.75;
+    const RIDGE: f32 = 0.5;
+    // (Slantwise, so that no octave follows an axis; down is stretched.)
+    let turn = |p: Vec3| Vec3::new(p.x * 0.83 + p.z * 0.55, p.y * 0.55, p.z * 0.83 - p.x * 0.55);
+    let (mut sum, mut weight, mut f) = (0.0f32, 1.0f32, 0.3f32);
+    while 1.0 / f >= 2.0 * mesh {
+        // (Not normalised by the number of octaves: a finer mesh must add
+        // roughness at its size, not dilute the sizes already there. Each
+        // octave carries its own seed and offset, as the terrain kernel's
+        // do, so octaves never share their zeros.)
+        let n = gradient_noise(
+            turn(q) * f + Vec3::splat(weight * 17.31),
+            seed ^ (f * 64.0) as u32,
+        );
+        let folded = 1.0 - n.abs();
+        let ridged = 2.0 * folded * folded - 1.0;
+        sum += weight * (n + RIDGE * (ridged - n));
+        f *= 2.0;
+        weight *= 2f32.powf(-H);
+    }
+    let mut height = (0.5 + 0.27 * sum).clamp(0.0, 1.0);
+    // Beds: the recipe's terraces, at the step strata weather to here. Flat
+    // tread over three quarters of a step, then the riser.
+    const STEP: f32 = 0.16;
+    const STRENGTH: f32 = 0.18;
+    let steps = height / STEP;
+    let whole = steps.floor();
+    let t = steps - whole;
+    let riser = smoothstep(0.75, 1.0, t);
+    height = STEP * (whole + t + STRENGTH * (riser - t));
+    // Faces: the recipe's cliff mask, a broad field that lifts whole
+    // stretches of wall out of the sum, sharp as `cliff_sharpness` says.
+    let mask = gradient_noise(turn(q) * 0.16, seed ^ 0xC11F);
+    height += 0.06 * smoothstep(-0.08, 0.08, mask);
+    height.clamp(0.0, 1.0)
+}
+/// The floor's own relief, sampled from the world's terrain recipe itself:
+/// a height field is exactly what a floor and a lake bed are, so there the
+/// cave does not imitate the recipe, it calls it. Wavelength, terraces and
+/// cliffs at cave scale; from 0 to 1 over the recipe's own bounds.
+fn ground_relief(seed: u32) -> this_3d_world::terrain_relief::Relief {
+    use this_3d_world::terrain_relief::{Relief, ReliefRecipe};
+    Relief::new(ReliefRecipe {
+        seed: u64::from(seed) ^ 0xCA7E,
+        base: 0.0,
+        amplitude: 1.0,
+        wavelength: 3.5,
+        octaves: 10,
+        lacunarity: 2.0,
+        gain: 2f64.powf(-0.75),
+        ridge: 0.65,
+        terrace_step: 0.22,
+        terrace_strength: 0.7,
+        cliff_height: 0.35,
+        cliff_wavelength: 9.0,
+        cliff_sharpness: 0.85,
+    })
+    .expect("the cave ground recipe is inside the world's ranges")
+}
+/// Dissolution cups: broad hollows parted by sharp crests, as scallops are on a
+/// limestone wall (centimetres to metres, steeper down-current). From about 0 at
+/// a crest to 1 in a cup; the square root makes the crest a singularity, which
+/// is what a receding interface does to its humps.
+fn cups(q: Vec3, seed: u32) -> f32 {
+    let n = noise(
+        Vec3::new(q.x * 0.9 + q.z * 0.44, q.y * 0.5, q.z * 0.9 - q.x * 0.44) * 2.3,
+        seed,
+    );
+    n.abs().sqrt()
+}
 /// The smaller of two numbers, the angle between them rounded over `k`.
 fn rounded(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
@@ -390,6 +507,10 @@ pub struct Rock {
     /// The axis of the shaft of daylight.
     pub shaft: Option<[f32; 2]>,
     survey: Option<Survey>,
+    /// The world's terrain recipe at cave scale, for the floor and the bed.
+    ground: this_3d_world::terrain_relief::Relief,
+    /// Pitch of the dressed rock, shared with the probes that place objects on it.
+    pub(crate) fine_mesh: f32,
 }
 
 impl Rock {
@@ -460,6 +581,13 @@ impl Rock {
             .relief
             .as_ref()
             .map(|f| Survey::new(&g, f, (x0, z0), (l, p)));
+        let ground = ground_relief(g.seed);
+        let open = g.plan.iter().flatten().filter(|o| **o).count();
+        let fine_mesh = if open as f32 * g.cell * g.cell < 3000.0 {
+            0.10
+        } else {
+            0.16
+        };
         let mut r = Rock {
             cave: g,
             x0,
@@ -470,6 +598,8 @@ impl Rock {
             columns: Vec::new(),
             shaft: None,
             survey,
+            ground,
+            fine_mesh,
         };
         r.build();
         r
@@ -594,12 +724,17 @@ impl Rock {
     }
     /// The surface of the lake above this point, if there is one.
     pub fn water(&self, x: f32, z: f32) -> Option<f32> {
+        self.lake_near(x, z, self.bottom(x, z), 0.0)
+    }
+
+    // A positive margin includes the dry side of the bank for blending
+    // the visual relief only. It never extends the water itself.
+    fn lake_near(&self, x: f32, z: f32, floor: f32, margin: f32) -> Option<f32> {
         let c = self.cave.corner();
         let (i, j) = (
             ((x - c[0]) / self.cave.cell).floor() as isize,
             ((z - c[1]) / self.cave.cell).floor() as isize,
         );
-        let s = self.bottom(x, z);
         // (The shore wavers: the neighbouring cells are read too.)
         [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
             .iter()
@@ -610,7 +745,8 @@ impl Rock {
                         high: h,
                         lake: true,
                         ..
-                    } => Some(h - LAKE.1).filter(|y| s < *y && s > *y - LAKE.0 - 0.1),
+                    } => Some(h - LAKE.1)
+                        .filter(|y| floor < *y + margin && floor > *y - LAKE.0 - 0.1),
                     _ => None,
                 },
             )
@@ -716,9 +852,11 @@ impl Rock {
             }
         }
         // Bumps, edges, and beds that are nearly flat: the rock was laid in layers.
-        let bumps = 0.62 * noise(q * Vec3::new(0.3, 0.36, 0.3), g ^ 0x11)
-            + 0.26 * noise(q * 0.85, g ^ 0x12);
-        let edges = 0.5 - noise(q * Vec3::new(0.55, 0.4, 0.55), g ^ 0x13).abs();
+        // Gradient noise, as the world's relief is made: value noise here
+        // made every shoulder round, at the largest size as at the smallest.
+        let bumps = 0.62 * gradient_noise(q * Vec3::new(0.3, 0.36, 0.3), g ^ 0x11)
+            + 0.26 * gradient_noise(q * 0.85, g ^ 0x12);
+        let edges = 0.5 - gradient_noise(q * Vec3::new(0.55, 0.4, 0.55), g ^ 0x13).abs();
         let layer = q.y * 0.9 + 0.8 * noise(q * Vec3::new(0.12, 0.0, 0.12), g ^ 0x14);
         let bed = {
             let t = layer - layer.floor();
@@ -815,13 +953,16 @@ impl Rock {
     }
     /// The same rock, seen from near: edges and hollows of a few centimetres, always behind what is bumped into.
     pub fn fine(&self, q: Vec3) -> f32 {
+        self.fine_with_pitch(q, self.fine_mesh)
+    }
+    fn fine_with_pitch(&self, q: Vec3, mesh: f32) -> f32 {
         let here = self.here(q.x, q.z);
         if here.d < -2.0 {
             return here.d;
         }
-        self.fine_at(q, self.clearance_here(q, &here), &here)
+        self.fine_at(q, self.clearance_here(q, &here), &here, mesh)
     }
-    fn fine_at(&self, q: Vec3, v: f32, here: &Here) -> f32 {
+    fn fine_at(&self, q: Vec3, v: f32, here: &Here, mesh: f32) -> f32 {
         if v.abs() > 1.2 {
             return v;
         }
@@ -834,9 +975,18 @@ impl Rock {
                 ((q.x - c[0]) * (q.x - c[0]) + (q.z - c[1]) * (q.z - c[1])).sqrt() / (c[2] * 2.1)
             })
             .fold(3.0, f32::min);
-        let high =
-            smoothstep(0.02, 0.5, q.y - here.floor).max(smoothstep(0.28, 0.5, 1.0 - here.straight))
-                * (0.12 + 0.88 * smoothstep(1.05, 1.5, flowed));
+        // On the bank, fade all dry relief down to the physical shoreline.
+        // Leave the first 25 cm of air clear for the mesh samples, then
+        // restore the wall detail. The bed has its own depth mask below.
+        let lake = self.lake_near(q.x, q.z, here.floor, LAKE.1);
+        let dry = lake.map_or(1.0, |y| {
+            smoothstep(0.0, LAKE.1, here.floor - y).max(smoothstep(0.25, 0.5, q.y - y))
+        });
+        let high = smoothstep(0.02, 0.5, q.y - here.floor)
+            .max(smoothstep(0.28, 0.5, 1.0 - here.straight))
+            .max(0.35)
+            * dry
+            * (0.12 + 0.88 * smoothstep(1.05, 1.5, flowed));
         // (A bridge is thin: the rock hardly draws back there, or it would have holes.)
         let bridge = self
             .survey
@@ -873,18 +1023,61 @@ impl Rock {
             ) * 2.1,
             g ^ 0x24,
         );
-        v + high
-            * (0.2 * (0.5 + face * (0.35 + 0.65 * smoothstep(0.0, 0.15, crack)))
-                + 0.075 * (0.5 + small)
-                + 0.012 * (1.0 - smoothstep(0.0, 0.3, crack))
-                + 0.05 * (1.0 + noise(q * 2.1, g ^ 0x22)))
-            + 0.012 * (1.0 + noise(q * 1.3, g ^ 0x23))
+        // (Fractures again, a size down: blocks within blocks.)
+        let (finer, fine_crack) = breaks(q0 * Vec3::new(2.6, 3.4, 2.6), g ^ 0x2D);
+        // Beds do not melt into one another: each keeps a ledge where the
+        // softer layer under it was taken away, a step of a few centimetres
+        // that runs, wavers and breaks off. Without the step the strata are
+        // only a tint on a smooth wall.
+        let layer = q.y * 2.6
+            + 0.9 * noise(q * Vec3::new(0.16, 0.0, 0.16), g ^ 0x30)
+            + 0.25 * noise(q * Vec3::new(0.7, 0.0, 0.7), g ^ 0x31);
+        let bed = layer - layer.floor();
+        let ledge = 0.045 * smoothstep(0.62, 0.86, bed) + 0.03 * (1.0 - smoothstep(0.0, 0.16, bed));
+        // A fracture is a groove, not a change of tint: water has widened
+        // the crack itself, at two sizes.
+        let groove = 0.035 * (-crack / 0.045).exp() + 0.02 * (-fine_crack / 0.03).exp();
+        // The floor and the lake bed take the world's terrain relief itself,
+        // sampled where they lie: terraces, ridges and cliff faces at cave
+        // scale, not a flat landing with noise on it. It only ever draws
+        // the rock back, so footing is untouched; under the lake it fades
+        // in with depth, so the shoreline the sheet was laid on does not
+        // move, and the bed deepens into the relief the water defined.
+        let (lo, hi) = self.ground.bounds();
+        let ground = ((self.ground.sample(f64::from(q.x), f64::from(q.z)) - lo) / (hi - lo)) as f32;
+        let upright = smoothstep(0.5, 0.85, here.straight);
+        let floor_w = upright * (1.0 - smoothstep(0.02, 0.6, q.y - here.floor));
+        // Cap the sample depth at the physical bed. A sample just below
+        // dry ground must not bring the underwater displacement ashore.
+        let bed_w = lake.map_or(0.0, |y| {
+            upright * smoothstep(0.0, 0.5, y - q.y.max(here.floor))
+        });
+        v + ground * (0.34 * floor_w * dry + 0.4 * bed_w)
+            + high
+                * (0.16 * (0.5 + face * (0.35 + 0.65 * smoothstep(0.0, 0.15, crack)))
+                + 0.06 * (0.5 + small)
+                + 0.035 * (0.5 + finer * (0.35 + 0.65 * smoothstep(0.0, 0.12, fine_crack)))
+                + groove
+                + ledge
+                // (Every size at once, down to what the mesh can carry, and the
+                // cups dissolution leaves, at two sizes: this is the part that
+                // was missing, and the walls read as wax without it.)
+                + 0.3 * cascade(q, g ^ 0x2E, mesh)
+                + 0.12 * cups(q, g ^ 0x2F)
+                + 0.05 * cups(q * 2.7, g ^ 0x32)
+                + 0.03 * (1.0 + noise(q * 2.1, g ^ 0x22)))
+            + dry * 0.012 * (1.0 + noise(q * 1.3, g ^ 0x23))
     }
     /// Where the open is: the normal of the rock. `fine`: of the one that is seen from near.
     pub fn normal(&self, q: Vec3, e: f32, fine: bool) -> Vec3 {
+        self.normal_at(q, e, fine, self.fine_mesh)
+    }
+    // The difference step and the pitch that selects the field's octaves
+    // are distinct. A custom shell must use its own pitch for both sides.
+    fn normal_at(&self, q: Vec3, e: f32, fine: bool, mesh: f32) -> Vec3 {
         let v = |d: Vec3| {
             if fine {
-                self.fine(q + d) - self.fine(q - d)
+                self.fine_with_pitch(q + d, mesh) - self.fine_with_pitch(q - d, mesh)
             } else {
                 self.clearance(q + d) - self.clearance(q - d)
             }
@@ -963,7 +1156,11 @@ impl Rock {
                     let q = place(i, k, j);
                     if q.y < roof && q.y > here.floor - 1.5 {
                         let r = self.clearance_here(q, &here);
-                        v[rg(i, k, j)] = if fine { self.fine_at(q, r, &here) } else { r };
+                        v[rg(i, k, j)] = if fine {
+                            self.fine_at(q, r, &here, mesh)
+                        } else {
+                            r
+                        };
                     }
                 }
             }
@@ -1074,7 +1271,7 @@ impl Rock {
         m.normals = m
             .places
             .iter()
-            .map(|p| self.normal(*p, if fine { 0.45 * mesh } else { 0.5 * mesh }, fine))
+            .map(|p| self.normal_at(*p, if fine { 0.3 * mesh } else { 0.5 * mesh }, fine, mesh))
             .collect();
         m.compact()
     }
@@ -1554,6 +1751,70 @@ mod tests {
         Cave::read(&json!({"id": "g", "rows": RELIEF_PLAN, "levels": RELIEF_LEVELS, "step": step, "seed": seed})).unwrap()
     }
 
+    #[test]
+    fn shell_normals_follow_the_field_at_the_meshed_pitch() {
+        let cave = Cave::read(&json!({"id":"g", "seed":6, "shaft":false,
+            "rows":["#####","#...#","#...#","#...#","#####"]}))
+        .unwrap();
+        let rock = Rock::new(&cave);
+        // A strip straddling the west wall, including the floor and vault.
+        for mesh in [0.10, 0.13, 0.16] {
+            let shell = rock.surface(mesh, [-7.0, -0.5, -4.5, 0.5], true);
+            assert!(shell.places.len() > 50);
+            let sample = |p: Vec3| {
+                let here = rock.here(p.x, p.z);
+                rock.fine_at(p, rock.clearance(p), &here, mesh)
+            };
+            for (&p, &n) in shell.places.iter().zip(&shell.normals) {
+                if mesh == rock.fine_mesh {
+                    assert_eq!(rock.fine(p), sample(p));
+                    assert_eq!(rock.normal(p, 0.3 * mesh, true), n);
+                }
+                let slope = |axis: Vec3| {
+                    let d = axis * (0.3 * mesh);
+                    sample(p + d) - sample(p - d)
+                };
+                let expected =
+                    Vec3::new(slope(Vec3::X), slope(Vec3::Y), slope(Vec3::Z)).normalize_or(Vec3::Y);
+                assert!(
+                    n.distance(expected) < 1e-5,
+                    "pitch {mesh}, {p}: {n} vs {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_near_rock_keeps_the_shoreline_but_models_the_lake_bed() {
+        let r = Rock::new(&in_relief(1, 2.0));
+        let [x, z] = r.cave.middle(6, 2);
+        // Probe the same bank at every mesh pitch. The rock must match
+        // the physical field at water level, even on a sloping bank.
+        for mesh in [0.10, 0.13, 0.16] {
+            let (mut bed, mut shore, mut dry) = (0, 0, 0);
+            for i in -80..=80 {
+                let x = x + r.cave.cell * i as f32 / 40.0;
+                let here = r.here(x, z);
+                let displacement = |y| {
+                    let q = Vec3::new(x, y, z);
+                    let v = r.clearance(q);
+                    r.fine_at(q, v, &here, mesh) - v
+                };
+                if let Some(y) = r.water(x, z) {
+                    assert_eq!(displacement(y), 0.0, "x={x}, pitch {mesh}");
+                    if y - here.floor < 0.1 {
+                        shore += 1;
+                    } else if displacement(here.floor) > 0.01 {
+                        bed += 1;
+                    }
+                } else if displacement(here.floor) > 0.01 {
+                    dry += 1;
+                }
+            }
+            assert!(bed > 0 && shore > 0 && dry > 0, "{bed} {shore} {dry}");
+        }
+    }
+
     /// On many seeds: the rock lets through all that the relief calls sure, and nothing of what it calls impossible.
     #[test]
     fn the_rock_follows_its_relief() {
@@ -1807,5 +2068,86 @@ mod tests {
                 .triangles
                 .len();
         assert_eq!(two, whole.triangles.len());
+    }
+
+    /// The rock keeps its roughness at every size: the mean square step over a
+    /// lag grows as the lag to the 2H, H near 0.75, from a hand's breadth to
+    /// metres — it does not flatten out at the small end, which is what made
+    /// the walls read as wax. And a finer mesh is told more octaves, not the
+    /// same ones louder.
+    #[test]
+    fn the_rock_is_rough_at_every_size() {
+        let step = |lag: f32, mesh: f32| {
+            let (mut sum, mut n) = (0.0f64, 0);
+            for k in 0..4000 {
+                let q = Vec3::new(
+                    (k % 64) as f32 * 0.37,
+                    (k / 64 % 8) as f32 * 0.53,
+                    (k / 512) as f32 * 0.71,
+                );
+                let d = f64::from(
+                    cascade(q + Vec3::new(lag, lag * 0.3, lag * 0.6), 7, mesh)
+                        - cascade(q, 7, mesh),
+                );
+                sum += d * d;
+                n += 1;
+            }
+            (sum / f64::from(n)).sqrt()
+        };
+        let lags = [0.1f32, 0.2, 0.4, 0.8, 1.6];
+        let steps: Vec<f64> = lags.iter().map(|l| step(*l, 0.05)).collect();
+        // (The slope of log step against log lag is H.)
+        let h = (steps[4] / steps[0]).ln() / (lags[4] / lags[0]).ln() as f64;
+        assert!(
+            (0.45..=1.05).contains(&h),
+            "H = {h:.2}, steps {steps:.4?} over lags {lags:?}"
+        );
+        assert!(
+            steps.windows(2).all(|w| w[1] > w[0]),
+            "roughness must grow with lag: {steps:.4?}"
+        );
+        // (At a coarse mesh the small octaves are left out, so a short lag
+        // moves less; at a fine mesh they are there.)
+        assert!(
+            step(0.1, 0.05) > 1.3 * step(0.1, 0.3),
+            "fine {} against coarse {}",
+            step(0.1, 0.05),
+            step(0.1, 0.3)
+        );
+    }
+
+    /// The floor is the world's terrain relief, and the lake its swell: the
+    /// cave calls the same producers the world is defined by, at cave
+    /// scale, instead of keeping a relief of its own beside them.
+    #[test]
+    fn the_ground_and_the_lake_are_the_worlds() {
+        let ground = ground_relief(6);
+        let (lo, hi) = ground.bounds();
+        let mut seen = [f64::INFINITY, f64::NEG_INFINITY];
+        for k in 0..2000 {
+            let h = ground.sample((k % 50) as f64 * 0.37, (k / 50) as f64 * 0.41);
+            assert!((lo..=hi).contains(&h), "{h} outside {lo}..{hi}");
+            seen[0] = seen[0].min(h);
+            seen[1] = seen[1].max(h);
+        }
+        // Terraces, ridges and cliffs at this scale move the floor by a
+        // good part of the recipe's span, not by a tint.
+        assert!(
+            seen[1] - seen[0] > 0.4 * (hi - lo),
+            "{seen:?} of {lo}..{hi}"
+        );
+        // The swell at lake scale: a spectrum, so slopes at every size the
+        // sheet is told at, and a surface that stays near its level.
+        let sea = this_3d::swell::Swell::new(6.0, 0.42, 0.95, 6).unwrap();
+        let (mut slope, mut rise) = (0.0f64, 0.0f64);
+        for k in 0..2000 {
+            let s = sea
+                .sample((k % 50) as f64 * 0.23, (k / 50) as f64 * 0.29, 0.0)
+                .unwrap();
+            slope += (s.normal[0] * s.normal[0] + s.normal[2] * s.normal[2]).sqrt();
+            rise = rise.max(s.position[1].abs());
+        }
+        assert!(slope / 2000.0 > 0.01, "mean slope {}", slope / 2000.0);
+        assert!(0.25 * rise < 0.1, "the lake rises {} m", 0.25 * rise);
     }
 }

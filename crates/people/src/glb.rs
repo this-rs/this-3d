@@ -1,8 +1,9 @@
 //! A person in a file: a GLB that any engine opens — the skin and its pictures, the mouth, the eyes, an expression per morph target, what it plays as animations —, and
 //! what an engine that knows it can do more with, under `extras.this`: hair as points with a direction, what an eye sees, what a mouth is made of.
 
-use crate::frame;
+use crate::frame::{self, Follows};
 use crate::hair::Strand;
+use crate::live::{WAY, linked};
 use crate::locks::{Long, NODES};
 use crate::neck;
 use crate::person::{Mesh, Moved, Person};
@@ -122,6 +123,77 @@ impl File {
         }
         p
     }
+    /// The two skins of a head with, among their expressions, where each way their body can go takes them: what the points of the body that they go with do not already say.
+    fn becoming(p: &Person, skins: [&Mesh; 2], links: &[Vec<[u16; 4]>; 2]) -> [Mesh; 2] {
+        let mut out = skins.map(Clone::clone);
+        let Some(b) = &p.body else { return out };
+        // (Seen as one surface: they meet along a line that no light should show.)
+        let places: Vec<Vec3> = skins
+            .iter()
+            .flat_map(|m| m.places.iter().copied())
+            .collect();
+        let first = skins[0].places.len() as u32;
+        let mut indices = skins[0].indices.clone();
+        indices.extend(skins[1].indices.iter().map(|i| i + first));
+        let was = crate::attire::welded(&places, &places, &indices);
+        for (k, by) in p.became.iter().enumerate() {
+            let one: Vec<f32> = (0..p.became.len())
+                .map(|j| f32::from(u8::from(j == k)))
+                .collect();
+            let body = b.live.moved(&[], &one);
+            let now: Vec<Vec3> = places
+                .iter()
+                .zip(by.iter().flatten())
+                .map(|(q, d)| *q + *d)
+                .collect();
+            let is = crate::attire::welded(&now, &places, &indices);
+            let mut at = 0;
+            for (m, links) in out.iter_mut().zip(links) {
+                let mut s = Moved::default();
+                for (i, l) in links.iter().enumerate() {
+                    let [x, y, z, a, b, c] = linked(*l, &body);
+                    let (d, n) = (
+                        now[at] - places[at] - Vec3::new(x, y, z),
+                        is[at] - was[at] - Vec3::new(a, b, c),
+                    );
+                    at += 1;
+                    if d.length() > 6e-5 || n.length() > 0.01 {
+                        s.at.push(i as u32);
+                        s.places.push(d);
+                        s.normals.push(n);
+                    }
+                }
+                m.shapes.push(s);
+            }
+        }
+        out
+    }
+    /// Which points of its body each of its own goes with (`live::link`).
+    fn links(b: &crate::attire::Dressed, what: (&[Vec3], &[Follows]), most: f32) -> Vec<[u16; 4]> {
+        let on: Vec<Vec3> = b.live.places.iter().map(|q| Vec3::from(*q)).collect();
+        crate::flesh::links(&on, &b.live.triangles, &b.bears, what, most)
+    }
+    fn lives(&mut self, p: &mut Value, l: &[[u16; 4]]) {
+        let bytes = l.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+        p["attributes"]["_LIVE"] = json!(self.read(bytes, 5123, l.len(), "VEC4"));
+    }
+    /// The same, with the eight expressions of a scene, told for every vertex, in reals.
+    fn grouped(&mut self, m: &Mesh, names: &[String], material: usize, to: [u8; 3]) -> Value {
+        let mut bare = m.clone();
+        bare.shapes = Vec::new();
+        let mut p = self.mesh(&bare, material, to);
+        let targets: Vec<Value> = crate::stage::grouped(m, names)
+            .iter()
+            .map(|d| json!({"POSITION": self.places(d)}))
+            .collect();
+        p["targets"] = json!(targets);
+        p
+    }
+    fn ribbons(&mut self, r: &crate::stage::Ribbons, material: usize) -> Value {
+        let a = json!({"POSITION": self.places(&r.places), "NORMAL": self.vectors(&r.normals), "TEXCOORD_0": self.read(numbers(r.uv.iter().flat_map(|u| u.to_array())), 5126, r.uv.len(), "VEC2"),
+            "COLOR_0": self.colours(r.colours.iter().map(|c| Vec3::new(c[0], c[1], c[2])), r.colours.len())});
+        json!({"attributes": a, "indices": self.indices(&r.indices, r.places.len()), "material": material})
+    }
     /// The joints that each point follows, and how much. (In bytes, whose sum stays 255: the first one takes what rounding left.)
     fn follow(&mut self, p: &mut Value, follows: &[([u8; 4], [f32; 4])]) {
         let (mut bones, mut much) = (
@@ -227,6 +299,29 @@ impl File {
             vec![points, lines]
         }
     }
+    /// Hairs, one by one: see `stage::Hairs`.
+    fn hairs(&mut self, h: &crate::stage::Hairs) -> Value {
+        let nodes = self.read(
+            h.nodes
+                .iter()
+                .flatten()
+                .flat_map(|x| x.to_le_bytes())
+                .collect(),
+            5123,
+            h.nodes.len(),
+            "VEC4",
+        );
+        let colours = self.read(
+            h.colours.iter().flatten().copied().collect(),
+            5121,
+            h.colours.len(),
+            "VEC4",
+        );
+        for i in [nodes, colours] {
+            self.reads[i]["normalized"] = json!(true);
+        }
+        json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
+    }
     /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
         let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes).collect();
@@ -237,10 +332,11 @@ impl File {
                     (0..NODES)
                         .flat_map(move |k| {
                             let t = k as f32 / (NODES - 1) as f32;
+                            let c = l.at(t);
                             [
-                                l.colour.x.sqrt(),
-                                l.colour.y.sqrt(),
-                                l.colour.z.sqrt(),
+                                c.x.sqrt(),
+                                c.y.sqrt(),
+                                c.z.sqrt(),
                                 l.wide * (1.0 - 0.55 * t.powi(3)) / 0.0004,
                             ]
                         })
@@ -304,6 +400,9 @@ fn raised(p: &Person) -> std::borrow::Cow<'_, Person> {
     if let Some(b) = &mut p.body {
         lift(&mut b.skin.0.places);
         lift(&mut b.joints);
+        for q in &mut b.live.places {
+            q[1] += up.y;
+        }
         for w in &mut b.worn {
             lift(&mut w.mesh.places);
         }
@@ -349,36 +448,114 @@ fn idle(times: &[f32]) -> Vec<(usize, Vec<glam::Quat>)> {
     ]
 }
 
+/// What a file is for: to be looked at closely, with all that an engine that knows it can do with it; or to stand in a scene (`stage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Portrait,
+    /// One that a scene is about: the eye comes near it.
+    Lead,
+    Scene,
+}
+
 /// Writes it. `plays`: what it can play, by name.
 pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
-    let jpeg = |i: &RgbImage, q: u8| -> Result<Vec<u8>, String> {
+    write_as(p, plays, Form::Portrait)
+}
+
+/// Writes it for this use.
+pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8>, String> {
+    let stage = form != Form::Portrait;
+    // (Few points, and each as it is; or many, and none of them alone.)
+    let small = form == Form::Scene;
+    let picture = |i: &RgbImage, q: u8| -> Result<Vec<u8>, String> {
         let mut s = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut s, q)
-            .encode_image(i)
-            .map_err(|e| e.to_string())?;
+        if small {
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            i.write_with_encoder(PngEncoder::new_with_quality(
+                &mut s,
+                CompressionType::Best,
+                FilterType::Adaptive,
+            ))
+        } else {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut s, q).encode_image(i)
+        }
+        .map_err(|e| e.to_string())?;
         Ok(s)
     };
+    let mime = if small { "image/png" } else { "image/jpeg" };
     let mut f = File::default();
     // (Whoever has a body stands on the ground; a head alone is where it was made.)
     let p = &raised(p);
+    let low = stage.then(|| crate::stage::lighter(p, form)).transpose()?;
+    let p = low.as_ref().map_or(&**p, |l| &l.0);
     let to = if p.body.is_some() {
         [frame::NECK as u8 - 1, frame::NECK as u8, frame::HEAD as u8]
     } else {
         [0, 1, 2]
     };
-    let mut primitives = vec![
-        f.mesh(&p.skins[0].0, 0, to),
-        f.mesh(&p.skins[1].0, 1, to),
-        f.mesh(&p.mouth, 2, to),
-    ];
-    for (k, (_, _, s)) in p.skins.iter().enumerate() {
-        if !s.is_empty() {
-            primitives.extend(f.hair(s, 3, k));
-        }
+    // (The skin of a head goes on over a neck and the top of a chest: it moves there as they do.)
+    let own = [&p.skins[0].0, &p.skins[1].0];
+    let links = p.body.as_ref().filter(|_| !stage).map(|b| {
+        own.map(|m| {
+            let follows: Vec<Follows> = m
+                .follows
+                .iter()
+                .map(|[chest, neck, head]| {
+                    Follows::of(vec![(to[2], *head), (to[1], *neck), (to[0], *chest)])
+                })
+                .collect();
+            // (No further up than a jaw: a cheek does not go with a shoulder.)
+            File::links(b, (&m.places, &follows), 0.03)
+        })
+    });
+    let grown = links.as_ref().map(|l| {
+        let mut mouth = p.mouth.clone();
+        mouth
+            .shapes
+            .extend(p.became.iter().map(|_| Moved::default()));
+        let [face, scalp] = File::becoming(p, own, l);
+        [face, scalp, mouth]
+    });
+    let skins = grown
+        .as_ref()
+        .map_or([own[0], own[1], &p.mouth], |g| [&g[0], &g[1], &g[2]]);
+    let mut primitives: Vec<Value> = [(skins[0], 0), (skins[1], 1), (skins[2], 2)]
+        .map(|(m, material)| {
+            if stage {
+                f.grouped(m, &p.names, material, to)
+            } else {
+                f.mesh(m, material, to)
+            }
+        })
+        .into();
+    for (v, l) in primitives.iter_mut().zip(links.iter().flatten()) {
+        f.lives(v, l);
     }
-    for (k, l) in p.locks.iter().enumerate() {
-        if !l.is_empty() {
-            primitives.extend(f.locks(l, 3, k));
+    // (Lashes go with the lids: they are among the skins, and have their expressions.)
+    if let Some((_, lashes)) = &low {
+        primitives.push(f.grouped(lashes, &p.names, 3, to));
+    }
+    // Hair as data, among the skins, for an engine that knows it; and, apart, rigid on the head, as any reader draws it.
+    let mut hair = Vec::new();
+    if stage {
+        let r = crate::stage::ribbons(p);
+        if !r.indices.is_empty() {
+            hair.push(f.ribbons(&r, 3));
+        }
+    } else {
+        for (k, (_, _, s)) in p.skins.iter().enumerate() {
+            if !s.is_empty() {
+                let mut v = f.hair(s, 3, k);
+                hair.extend(v.drain(1..));
+                primitives.extend(v);
+            }
+        }
+        for (k, l) in p.locks.iter().enumerate() {
+            if !l.is_empty() {
+                let [points, lines] = f.locks(l, 3, k);
+                primitives.push(points);
+                hair.push(lines);
+            }
         }
     }
     // The person, its eyes, then its joints, each in the frame of the one that bears it; the eyes are in the head.
@@ -404,28 +581,71 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         .flat_map(|j| glam::Mat4::from_translation(-j.2).to_cols_array())
         .collect();
     let unbound = f.read(numbers(unbound.into_iter()), 5126, bones.len(), "MAT4");
+    // (After its expressions, the ways its body can go: no play goes any of them.)
+    let ways: Vec<String> = links
+        .iter()
+        .flat_map(|_| p.body.iter().flat_map(|b| &b.live.ways))
+        .map(|w| format!("{WAY}{}", w.name))
+        .collect();
+    let names: Vec<&str> = if stage {
+        crate::stage::GROUPS.iter().map(|g| g.name).collect()
+    } else {
+        p.names.iter().chain(&ways).map(String::as_str).collect()
+    };
     let mut meshes = vec![
-        json!({"primitives": primitives, "weights": vec![0.0; p.names.len()], "extras": {"targetNames": p.names}}),
+        json!({"primitives": primitives, "weights": vec![0.0; names.len()], "extras": {"targetNames": names}}),
     ];
     for (k, (centre, b)) in p.eyes.iter().enumerate() {
         let places: Vec<Vec3> = b.places.iter().map(|q| *q - *centre).collect();
-        let a = json!({"POSITION": f.places(&places), "NORMAL": f.vectors(&b.normals), "TEXCOORD_0": f.read(numbers(b.plane.iter().flat_map(|u| u.to_array())), 5126, b.plane.len(), "VEC2"),
+        let mut a = json!({"POSITION": f.places(&places), "NORMAL": f.vectors(&b.normals), "TEXCOORD_0": f.read(numbers(b.plane.iter().flat_map(|u| u.to_array())), 5126, b.plane.len(), "VEC2"),
             // (Its colours, for any reader: the white, the iris and the pupil, darkened where the lids are over them.)
-            "COLOR_0": f.colours(b.colours(p.genes.iris).into_iter(), b.places.len()),
-            // (What it sees of the outside, for an engine that draws it live: whereto, then how much.)
-            "_SEEN": f.read(numbers(b.seen.iter().flat_map(|[x, y, z, w]| [x * 0.5 + 0.5, y * 0.5 + 0.5, z * 0.5 + 0.5, *w])), 5126, b.seen.len(), "VEC4")});
+            "COLOR_0": f.colours(b.colours(p.genes.iris).into_iter(), b.places.len())});
+        // (What it sees of the outside, for an engine that draws it live: whereto, then how much.)
+        if !small {
+            a["_SEEN"] = json!(f.read(
+                numbers(b.seen.iter().flat_map(|[x, y, z, w]| [
+                    x * 0.5 + 0.5,
+                    y * 0.5 + 0.5,
+                    z * 0.5 + 0.5,
+                    *w
+                ])),
+                5126,
+                b.seen.len(),
+                "VEC4"
+            ));
+        }
         meshes.push(json!({"primitives": [{"attributes": a, "indices": f.indices(&b.indices, b.places.len()), "material": 4}]}));
         nodes.push(json!({"name": (if k == 0 { "eye_left" } else { "eye_right" }), "mesh": meshes.len() - 1, "translation": (*centre - bones[head].2).to_array()}));
     }
     // What it wears and the skin that shows, on the same joints.
     if let Some(b) = &p.body {
-        let mut primitives = vec![f.worn(&b.skin.0, &b.skin.1, 5)];
-        for (k, w) in b.worn.iter().enumerate() {
-            primitives.push(f.worn(&w.mesh, &w.follows, 6 + k));
+        let mut primitives = Vec::new();
+        for (k, (m, follows)) in [(&b.skin.0, &b.skin.1)]
+            .into_iter()
+            .chain(b.worn.iter().map(|w| (&w.mesh, &w.follows)))
+            .enumerate()
+        {
+            let mut v = f.worn(m, follows, 5 + k);
+            if !stage {
+                let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
+                f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
+            }
+            primitives.push(v);
         }
         meshes.push(json!({"primitives": primitives}));
         nodes.push(json!({"name": "body", "mesh": meshes.len() - 1, "skin": 0}));
     }
+    // (The hair that any reader draws, borne by the head: its node comes after the joints.)
+    let crown = (!hair.is_empty()).then(|| {
+        let mut m = json!({"primitives": hair});
+        if form == Form::Lead {
+            // (And each hair, for one that draws them.)
+            let sets: Vec<Value> = crate::stage::hairs(p).iter().map(|h| f.hairs(h)).collect();
+            m["extras"] = json!({"this": {"meches": sets}});
+        }
+        meshes.push(m);
+        (json!({"name": "hair", "mesh": meshes.len() - 1, "translation": (-bones[head].2).to_array()}), first + bones.len())
+    });
     for (k, (name, by, at)) in bones.iter().enumerate() {
         let mut holds: Vec<usize> = (1..bones.len())
             .filter(|c| bones[*c].1 == k)
@@ -433,6 +653,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
             .collect();
         if k == head {
             holds.extend([1, 2]);
+            holds.extend(crown.as_ref().map(|c| c.1));
         }
         let mut n = json!({"name": name, "translation": (if k == 0 { *at } else { *at - bones[*by].2 }).to_array()});
         if !holds.is_empty() {
@@ -440,6 +661,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         }
         nodes.push(n);
     }
+    nodes.extend(crown.map(|c| c.0));
     let mut animations = Vec::new();
     for (name, play) in plays.iter().filter(|(_, p)| p.times.len() > 1) {
         let t = f.read(
@@ -450,12 +672,17 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         );
         f.reads[t]["min"] = json!([play.times[0]]);
         f.reads[t]["max"] = json!([play.times[play.times.len() - 1]]);
-        let w = f.read(
-            numbers(play.weights.iter().flatten().copied()),
-            5126,
-            play.times.len() * p.names.len(),
-            "SCALAR",
-        );
+        let w = if stage {
+            numbers(crate::stage::parts(&play.weights, &p.names).into_iter())
+        } else {
+            let none = vec![0.0; ways.len()];
+            numbers(
+                play.weights
+                    .iter()
+                    .flat_map(|w| w.iter().chain(&none).copied()),
+            )
+        };
+        let w = f.read(w, 5126, play.times.len() * names.len(), "SCALAR");
         let q = f.read(
             numbers(play.gaze.iter().flat_map(|[side, up]| {
                 glam::Quat::from_euler(glam::EulerRot::YXZ, *side, -*up, 0.0).to_array()
@@ -502,48 +729,75 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
             }
         }
     }
+    // (A skin has a fourth picture, of the light that goes through it, for an engine that knows it.)
+    let per = if stage { 3 } else { 4 };
     let mut images = Vec::new();
-    for (_, m, _) in &p.skins {
+    for m in p
+        .skins
+        .iter()
+        .map(|(_, m, _)| m)
+        .chain(p.body.iter().map(|b| &b.skin.2))
+    {
         for (i, q) in [
             (&m.colour, 92),
             (&m.normal, 92),
             (&m.sheet, 90),
             (&m.flesh, 88),
-        ] {
-            let v = f.put(jpeg(i, q)?);
-            images.push(json!({"bufferView": v, "mimeType": "image/jpeg"}));
+        ]
+        .into_iter()
+        .take(per)
+        {
+            let v = f.put(picture(i, q)?);
+            images.push(json!({"bufferView": v, "mimeType": mime}));
         }
     }
-    if let Some(b) = &p.body {
-        let m = &b.skin.2;
-        for (i, q) in [
-            (&m.colour, 92),
-            (&m.normal, 92),
-            (&m.sheet, 90),
-            (&m.flesh, 88),
-        ] {
-            let v = f.put(jpeg(i, q)?);
-            images.push(json!({"bufferView": v, "mimeType": "image/jpeg"}));
-        }
-        for m in b.worn.iter().filter_map(|w| w.maps.as_ref()) {
-            for (i, q) in [(&m.colour, 90), (&m.normal, 90), (&m.sheet, 88)] {
-                let v = f.put(jpeg(i, q)?);
-                images.push(json!({"bufferView": v, "mimeType": "image/jpeg"}));
-            }
+    for m in p
+        .body
+        .iter()
+        .flat_map(|b| &b.worn)
+        .filter_map(|w| w.maps.as_ref())
+    {
+        for (i, q) in [(&m.colour, 90), (&m.normal, 90), (&m.sheet, 88)] {
+            let v = f.put(picture(i, q)?);
+            images.push(json!({"bufferView": v, "mimeType": mime}));
         }
     }
+    // (The last picture of a scene: its hair.)
+    let locks = if stage {
+        let mut v = Vec::new();
+        crate::stage::sheet()
+            .write_with_encoder(image::codecs::png::PngEncoder::new(&mut v))
+            .map_err(|e| e.to_string())?;
+        let v = f.put(v);
+        images.push(json!({"bufferView": v, "mimeType": "image/png"}));
+        Some(images.len() - 1)
+    } else {
+        None
+    };
+    // (A body that lives: what its flesh does when it moves, `live`.)
+    let living = p
+        .body
+        .as_ref()
+        .filter(|_| !stage)
+        .map(|b| f.put(b.live.write()));
     let g = &p.genes;
-    let skin = |name: &str, k: usize| json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
+    let skin = |name: &str, k: usize| {
+        let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
+        if per == 4 {
+            m["emissiveTexture"] = json!({"index": k + 3});
+        }
+        m
+    };
     let mut materials = vec![
         skin("face", 0),
-        skin("head", 4),
+        skin("head", per),
         json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
-        json!({"name": "hair", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.4}, "extras": {"this": {"fil": true}}}),
+        json!({"name": "hair", "doubleSided": stage, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": if stage { 0.78 } else { 0.4 }}, "extras": {"this": {"fil": !stage}}}),
         json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}}),
     ];
     if let Some(b) = &p.body {
-        materials.push(skin("body", 8));
-        let mut k = 12;
+        materials.push(skin("body", 2 * per));
+        let mut k = 3 * per;
         for w in &b.worn {
             // (`toile`: its weave. What has no picture says the weave of each point in `_KIND`, and how much each sees of the outside in the opacity of its colour.)
             let mut m = json!({"name": w.name, "doubleSided": true, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0}, "extras": {"this": {"toile": w.weave as u8}}});
@@ -560,14 +814,26 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
             materials.push(m);
         }
     }
+    if let Some(k) = locks {
+        materials[3]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": k});
+        materials[3]["alphaMode"] = json!("MASK");
+        materials[3]["alphaCutoff"] = json!(0.4);
+    }
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": "this-3d people", "copyright": "Face shapes: ICT-FaceKit, (c) 2020 USC Institute for Creative Technologies, MIT. Body shapes: Momentum Human Rig, (c) Meta Platforms, Inc., Apache 2.0"},
-        "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],
         "scene": 0, "scenes": [{"nodes": if p.body.is_some() { vec![0, 3, 4] } else { vec![0, 3] }}], "nodes": nodes, "skins": [{"joints": (first..first + bones.len()).collect::<Vec<_>>(), "skeleton": first, "inverseBindMatrices": unbound}], "meshes": meshes, "animations": animations,
         "accessors": f.reads, "images": images, "textures": (0..images.len()).map(|i| json!({"source": i})).collect::<Vec<_>>(),
         "materials": materials,
         "bufferViews": f.views, "buffers": [{"byteLength": f.bin.len()}],
     });
+    // (Only the expressions of the close file are written in whole steps.)
+    if !stage {
+        doc["extensionsUsed"] = json!(["KHR_mesh_quantization"]);
+        doc["extensionsRequired"] = json!(["KHR_mesh_quantization"]);
+    }
+    if let Some(v) = living {
+        doc["extras"] = json!({"this": {"live": v}});
+    }
     if animations.is_empty() {
         doc.as_object_mut().map(|o| o.remove("animations"));
     }

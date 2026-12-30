@@ -874,6 +874,7 @@ dependencies = [
  "sha2",
  "this-3d-clusters",
  "this-3d-optics",
+ "this-3d-people",
  "wgpu",
 ]
 
@@ -887,6 +888,10 @@ dependencies = [
  "sha2",
  "this-3d-cinematic",
 ]
+
+[[package]]
+name = "this-3d-people"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"

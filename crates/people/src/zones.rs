@@ -28,10 +28,10 @@ const LIPS: [Vec2; 14] = [
 const BROW: [(f32, f32, f32); 6] = [
     (243.0, 212.0, 3.0),
     (268.0, 199.0, 11.0),
-    (304.0, 191.0, 17.0),
-    (361.0, 192.0, 22.0),
-    (420.0, 199.0, 25.0),
-    (462.0, 208.0, 22.0),
+    (304.0, 191.0, 16.0),
+    (361.0, 192.0, 20.0),
+    (420.0, 199.0, 20.0),
+    (462.0, 209.0, 15.0),
 ];
 
 fn along(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
@@ -117,7 +117,7 @@ pub fn brow(p: Vec2) -> (f32, Vec2) {
         + Vec2::new(0.0, 1.0) * 0.45 * (-best.2).max(0.0) * (1.0 - stands))
         .normalize_or(best.1);
     (
-        best.0 * lisse(236.0, 262.0, q.x) * lisse(486.0, 458.0, q.x),
+        best.0 * lisse(236.0, 262.0, q.x) * lisse(484.0, 436.0, q.x),
         if left { Vec2::new(-way.x, way.y) } else { way },
     )
 }
@@ -219,10 +219,10 @@ fn read(line: &[(f32, f32)], x: f32) -> f32 {
 pub fn scalp(c: Vec3, gone: f32) -> f32 {
     let a = around(c).to_degrees();
     const LINE: [(f32, f32); 11] = [
-        (0.0, 10.1),
-        (22.0, 10.4),
-        (40.0, 10.2),
-        (52.0, 8.6),
+        (0.0, 9.55),
+        (22.0, 9.75),
+        (40.0, 9.35),
+        (52.0, 7.9),
         (60.0, 6.6),
         (66.0, 3.2),
         (74.0, 1.4),
@@ -233,7 +233,18 @@ pub fn scalp(c: Vec3, gone: f32) -> f32 {
     ];
     let back =
         gone * lisse(58.0, 38.0, a) * (4.6 + 2.0 * (1.0 - ((a - 32.0) / 26.0).powi(2)).max(0.0));
-    let front = lisse(-0.35, 0.75, c.y - read(&LINE, a) - back);
+    // (No line: it comes and goes by a few millimetres, and thins out over a centimetre, into hairs as fine as a child's.)
+    let c5 = c * 0.01;
+    let ragged =
+        0.30 * crate::noise::cloud(c5, 0.011, 31) + 0.16 * crate::noise::cloud(c5, 0.0045, 32);
+    let on = c.y - read(&LINE, a) - back + ragged;
+    let front =
+        0.22 * lisse(-0.75, -0.15, on) * lisse(80.0, 60.0, a) + 0.78 * lisse(-0.30, 0.95, on);
+    let front = if a > 80.0 {
+        lisse(-0.35, 0.75, on)
+    } else {
+        front
+    };
     let crown =
         1.0 - lisse(0.35, 0.9, gone) * lisse(7.5, 3.5, (c - Vec3::new(0.0, 14.0, -2.5)).length());
     front * crown

@@ -96,12 +96,19 @@ fn main() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let none = Rooms::default();
     let room = |name: &str, none: u32| (scene["rooms"][name].as_u64()).map_or(none, |x| x as u32);
+    // Every room a scene may size to what it holds, so that whoever draws on little memory is not held to the defaults of the rest.
     let rooms = Rooms {
+        nodes: room("nodes", none.nodes),
         clusters: room("clusters", none.clusters),
+        visible: room("visible", none.visible),
+        triangles: room("triangles", none.triangles),
+        pages: room("pages", none.pages),
+        moving: room("moving", none.moving),
+        casts: room("casts", none.casts),
+        lamps: room("lamps", none.lamps),
+        borne: room("borne", none.borne),
         near: room("near", none.near),
         leaves: room("leaves", none.leaves),
-        pages: room("pages", none.pages),
-        ..none
     };
     let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
     let size = |name: &str| scene[name].as_u64().expect("a size") as u32;

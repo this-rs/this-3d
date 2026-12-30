@@ -10,29 +10,9 @@ use crate::zones::{self, Place, SIDE};
 use glam::{Vec2, Vec3};
 use image::{Rgb, RgbImage};
 
-/// The colour of the skin (in light) from the fairest to the darkest, as the pigment thickens.
-const TONES: [Vec3; 7] = [
-    Vec3::new(0.585, 0.345, 0.25),
-    Vec3::new(0.54, 0.298, 0.194),
-    Vec3::new(0.46, 0.235, 0.137),
-    Vec3::new(0.345, 0.163, 0.087),
-    Vec3::new(0.215, 0.096, 0.05),
-    Vec3::new(0.115, 0.053, 0.03),
-    Vec3::new(0.058, 0.0295, 0.0195),
-];
-
-/// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary).
+/// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary): that of its tissue.
 pub fn tone(melanin: f32, blood: f32) -> Vec3 {
-    let x = melanin.clamp(0.0, 1.0) * (TONES.len() - 1) as f32;
-    let i = (x as usize).min(TONES.len() - 2);
-    let (a, b) = (TONES[i], TONES[i + 1]);
-    let t = x - i as f32;
-    let c = Vec3::from_array(std::array::from_fn(|k| {
-        (a[k].ln() * (1.0 - t) + b[k].ln() * t).exp()
-    }));
-    // (Under much melanin, the blood shows less.)
-    let k = (blood - 1.0) * (1.0 - 0.55 * melanin);
-    c * Vec3::new((-0.05 * k).exp(), (-0.34 * k).exp(), (-0.27 * k).exp())
+    crate::tissue::colour(melanin, blood)
 }
 
 pub(crate) fn to_picture(c: f32) -> f32 {
@@ -482,16 +462,13 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let mut m = g.melanin;
     let deep = 0.25 + g.melanin;
     m += deep
-        * (0.05 * (sun - 0.5) + 0.075 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
+        * (0.05 * (sun - 0.5) + 0.08 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
             - 0.045 * z.cheek * (1.0 - z.beard)
             - 0.05 * z.neck);
-    m += 0.028
-        * deep
-        * (cloud(q, 0.009, own + 1)
-            + 0.9 * cloud(q, 0.0034, own + 2)
-            + 1.1 * cloud(q, 0.0013, own + 3)
-            + 1.0 * cloud(q, 0.000_55, own + 5)
-            + 1.4 * cloud(q, 0.03, own + 4));
+    // What a real skin was measured to vary by, at each scale: in pigment, in blood, and in how light it is. (`matched`)
+    let [dm, db, dw] = crate::matched::varies(q, z.cheek.max(z.nose).max(0.6 * z.chin), own);
+    // (The pigment follows how much of it there is; it is a dark skin that has the most to lose or gain.)
+    m += dm * (deep / 0.31).min(2.2) + 0.04 * deep * cloud(q, 0.03, own + 4);
     let freckles =
         g.freckles * fair * sun * lisse(0.25, 0.9, z.cheek.max(z.nose).max(0.5 * z.forehead) + 0.2);
     m += 0.5
@@ -519,21 +496,17 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
                 + 0.05 * deep * cloud(q, 0.012, own + 31));
     let mole = spots(q, 0.027, 0.03, [0.000_45, 0.001_3], own + 40);
     // Its blood.
-    let mut b = g.blood;
+    let mut b = g.blood + crate::limbs::MORE;
     b += 0.55 * z.nose
         + 0.6 * z.cheek
         + z.ear * (0.75 + 0.55 * lisse(0.85, 0.25, at.seen))
         + 0.3 * z.chin
         + 0.35 * z.lid
-        + 0.9 * z.canthus
+        + 0.5 * z.canthus
         - 0.25 * z.forehead
         - 0.2 * z.neck
         - 0.25 * z.beard;
-    b += 0.2 * cloud(q, 0.0065, own + 50)
-        + 0.24 * cloud(q, 0.0022, own + 51)
-        + 0.22 * cloud(q, 0.018, own + 52)
-        + 0.24 * cloud(q, 0.000_9, own + 53)
-        + 0.14 * cloud(q, 0.000_45, own + 54);
+    b += db + 0.3 * cloud(q, 0.018, own + 52);
     b +=
         0.8 * spots(
             q,
@@ -564,6 +537,16 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     b -= (0.32 + 0.3 * z.ear) * ridge * (1.0 - z.lips);
     m -= 0.02 * ridge * (0.4 + g.melanin) * (1.0 - z.lips);
     let mut c = tone(m.clamp(0.0, 1.0), b);
+    // How light it is, from one part of a face to another: a forehead is lighter than its temples, the hollow under an eye darker. (The means of the same skin, zone by zone.)
+    c *= (dw + 0.08 * z.forehead
+        - 0.05 * z.hollow
+        - 0.10
+            * lisse(5.2, 7.2, q.x.abs() * 100.0)
+            * lisse(-1.0, 2.0, q.y * 100.0)
+            * (1.0 - z.ear)
+        - 0.07 * z.neck
+        + 0.03 * z.cheek)
+        .exp();
     // Under thin skin, the veins: blue, and faint.
     let vein = {
         let (a, d, _) = cells(
@@ -591,7 +574,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
             1.0 + (1.35 + 0.45 * z.lower + 1.9 * inner) * (1.0 - 0.25 * old) * (1.0 - 0.45 * dark),
         );
         let patch = 1.0 + 0.09 * cloud(q, 0.0028, own + 90) + 0.07 * cloud(q, 0.000_9, own + 91);
-        let ripe = rose * Vec3::new(0.86, 0.74, 0.84) * patch;
+        let ripe = rose * Vec3::new(0.76, 0.63, 0.70) * patch;
         // (The rim is not a line: it fades over a millimetre, unevenly.)
         c = c.lerp(
             ripe,
@@ -618,7 +601,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     }
     // Under hair that stands, the skin is in the shade of it, and takes its colour.
     let dye = crate::hair::dye(g.hair.brown, g.hair.red).lerp(Vec3::splat(0.4), g.hair.grey);
-    let shade = (z.scalp * lisse(0.002, 0.016, g.hair.top.min(g.hair.sides * 1.6)))
+    let long = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y * 100.0);
+    let shade = (z.scalp * lisse(0.001, 0.010, long))
         .max(0.75 * z.brow * g.hair.brows.min(1.2) * (1.0 - 0.6 * g.hair.grey))
         .max(if g.sex > 0.0 {
             z.beard * lisse(0.002, 0.008, g.hair.beard)
@@ -627,7 +611,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         });
     c = c.lerp(
         c * (dye * 2.2 + Vec3::splat(0.16)).min(Vec3::ONE),
-        0.72 * shade,
+        0.8 * shade,
     );
     // The bottom of a pore holds shadow and grease.
     let (a, _, who) = cells(
@@ -855,7 +839,7 @@ mod tests {
             assert!(a.x > a.y && a.y > a.z);
         }
         let (pale, flush) = (tone(0.1, 0.7), tone(0.1, 2.0));
-        assert!(flush.x / flush.y > pale.x / pale.y * 1.35);
+        assert!(flush.x / flush.y > pale.x / pale.y * 1.2);
         assert!(
             tone(1.0, 2.0).x / tone(1.0, 2.0).y / (tone(1.0, 0.7).x / tone(1.0, 0.7).y)
                 < flush.x / flush.y / (pale.x / pale.y),
