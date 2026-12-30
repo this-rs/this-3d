@@ -563,16 +563,11 @@ pub fn dress(caves: &[Cave], avoid: &[[f32; 2]]) -> Dressing {
 fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
     let r = Rock::new(g);
     let tints = &TINTS[g.rock];
-    let open = g.plan.iter().flatten().filter(|o| **o).count();
     // (Fine enough that the rock's smallest octave, a hand's breadth, is
     // carried by the mesh and not only by the picture: at 0.24 the walls
     // had nothing between half a metre and the texel, and read as wax.
     // The clusters' level of detail is what makes this affordable to draw.)
-    let mesh = if open as f32 * g.cell * g.cell < 3000.0 {
-        0.10
-    } else {
-        0.16
-    };
+    let mesh = r.fine_mesh;
     let cut = (CUT / mesh).round() * mesh;
     let facing = Matter {
         roughness: tints.gloss,

@@ -509,6 +509,8 @@ pub struct Rock {
     survey: Option<Survey>,
     /// The world's terrain recipe at cave scale, for the floor and the bed.
     ground: this_3d_world::terrain_relief::Relief,
+    /// Pitch of the dressed rock, shared with the probes that place objects on it.
+    pub(crate) fine_mesh: f32,
 }
 
 impl Rock {
@@ -580,6 +582,12 @@ impl Rock {
             .as_ref()
             .map(|f| Survey::new(&g, f, (x0, z0), (l, p)));
         let ground = ground_relief(g.seed);
+        let open = g.plan.iter().flatten().filter(|o| **o).count();
+        let fine_mesh = if open as f32 * g.cell * g.cell < 3000.0 {
+            0.10
+        } else {
+            0.16
+        };
         let mut r = Rock {
             cave: g,
             x0,
@@ -591,6 +599,7 @@ impl Rock {
             shaft: None,
             survey,
             ground,
+            fine_mesh,
         };
         r.build();
         r
@@ -944,11 +953,14 @@ impl Rock {
     }
     /// The same rock, seen from near: edges and hollows of a few centimetres, always behind what is bumped into.
     pub fn fine(&self, q: Vec3) -> f32 {
+        self.fine_with_pitch(q, self.fine_mesh)
+    }
+    fn fine_with_pitch(&self, q: Vec3, mesh: f32) -> f32 {
         let here = self.here(q.x, q.z);
         if here.d < -2.0 {
             return here.d;
         }
-        self.fine_at(q, self.clearance_here(q, &here), &here, 0.15)
+        self.fine_at(q, self.clearance_here(q, &here), &here, mesh)
     }
     fn fine_at(&self, q: Vec3, v: f32, here: &Here, mesh: f32) -> f32 {
         if v.abs() > 1.2 {
@@ -1058,9 +1070,14 @@ impl Rock {
     }
     /// Where the open is: the normal of the rock. `fine`: of the one that is seen from near.
     pub fn normal(&self, q: Vec3, e: f32, fine: bool) -> Vec3 {
+        self.normal_at(q, e, fine, self.fine_mesh)
+    }
+    // The difference step and the pitch that selects the field's octaves
+    // are distinct. A custom shell must use its own pitch for both sides.
+    fn normal_at(&self, q: Vec3, e: f32, fine: bool, mesh: f32) -> Vec3 {
         let v = |d: Vec3| {
             if fine {
-                self.fine(q + d) - self.fine(q - d)
+                self.fine_with_pitch(q + d, mesh) - self.fine_with_pitch(q - d, mesh)
             } else {
                 self.clearance(q + d) - self.clearance(q - d)
             }
@@ -1254,7 +1271,7 @@ impl Rock {
         m.normals = m
             .places
             .iter()
-            .map(|p| self.normal(*p, if fine { 0.3 * mesh } else { 0.5 * mesh }, fine))
+            .map(|p| self.normal_at(*p, if fine { 0.3 * mesh } else { 0.5 * mesh }, fine, mesh))
             .collect();
         m.compact()
     }
@@ -1732,6 +1749,39 @@ mod tests {
     ];
     fn in_relief(seed: u32, step: f64) -> Cave {
         Cave::read(&json!({"id": "g", "rows": RELIEF_PLAN, "levels": RELIEF_LEVELS, "step": step, "seed": seed})).unwrap()
+    }
+
+    #[test]
+    fn shell_normals_follow_the_field_at_the_meshed_pitch() {
+        let cave = Cave::read(&json!({"id":"g", "seed":6, "shaft":false,
+            "rows":["#####","#...#","#...#","#...#","#####"]}))
+        .unwrap();
+        let rock = Rock::new(&cave);
+        // A strip straddling the west wall, including the floor and vault.
+        for mesh in [0.10, 0.13, 0.16] {
+            let shell = rock.surface(mesh, [-7.0, -0.5, -4.5, 0.5], true);
+            assert!(shell.places.len() > 50);
+            let sample = |p: Vec3| {
+                let here = rock.here(p.x, p.z);
+                rock.fine_at(p, rock.clearance(p), &here, mesh)
+            };
+            for (&p, &n) in shell.places.iter().zip(&shell.normals) {
+                if mesh == rock.fine_mesh {
+                    assert_eq!(rock.fine(p), sample(p));
+                    assert_eq!(rock.normal(p, 0.3 * mesh, true), n);
+                }
+                let slope = |axis: Vec3| {
+                    let d = axis * (0.3 * mesh);
+                    sample(p + d) - sample(p - d)
+                };
+                let expected =
+                    Vec3::new(slope(Vec3::X), slope(Vec3::Y), slope(Vec3::Z)).normalize_or(Vec3::Y);
+                assert!(
+                    n.distance(expected) < 1e-5,
+                    "pitch {mesh}, {p}: {n} vs {expected}"
+                );
+            }
+        }
     }
 
     #[test]
