@@ -1696,6 +1696,225 @@ mod atelier_materials_still_life {
         ] {
             fs::write(out.join(name), serde_json::to_vec(&doc).unwrap()).unwrap();
         }
+        // Opt-in source qualification only. Preserve the baseline files and
+        // actual geometry/PICS/ownership. Each adjacent control changes one
+        // parameter family. The gradient is a relative overcast approximation,
+        // not measured weather and not an authored exterior ground mesh.
+        // The beam gain is the independently integrated two-aperture diffuse
+        // estimate / native centre-spot unoccluded table irradiance
+        // (123 measured table-cap points; 64×64 aperture samples per opening).
+        // It is a first relative-luminance candidate, not an actual lux fit.
+        let sky = json!({"mode":"gradient","zenith":[0.45,0.52,0.62],
+            "horizon":[0.24,0.28,0.34],"ground":[0.09,0.10,0.12]});
+        let beam_gain = 0.003857984785746947_f64;
+        for (name, baseline) in [
+            ("room", camera(room_eye, room_look, 45., true)),
+            ("detail", camera(detail_eye, detail_look, 34., true)),
+        ] {
+            let mut visible_sky = baseline.clone();
+            visible_sky["light"]["environment"]["sky"] = sky.clone();
+            let mut balanced = visible_sky.clone();
+            for lamp in balanced["lamps"].as_array_mut().expect("native lamps") {
+                let intensity = lamp["intensity"].as_f64().expect("explicit intensity");
+                lamp["intensity"] = json!(intensity * beam_gain);
+            }
+            // Diagnostic controls only. Never promote direct-only lighting or
+            // a compensating exposure without actual A/B evidence.
+            let mut direct_only = balanced.clone();
+            for v in direct_only["views"].as_array_mut().expect("native views") {
+                v["bounced"] = json!(false);
+            }
+            let mut exposure = balanced.clone();
+            exposure["light"]["environment"]["exposure"] = json!(0.8);
+            for (variant, doc) in [
+                ("A-sky", visible_sky),
+                ("B-balanced", balanced),
+                ("C-no-bounce-diagnostic", direct_only),
+                ("D-exposure-diagnostic", exposure),
+            ] {
+                for key in ["files", "pictures", "things", "matters", "width", "height"] {
+                    assert_eq!(
+                        doc[key], baseline[key],
+                        "lighting cannot change native scene assets"
+                    );
+                }
+                fs::write(
+                    out.join(format!("scene-{name}-{variant}.json")),
+                    serde_json::to_vec(&doc).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        // Separate native exterior, not a background polygon. Its source is
+        // generated from the same measured Interior and Mason machinery, plus
+        // actual curved barrel staves/hoops. The original room GLB/CLUS/PICS
+        // and specimen rows remain byte-identical.
+        let mut outside = Interior::default();
+        outside.objects.push(Object::solid(
+            "courtyard-annex-floor",
+            bbox([-6000, -120, -1200], [-3500, 0, 5200]),
+            plain(limestone),
+        ));
+        outside.objects.push(
+            Object::wall(
+                "courtyard-annex-east-facade",
+                bbox([-3780, 0, -1200], [-3500, 2350, 5200]),
+                Face::PosX,
+                &[
+                    Opening {
+                        along: [300, 1200],
+                        y: [700, 2100],
+                    },
+                    Opening {
+                        along: [2050, 2900],
+                        y: [700, 2100],
+                    },
+                    Opening {
+                        along: [3650, 4650],
+                        y: [0, 2100],
+                    },
+                ],
+                mason(Face::PosX, 6082),
+            )
+            .expect("actual neighboring openings"),
+        );
+        for (id, bounds, face, seed) in [
+            (
+                "courtyard-annex-west",
+                bbox([-6000, 0, -1200], [-5720, 2350, 5200]),
+                Face::NegX,
+                6083,
+            ),
+            (
+                "courtyard-annex-north",
+                bbox([-5720, 0, -1200], [-3780, 2350, -920]),
+                Face::NegZ,
+                6084,
+            ),
+            (
+                "courtyard-annex-south",
+                bbox([-5720, 0, 4920], [-3780, 2350, 5200]),
+                Face::PosZ,
+                6085,
+            ),
+        ] {
+            outside
+                .objects
+                .push(Object::wall(id, bounds, face, &[], mason(face, seed)).unwrap());
+        }
+        // A flat terrace roof belongs to the actual neighbouring volume;
+        // it does not fill the measured apertures or alter the room.
+        outside.objects.push(Object::solid(
+            "courtyard-annex-terrace-roof",
+            bbox([-6000, 2350, -1200], [-3500, 2500, 5200]),
+            plain(limestone),
+        ));
+        let mut exterior = outside.compile().expect("native measured exterior");
+        let mut exterior_receipts = Vec::new();
+        let barrel = props::barrel(119);
+        let (barrel_lo, _) = union(&barrel).expect("native barrel geometry");
+        let barrel_at = Vec3::new(-2.45, -barrel_lo.y, 0.82);
+        let barrel_reservation = bbox([-2820, 0, 450], [-2080, 1000, 1190]);
+        for (i, p) in barrel.into_iter().enumerate() {
+            put(
+                &mut exterior,
+                format!("courtyard-barrel/{}", ["staves", "hoops"][i]),
+                p,
+                [crate_wood, iron][i],
+                Placement {
+                    at: barrel_at,
+                    turn: 0.,
+                    scale: 1.,
+                    bounds: barrel_reservation,
+                },
+                &mut exterior_receipts,
+            )
+            .expect("barrel fits actual courtyard");
+        }
+        let exterior_glb = exterior.glb(512).expect("native exterior PBR");
+        fs::write(out.join("atelier-courtyard-exterior.glb"), &exterior_glb).unwrap();
+        let exterior_surface = read::read(&exterior_glb).expect("native exterior source");
+        let exterior_cooked =
+            pack_mesh(&exterior_surface, 2f32.powi(-14)).expect("native courtyard metric cook");
+        assert_eq!(
+            finest(&exterior_cooked).values().sum::<usize>(),
+            exterior_surface.triangles.len()
+        );
+        fs::write(
+            out.join("atelier-courtyard-exterior.clus"),
+            exterior_cooked.bytes(),
+        )
+        .unwrap();
+        // Keep all original image slots and their source pixel bytes. The
+        // extended variant needs its own atlas; no mutation of the baseline
+        // PICS or old material indices. New exterior indices are shifted.
+        let picture_offset = surface.pictures.len();
+        let mut exterior_pictures = surface.pictures.clone();
+        exterior_pictures.extend(exterior_surface.pictures.iter().cloned());
+        assert_eq!(
+            &exterior_pictures[..picture_offset],
+            surface.pictures.as_slice()
+        );
+        let file = fs::File::create(out.join("atelier-courtyard.pics")).unwrap();
+        pictures::cut(
+            &exterior_pictures,
+            pictures::Options::default(),
+            &mut std::io::BufWriter::new(file),
+        )
+        .unwrap();
+        let exterior_matters = exterior_surface
+            .matters
+            .iter()
+            .map(|m| {
+                let mut m = m.clone();
+                m.picture = m.picture.map(|p| p + picture_offset);
+                rgb_matter(&m)
+            })
+            .collect::<Vec<_>>();
+        let mut exterior_views = Vec::new();
+        for name in ["room", "detail"] {
+            let path = out.join(format!("scene-{name}-B-balanced.json"));
+            let base: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            let mut doc = base.clone();
+            let surface_index = doc["files"].as_array().unwrap().len();
+            let material_offset = doc["matters"].as_array().unwrap().len();
+            doc["files"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("atelier-courtyard-exterior.clus"));
+            doc["matters"]
+                .as_array_mut()
+                .unwrap()
+                .extend(exterior_matters.iter().cloned());
+            doc["things"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"surface":surface_index,
+                "rows":[1,0,0,0,0,1,0,0,0,0,1,0],"matter":material_offset}));
+            doc["pictures"] = json!("atelier-courtyard.pics");
+            assert_eq!(doc["views"], base["views"]);
+            assert_eq!(doc["lamps"], base["lamps"]);
+            assert_eq!(doc["light"], base["light"]);
+            for key in ["files", "matters", "things"] {
+                let prior = base[key].as_array().unwrap();
+                assert_eq!(
+                    &doc[key].as_array().unwrap()[..prior.len()],
+                    prior.as_slice()
+                );
+            }
+            let filename = format!("scene-{name}-C-exterior.json");
+            fs::write(out.join(&filename), serde_json::to_vec(&doc).unwrap()).unwrap();
+            exterior_views.push(filename);
+        }
+        fs::write(out.join("atelier-courtyard-source-receipt.json"),serde_json::to_vec_pretty(&json!({
+            "kind":"native-atelier-exterior-geometry-control",
+            "source_triangles":exterior_surface.triangles.len(),"finest":finest(&exterior_cooked),
+            "picture_offset":picture_offset,"exterior_picture_count":exterior_surface.pictures.len(),
+            "editable_native_ids":exterior.ids,"actual_barrel_parts":exterior_receipts,
+            "views":exterior_views,"untouched":"original base GLB/CLUS/PICS, native geometry/material prefixes, same camera/light as B",
+            "lighting_limit":"adjacent geometry changes real occlusion; the B finite-aperture proxy beam is intentionally unchanged for a geometry-only test; re-qualify exterior-aware diffuse illumination before adoption",
+            "render":"NOT EXECUTED by source generation",
+        })).unwrap()).unwrap();
         let report = json!({"kind":"new-native-rgb-pbr-atelier-source","engine":"fcf32e72fb68a3365c3f0ebc5426fd164c070de8",
             "scope":"Native room, furniture, source GLB samples and true metre-scale geometry; no rendered image or replay of another room. Current spectral mesh Lambertian mode cannot represent all PBR paper/wood/iron/specular/GI; RGB path only until those materials qualified.",
             "room_free_mm":[4800,3000,3800],"west_wall_thickness_mm":280,"west_openings_mm":[[700,1530,850,2450],[1630,2460,850,2450]],"east_opening_mm":[2450,3450,0,2100],
