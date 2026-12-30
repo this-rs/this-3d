@@ -1,4 +1,4 @@
-import {Box3,BufferAttribute,Ray,Triangle,Vector3} from 'three';
+import {Box3,BufferAttribute,MathUtils,Ray,Triangle,Vector3} from 'three';
 import {skinThickness} from './people-thickness.js';
 
 // Cone measurements in the actor's own bind mesh. Compact the fingers
@@ -27,6 +27,100 @@ function thickness(g,chart){
   for(const [i,j] of remap)if(chart.getX(i))chart.setW(i,Math.max(1.5,path[j*4+3]));
 }
 
+const {smoothstep}=MathUtils;
+const digits=['Thumb','Index','Middle','Ring','Pinky'];
+
+// X points to the radial side, Y runs from the wrist to the middle
+// metacarpal head. The cross product changes sign between hands. All
+// measurements are in bind space, so turning a palm towards the camera
+// or opposing the thumb cannot move the ridges around the skin.
+export function palmFrames({skeleton:s}){
+  const frames=['Left','Right'].map((side,i)=>{
+    const name=side+'Hand',id=s.bones.findIndex(b=>b.name===name);
+    const at=i=>new Vector3().setFromMatrixPosition(s.boneInverses[i].clone().invert());
+    const [index,middle,pinky]=['Index','Middle','Pinky'].map(d=>s.bones.findIndex(b=>b.name===name+d+'1'));
+    if(Math.min(id,index,middle,pinky)<0)return;
+    const origin=at(id),forward=at(middle).sub(origin);
+    const length=forward.length();
+    const radial=at(index).sub(at(pinky)).projectOnPlane(forward);
+    if(length<.015||radial.lengthSq()<1e-5)return;
+    radial.normalize();forward.normalize();
+    const dorsal=radial.clone().cross(forward).multiplyScalar(i?-1:1);
+    return {id,origin,forward,radial,length,dorsal};
+  });
+  // In the relaxed exported pose, the two wrists supply a neutral
+  // transverse reference independent of the cup of the metacarpals.
+  for(const [side,h] of frames.entries())if(h){
+    const opposite=frames[1-side];
+    h.neutral=opposite?h.origin.clone().sub(opposite.origin).normalize():h.dorsal;
+    if(h.neutral.dot(h.dorsal)<.83)h.neutral=h.dorsal;
+  }
+  return frames;
+}
+
+// A flexion crease can point into the palm even on the dorsal shell.
+// Constrain the normal test by where the point lies in the actual
+// phalanx section. The thumb opposes the other fingers: its nail faces
+// the radial side, not the back of the hand.
+function mapPalm(g,charts,hands,pads){
+  const {position,normal,skinIndex,skinWeight}=g.attributes;
+  const delta=new Vector3(),surface=new Vector3(),handAt=[];
+  for(const h of hands)if(h)handAt[h.id]=h;
+  for(const c of charts)if(c){
+    const h=hands[c.sign>0?0:1];
+    c.hand=h;
+    const ref=new Vector3(c.thumb?0:c.sign,0,c.thumb?1:0);
+    if(h){
+      // At the outer metacarpals the tilted nail beds form a fan.
+      // Match the small progressive roll of the dorsal nail survey.
+      if(c.thumb)ref.copy(h.radial);
+      else ref.copy(h.neutral).addScaledVector(h.radial,.049*(c.digit-2));
+    }
+    c.back=ref.projectOnPlane(c.axis).normalize();
+    c.side=c.back.clone().cross(c.axis);
+    c.left=c.bottom=Infinity;c.right=c.top=-Infinity;
+  }
+  for(let i=0;i<position.count;i++){
+    const c=charts[skinIndex.getX(i)];
+    if(!c)continue;
+    delta.fromBufferAttribute(position,i).sub(c.origin);
+    const x=delta.dot(c.side),z=delta.dot(c.back);
+    c.left=Math.min(c.left,x);c.right=Math.max(c.right,x);
+    c.bottom=Math.min(c.bottom,z);c.top=Math.max(c.top,z);
+  }
+  for(let i=0;i<position.count;i++){
+    const bone=skinIndex.getX(i);
+    if(!charts[bone]&&!handAt[bone])continue;
+    surface.fromBufferAttribute(normal,i).normalize();
+    let support=0,base=0;
+    for(let k=0;k<4;k++){
+      const w=skinWeight.getComponent(i,k);
+      if(!w)continue;
+      const j=skinIndex.getComponent(i,k),c=charts[j];
+      // The first thumb bone spans the thenar eminence (CMC to MCP).
+      const h=handAt[j]??(c?.thumb&&c.k===1?c.hand:undefined);
+      if(h){
+        delta.fromBufferAttribute(position,i).sub(h.origin);
+        const t=delta.dot(h.forward)/h.length,z=-delta.dot(h.dorsal)/h.length;
+        const palm=w*smoothstep(t,.015,.19);
+        base+=palm;
+        support+=palm*Math.min(-surface.dot(h.dorsal),.29+4*z);
+      }else if(c){
+        delta.fromBufferAttribute(position,i).sub(c.origin);
+        const width=c.right-c.left,height=c.top-c.bottom;
+        const x=width>.002?Math.abs(2*delta.dot(c.side)-c.left-c.right)/width:0;
+        const depth=height>.002?(c.top+c.bottom-2*delta.dot(c.back))/height:1;
+        // Interpolate signed support before thresholding. Premature
+        // clamping leaks positive coverage across a coarse triangle
+        // even at the side of the finger or on the dorsal cap.
+        support+=w*Math.min(-surface.dot(c.back),depth+.12,2*(1.09-x));
+      }
+    }
+    pads.setZ(i,support);
+    pads.setW(i,base);
+  }
+}
+
 // A continuous coordinate per digit. Integer values are MCP, PIP and DIP
 // centres (CMC/MCP/IP on the thumb). Measure from each actual skeleton,
 // independent of arm span, texture packing or the current world pose.
@@ -42,10 +136,13 @@ export function bindKnuckles(mesh){
     const axis=k===3?points[i].clone().sub(points[i-1]):points[i+1].clone().sub(points[i]);
     const length=axis.length();
     if(!(length>.004&&length<.11))return;
-    return {origin:points[i],axis:axis.normalize(),length,k,thumb,sign:parts[1]==='Left'?1:-1};
+    const digit=digits.indexOf(parts[2]);
+    return {origin:points[i],axis:axis.normalize(),length,k,digit,thumb,sign:parts[1]==='Left'?1:-1};
   });
   const result=new BufferAttribute(new Float32Array(4*position.count),4);
-  const pads=new BufferAttribute(new Float32Array(2*position.count),2);
+  // Pack the millimetre chart, signed volar support and metacarpal
+  // weight in the existing attribute slot, including on compact rigs.
+  const pads=new BufferAttribute(new Float32Array(4*position.count),4);
   for(const c of charts)if(c?.k===3){
     c.cross=new Vector3(c.thumb?0:c.sign,0,c.thumb?1:0).cross(c.axis).normalize();
     // A curled finger is oblique to the hand. Its distal pole is the
@@ -75,7 +172,10 @@ export function bindKnuckles(mesh){
       result.setXYZ(i,u,weight,palm/weight);
     }
   }
+  const hands=palmFrames(mesh);
+  mapPalm(g,charts,hands,pads);
   thickness(g,result);
   g.setAttribute('digitPad',pads);
   g.setAttribute('digitChart',result);
+  return hands;
 }

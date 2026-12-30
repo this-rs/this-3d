@@ -8,7 +8,7 @@ import {vascularWeights} from './people-vessels.js';
 import {softTissueGLSL,skinLandmarks} from './people-soft.js';
 import {skinShape,skinFunctions,skinDetail,papillaryShape} from './people-folds.js';
 import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector2,Vector3,Vector4} from 'three';
-import {bindKnuckles} from './people-knuckles.js';
+import {bindKnuckles,palmFrames} from './people-knuckles.js';
 import {fitBlink,refineFace} from './people-face-relief.js';
 import {skinThickness} from './people-thickness.js';
 import {faceSunGLSL,separateFaceSun} from './people-sun.js';
@@ -364,9 +364,10 @@ const contactAO=sample=>ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vA
 // A material frame in bind millimetres, independent of UV packing, pose
 // and world origin. Reuse the native digit order and existing attributes.
 // The terminal extent is measured on the exported pad, including thumbs.
-export function digitalFrames(mesh,seed=0){
+export function digitalFrames(mesh,seed=0,hands){
   const {skeleton:s,geometry:{attributes:{skinIndex:j,digitPad:pad,position}}}=mesh;
   if(!s?.boneInverses||!j||!pad)return;
+  hands??=palmFrames(mesh);
   const first=new Vector2(),rows=[],spans=[],tips=[],sample=new Vector3();
   const point=i=>new Vector3().setFromMatrixPosition(s.boneInverses[i].clone().invert());
   for(const [side,name] of ['Left','Right'].entries()){
@@ -426,30 +427,49 @@ export function digitalFrames(mesh,seed=0){
     spans.push(new Vector4(Math.round(reach/repeat)*repeat,
       meta.y*(.183+.061*Math.cos(meta.x*32.45)),tip.z,radius));
   }
-  return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans}};
+  const axes=[],scale=new Vector2(1,1);
+  for(const [side,h] of hands.entries()){
+    if(!h){axes.push(new Vector4(),new Vector4());continue;}
+    for(const v of [h.radial,h.forward])
+      axes.push(new Vector4(1000*v.x,1000*v.y,1000*v.z,-1000*v.dot(h.origin)));
+    // Scale only the placement of the eminences and creases from the
+    // reference MCP span. Preserve physical millimetres for ridge pitch.
+    scale.setComponent(side,h.length/.07851);
+  }
+  return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans},
+    palmAxes:{value:axes},palmScale:{value:scale}};
 }
 
 const digitVertex=/* glsl */`
 attribute vec4 digitChart;
-attribute vec2 digitPad;
+attribute vec4 digitPad;
+varying vec4 palmarChart;
 varying vec4 digitFold;
 varying vec4 printFrame;
 varying vec4 printMetrics;
 #ifdef PEOPLE_DIGIT_FRAME
-  uniform vec4 digitAxes[30];
+  uniform vec4 digitAxes[30],palmAxes[4];
   uniform vec2 digitStart;
   uniform vec4 digitSpan[10];
 #endif
 void fingerChart(){
   digitFold=digitChart;
-  printFrame=vec4(digitPad,.5,17.);
+  palmarChart=vec4(0.);
+  printFrame=vec4(digitPad.xy,.5,17.);
   printMetrics=vec4(7.,.428,3.860038,3.);
   #if defined(PEOPLE_DIGIT_FRAME) && defined(USE_SKINNING)
     float a=skinIndex.x-digitStart.x,b=skinIndex.x-digitStart.y;
+    // Both hands use the same material coordinates in millimetres.
+    // The pair of weights is independent of the macro edge taper.
+    int hand=abs(a-7.)<abs(b-7.)?0:2;
+    vec4 pointMM=vec4(position,1.);
+    // Support fades between 40 and 55 degrees away from the volar
+    // normal, or sooner where the measured shell turns into the flank.
+    palmarChart=vec4(dot(palmAxes[hand],pointMM),dot(palmAxes[hand+1],pointMM),
+      smoothstep(.575,.765,digitPad.z),digitPad.w);
     float index=a>=0.&&a<15.?a:b;
     if(index>=0.&&index<15.){
       int row=3*int(floor(index/3.))+(a>=0.&&a<15.?0:15);
-      vec4 pointMM=vec4(position,1.);
       printFrame=vec4(dot(digitAxes[row],pointMM),dot(digitAxes[row+1],pointMM),digitAxes[row+2].xy);
       vec4 span=digitSpan[row/3];
       printMetrics=vec4(digitAxes[row+2].zw,span.xy);
@@ -517,8 +537,8 @@ export function dressSurface(mesh,lid,field,personal){
     }else if(m.name==='body'){
       m.defines.PEOPLE_BODY=1;
       if(personal?.atlas)m.defines.PEOPLE_VASCULAR=1;
-      bindKnuckles(mesh);
-      prints=digitalFrames(mesh,personal?.seed);
+      const hands=bindKnuckles(mesh);
+      prints=digitalFrames(mesh,personal?.seed,hands);
       if(prints)m.defines.PEOPLE_DIGIT_FRAME=1;
     }
     const position=skinLandmarks(mesh);

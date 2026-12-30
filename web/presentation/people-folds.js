@@ -144,10 +144,25 @@ float sweatDuct(vec2 p,float wave,float footprint){
   return hole*(.56+.44*h.z)*(1.-smoothstep(.022,.069,footprint));
 }
 
+// Do not introduce a fourth flexion line when the last phalanx
+// extends more than half a joint spacing beyond the DIP.
+float knuckleDistance(float u){
+  return u-clamp(floor(u+.5),1.,3.);
+}
+
+// Keep the papillary crown inside the fingertip. Its lateral projection
+// contracts towards the pole of the pad. The middle and basal phalanges
+// have their own surface mask, independent of the distal radius.
+float ridgeSupport(vec2 p,float radius,float extent,float volar){
+  float tip=smoothstep(-.16,.33,p.y/extent);
+  float edge=smoothstep(.57,.87,abs(p.x)/radius);
+  return volar*(1.-tip*edge)*(1.-smoothstep(.88,1.08,p.y/extent));
+}
+
 // Material coordinates on the hand. x = height in mm, y = pigment,
 // z = change in roughness, w = unresolved micro-slope variance.
 vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
-                 float palmar,float joint,float pressure,float compression){
+                 float palmar,float dorsal,float joint,float pressure,float compression){
   float radius=metrics.x,pitch=metrics.y;
   float fine=1.-smoothstep(.085,.245,footprint);
   float broad=1.-smoothstep(.22,.62,footprint);
@@ -157,26 +172,22 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
   float shift=livingNoise(.33*p+offset);
   float tint=livingNoise(.82*p+offset.yx+.67*shift);
   float small=livingNoise(2.94*p+offset+.52*tint)*fine;
-  float lateral=abs(p.x)/radius;
+  float support=ridgeSupport(p,radius,extent,palmar);
   float skinHue=(.093*shift+.126*tint+.172*small)*broad;
   float exposed=(1.-palmar)*broad;
   float tissue=0.,fold=0.;
   if(exposed>.001){
-    // Broken transverse striae follow the knuckle. Elongated noise
-    // modulates their spacing and interrupts them before the nail wall.
+    // Transverse wrinkles over the extensor tendon give way to a fine
+    // oblique mesh on the sides. Blend their strengths, never their
+    // coordinates, so the two fields do not shear into parallel bands.
     float sweep=p.y+.013*p.x*p.x+.17*shift+.059*tint;
-    vec2 stria=vec2(.39*p.x,2.38*sweep)+offset;
-    float arc=livingNoise(stria);
-    float branches=livingNoise(stria+vec2(.21*p.x,-.34*p.y)+offset.yx);
+    float arc=livingNoise(vec2(.39*p.x,2.38*sweep)+offset);
+    float branches=livingNoise(vec2(1.71*p.x-.43*p.y,.42*p.y+.21*p.x)+offset.yx+.5*tint);
     float width=.095+.04*softMaturity+.26*min(footprint,.24);
-    tissue=(furrow(arc/width)*smoothstep(-.07,.42,branches)+
-            .43*furrow(branches/width)*smoothstep(.06,.39,tint))*
-           (.18+.07*lateral+.26*bend)*fine;
-    float path=p.y+.024*p.x*p.x+.19*shift+.083*tint+.32*sin(p.x*.62+6.28*phase);
-    float jointLine=(1.-smoothstep(.08,.38,abs(joint)));
-    float folds=pleat(path/(1.04+.48*phase),.069)
-               +.48*pleat((path-.36*p.x+.35*tint)/.77,.092);
-    fold=jointLine*tight*folds*(.65+.74*shift)*broad;
+    float net=furrow(branches/width)*smoothstep(-.08,.32,tint);
+    float stria=furrow(arc/width)*smoothstep(-.12,.34,branches);
+    tissue=mix(.32*net+.095*stria,.12*net+.31*stria,dorsal)*fine;
+    fold=dorsal*bend*tight*stria*(.57+.56*shift)*fine;
   }
   // Fine oblique fissures cross the ridges where the pad buckles.
   // Their incidence and depth vary with maturity and area change.
@@ -187,16 +198,19 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
     flakes=livingNoise(stratum*vec2(8.9,12.4)+offset+.55*small)*
            (1.-smoothstep(.019,.068,footprint));
   }
-  if(palmar>.001){
+  if(support>.001){
     float resolved=1.-smoothstep(.15,.43,footprint/pitch);
-    variance=(1.-resolved)*palmar;
+    variance=(1.-resolved)*support;
     if(resolved>.001){
       float tip=smoothstep(-.05,.41,p.y/extent);
       vec2 z=vec2(p.x*(phase<.5?-1.:1.),p.y);
       vec3 code=.5+.5*sin(vec3(31.3,25.9,43.2)*phase);
       z.x-=(code.x-.5)*.49*radius;
       z.y-=(.49+.12*code.z)*extent;
-      z.y+=(.014+.025*tip)*z.x*z.x+.071*z.x*(code.y-.5);
+      // The more transverse flow between flexion folds has a different
+      // obliquity on each phalanx. Let it meet the loop continuously.
+      float oblique=(1.-tip)*(.42*(code.x-.5)+.19*shift);
+      z.y+=(.014+.025*tip)*z.x*z.x+z.x*(.071*(code.y-.5)+oblique);
       // Warp the material chart, never the number of cycles: spacing
       // changes stay local and the print cannot slide as the hand bends.
       z+=vec2(.24*shift+.051*tint,.143*tint+.027*small+.17*shift);
@@ -204,7 +218,7 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
       // earlier cutoff. Broad lateral fields keep their resolution.
       float pixel=(footprint/pitch)*(1.+.67*bell(length(z)/(.33*radius)));
       resolved=1.-smoothstep(.15,.43,pixel);
-      variance=(1.-resolved)*palmar;
+      variance=(1.-resolved)*support;
       vec2 flow=printFlow(z,metrics.zw,pitch);
       float wave=ridgeWave(flow,p*.32+offset,resolved);
       sweat=sweatDuct(4.3*offset+p+.033*tint,wave,footprint)*resolved;
@@ -220,11 +234,14 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
     }
   }
   float fineLine=exposed*(tissue+.95*fold)+.79*palmar*fissure;
-  float ridge=palmar*((1.+.37*small+.32*fissure)*crest-.69*sweat)*(1.-.56*pressure);
+  // The flexion creases interrupt the ridges. Keep the highest relief
+  // on the central pulp and shallower lines between successive joints.
+  support*=mix(.56,1.,smoothstep(-.05,.35,p.y/extent))*(1.-.79*bend);
+  float ridge=support*((1.+.37*small+.32*fissure)*crest-.69*sweat)*(1.-.56*pressure);
   float cornified=flakes*(.63+.52*palmar+.31*softMaturity)*(1.-.46*pressure);
-  float height=(.016+.011*softMaturity)*fineLine+(.026-.004*softMaturity)*ridge+.015*small+.006*cornified;
-  float hue=skinHue+.073*fineLine+.045*ridge-.037*sweat*palmar+.128*cornified;
-  float rough=.093*tint+.088*small-.067*fineLine-.054*ridge+.028*sweat*palmar+.104*cornified;
+  float height=(.016+.011*softMaturity)*fineLine+(.022-.004*softMaturity)*ridge+.012*small+.006*cornified;
+  float hue=skinHue+.073*fineLine+.034*ridge-.031*sweat*support+.128*cornified;
+  float rough=.093*tint+.088*small-.067*fineLine-.047*ridge+.028*sweat*support+.104*cornified;
   return vec4(height,hue,rough*broad,variance);
 }
 #endif
@@ -244,14 +261,14 @@ varying vec3 printShift;
 ${printFunctions}
 vec3 raisedPad(){
   float weight=digitPad.x;
-  float palmar=smoothstep(-.4,.62,digitFold.z);
+  float palmar=palmarChart.z*(1.-palmarChart.w);
   float load=position.x>0.?skinEffort.x:skinEffort.y;
   float squeeze=.54*load*palmar;
   float height=0.;
   if(weight>0. && palmar>0.){
     vec4 cell=fingerprint(printFrame.xy,.059,printFrame.z,
-      max(7.,printFrame.w),printMetrics,palmar,fract(digitFold.x+.5)-.5,squeeze,0.);
-    height=clamp(cell.x,-.039,.028)*weight;
+      max(7.,printFrame.w),printMetrics,palmar,0.,knuckleDistance(digitFold.x),squeeze,0.);
+    height=clamp(cell.x,-.031,.024)*weight*palmar;
   }
   return normalize(normal)*(.001*height);
 }
@@ -487,9 +504,85 @@ varying vec4 blood;
   varying vec4 digitFold;
   varying vec4 printFrame;
   varying vec4 printMetrics;
+  varying vec4 palmarChart;
+  uniform vec2 palmScale;
 #endif
 ${commonNoise}
 ${printFunctions}
+#ifdef PEOPLE_BODY
+// The nail-plane projection loses a dimension along the silhouette
+// of the phalanx. Sum three orthogonal slices of the bind-space field
+// there. Their squared projected lengths add to twice the squared
+// length of any tangent, so no direction collapses to a streak.
+float sideNoise(vec3 p){
+  return .57735*(livingNoise(p.xy)+livingNoise(p.yz+vec2(17.,8.))+
+                 livingNoise(p.zx+vec2(5.,29.)));
+}
+vec4 sideSkin(vec3 point,float pixel,float seed,float compression){
+  // Reorient the field away from the export axes and keep the grain in millimetres.
+  vec3 q=point-2.*dot(point,vec3(2.,3.,1.))*vec3(2.,3.,1.)/14.;
+  q+=vec3(seed*37.,skinOrigin*.11);
+  float fine=1.-smoothstep(.085,.245,pixel);
+  float tint=sideNoise(q*.93);
+  float grain=sideNoise(q*3.48+.38*tint)*fine;
+  float net=sideNoise(q*1.72+.65*tint);
+  float fold=furrow(net/(.063+.24*min(pixel,.24)))*smoothstep(-.19,.28,tint)*fine;
+  float flake=0.;
+  if(pixel<.064)flake=sideNoise(q*10.7+.61*grain)*(1.-smoothstep(.018,.064,pixel));
+  float line=fold*clamp(.65+.57*softMaturity+1.24*compression,.28,1.52);
+  return vec4(.016*grain+.008*flake+.011*line,
+              .113*tint+.126*grain+.098*flake+.065*line,
+              .085*tint+.094*grain+.083*flake-.041*line,0.);
+}
+
+// The long folds follow the size of the hand. Fine fissures, duct
+// diameters and the ridge pitch stay in physical millimetres. Positive
+// x points towards the thumb on either hand, y runs from wrist to MCP.
+vec4 palmDetail(vec2 p,float pixel,float scale,float side,float grip,float compression){
+  vec2 seed=skinOrigin*.11+side*vec2(8.7,21.5);
+  vec3 shape=skinHash(seed)-.5;
+  vec2 b=p/scale-3.7*shape.xy;
+  float thenar=spot2(b-vec2(16.,32.),vec2(17.,24.));
+  float hypothenar=spot2(b-vec2(-24.,30.),vec2(14.,25.));
+  float cushion=max(thenar,hypothenar);
+  float bend=livingNoise(.084*p+seed);
+  float textureWarp=livingNoise(.43*p+seed.yx+.42*bend);
+  // Radial longitudinal crease around the thenar muscle. The two
+  // transverse folds start from opposite margins at different heights.
+  float u=b.y-30.;
+  float radial=(b.x+1.7-(.026+.009*shape.x)*u*u+.13*u)*scale+2.4*bend;
+  float head=(b.y-49.-(.43+.15*shape.y)*b.x-.003*b.x*b.x)*scale+2.1*bend;
+  float tail=(b.y-65.-(.32+.19*shape.z)*b.x+.003*b.x*b.x)*scale-1.6*bend;
+  vec3 d=vec3(radial,head,tail)+.24*textureWarp;
+  vec3 spans=vec3(bell((b.y-36.)/23.),bell((b.x-4.)/21.),bell((b.x+19.)/23.));
+  float tension=clamp(.65+.32*softMaturity+1.1*compression+.27*grip,.28,1.45);
+  vec3 cut=d/(vec3(.44,.35,.30)+.49*pixel);
+  float crease=dot(spans,vec3(furrow(cut.x),furrow(cut.y),furrow(cut.z)))*tension;
+  float fine=1.-smoothstep(.064,.21,pixel);
+  float ridge=0.,duct=0.,lines=0.;
+  float pitch=.479+.047*shape.x+.087*(scale-1.);
+  float resolved=1.-smoothstep(.14,.43,pixel/pitch);
+  if(resolved>.001){
+    // The two eminences have different flows. Interrupt the phase
+    // at the radial crease rather than stretching one wave across it.
+    vec2 arc=radial>0.?vec2(p.x-38.*scale,.82*(p.y-30.*scale)):
+                       vec2(.93*(p.x+50.*scale),p.y-8.*scale);
+    float track=length(arc)+.77*bend+.14*textureWarp;
+    float wave=ridgeWave(vec2(6.283185*track/pitch,1.),.29*p+seed,resolved);
+    float contact=grip*(.32+.54*cushion)*smoothstep(-.08,.32,compression);
+    float intact=smoothstep(.28,1.74,abs(radial))*(1.-.81*min(1.,abs(crease)));
+    duct=sweatDuct(p+seed,wave,pixel)*resolved*intact;
+    ridge=(wave*resolved*intact-.63*duct)*(.57+.43*cushion)*(1.-.56*contact);
+    vec2 mesh=vec2(.72*p.x+.58*p.y,.72*p.y-.58*p.x);
+    float fineCut=livingNoise(mesh*vec2(.44,1.92)+seed+.51*textureWarp);
+    lines=furrow(fineCut/(.073+.25*pixel))*smoothstep(-.09,.39,bend)*fine*tension;
+  }
+  return vec4(.094*crease+.014*ridge+.017*lines,
+              .063*crease+.025*ridge+.044*lines-.028*duct,
+              .039*textureWarp-.037*ridge-.049*lines+.029*duct,
+              (1.-resolved)*(.39+.28*cushion));
+}
+#endif
 // A continuous chart in bind-space millimetres. In the exported People
 // geometry, most of the front of the neck belongs to the face chart,
 // the lateral part to the head and the base to the torso.
@@ -605,8 +698,9 @@ float visibility=1.-.56*skinTraits.x;
   float flex=mix(skinEffort.w,skinEffort.z,leftHand);
   float distal=smoothstep(.15,.88,digitFold.y);
   float volar=smoothstep(-.4,.62,digitFold.z);
-  pad=distal*volar;
-  pressure=distal*grip*mix(.19,1.,volar)*smoothstep(-.04,.34,compressed);
+  float handPalm=palmarChart.z*palmarChart.w;
+  pad=max(distal*volar,handPalm);
+  pressure=max(distal*mix(.19,1.,volar),.69*handPalm)*grip*smoothstep(-.04,.34,compressed);
   perfusion+=distal*grip*(.32-.23*volar)-.46*pressure;
   #if defined(PEOPLE_VASCULAR) && !defined(PEOPLE_SURFACE_VESSELS)
     // The rest pigment and normal already contain this vascular bed.
@@ -620,8 +714,9 @@ float visibility=1.-.56*skinTraits.x;
   // Derivatives are evaluated outside any non-uniform flow control.
   // The maximum footprint also fades grazing and mixed-chart triangles.
   float printPixel=max(mm,max(length(dFdx(printFrame.xy)),length(dFdy(printFrame.xy))));
+  float palmPixel=max(mm,max(length(dFdx(palmarChart.xy)),length(dFdy(palmarChart.xy))));
   float chartMix=1.-smoothstep(.004,.045,fwidth(printFrame.z));
-  float finger=distal*chartMix*smoothstep(.52,.97,digitFold.x);
+  float finger=distal*chartMix*smoothstep(.52,.97,digitFold.x)*(1.-palmarChart.w);
   // AO baked into a narrow nail pocket belongs to the old nail plate.
   // Expose the new dorsal skin while retaining contact in flexion.
   float nailWall=distal*(1.-volar)*smoothstep(2.62,3.04,digitFold.x);
@@ -629,12 +724,21 @@ float visibility=1.-.56*skinTraits.x;
   float visible=finger*(1.-smoothstep(.27,.64,printPixel));
   if(visible>.001){
     vec4 skinCell=fingerprint(printFrame.xy,printPixel,printFrame.z,
-      max(7.,printFrame.w),printMetrics,volar,fract(digitFold.x+.5)-.5,pressure,compressed);
+      max(7.,printFrame.w),printMetrics,palmarChart.z,smoothstep(.16,.76,-digitFold.z),
+      knuckleDistance(digitFold.x),pressure,compressed);
+    float flank=(1.-palmarChart.z)*(1.-smoothstep(.21,.72,abs(digitFold.z)));
+    if(flank>.001)skinCell=mix(skinCell,sideSkin(skinBind,printPixel,printFrame.z,compressed),flank);
     fingerDetail=skinCell*visible;
     // The thicker cornified surface is lighter on the palmar side.
     perfusion+=visible*(.13*volar+.068*(1.-volar)*bell((digitFold.x-3.)/.38));
   }
-  fingerGloss=vec2(visible,volar);
+  float palmVisible=handPalm*(1.-smoothstep(.38,1.04,palmPixel));
+  if(palmVisible>.001){
+    float scale=clamp(mix(palmScale.y,palmScale.x,leftHand),.67,1.45);
+    fingerDetail+=palmVisible*palmDetail(palmarChart.xy,palmPixel,scale,leftHand,grip,compressed);
+    perfusion+=.12*palmVisible;
+  }
+  fingerGloss=vec2(visible+palmVisible,max(volar,handPalm));
 #endif
 #ifdef PEOPLE_SURFACE_VESSELS
   // The atlas already holds the rest absorption and displacement. The
@@ -716,15 +820,18 @@ if(nearSkin>0.){
     #ifdef PEOPLE_BODY
       // Flexural lines deepen under load. Stretch fades the palmar creases
       // and broadens the low ridges over a knuckle. Filter by physical size.
-      float support=smoothstep(.18,.88,digitFold.y)*fineSkin*(1.-smoothstep(3.31,3.56,digitFold.x));
-      float palm=smoothstep(-.58,.51,digitFold.z);
-      float joint=fract(digitFold.x+.5)-.5;
+      float support=smoothstep(.18,.88,digitFold.y)*fineSkin*
+                    (1.-smoothstep(3.31,3.56,digitFold.x))*(1.-palmarChart.w);
+      float back=smoothstep(.07,.67,-digitFold.z);
+      float joint=knuckleDistance(digitFold.x);
       float path=joint+.019*varied+.011*warp;
       float pinch=furrow((path+.019)/.056)+.49*furrow((path-.103)/.038);
       float dorsal=furrow((path+.079)/.043)+.73*furrow((path-.06)/.042);
       float depth=clamp(.65+.38*softMaturity+1.6*compressed,.16,1.58);
-      relief+=support*depth*mix(.073*dorsal,.126*pinch,palm);
-      oil+=.09*support*(1.-palm);
+      // The opposed folds terminate on either side of the joint. A
+      // blend through the fingers' flanks would form a complete ring.
+      relief+=support*depth*(.073*dorsal*back+.126*pinch*palmarChart.z);
+      oil+=.09*support*back;
     #endif
     // The crease follows the deltopectoral groove as the arm lifts.
     float fold=loc.y-1370.-1.19*(loc.x-130.)+.88*warp+.53*varied;

@@ -310,6 +310,44 @@ test('ridge pitch follows the measured pad and each core-to-delta chart closes i
   deepEqual(after.slice(15),before.slice(15));
 });
 
+test('raised skin, colour and both shadows agree on where papillary ridges end',()=>{
+  const {mesh:hand,geometry:g,tips}=handFixture();
+  g.setAttribute('position',new Float32BufferAttribute(tips.flatMap(p=>[p.x,p.y,p.z]),3));
+  const m=new MeshStandardMaterial({name:'body',normalMap:new Texture(),aoMap:new Texture()});
+  m.userData.this={teint:{}};
+  const mesh=new Mesh(g,m);
+  mesh.skeleton=hand.skeleton;
+  dressSurface(mesh,null,{});
+  let mask;
+  for(const [pass,lib] of [[m,ShaderLib.standard],
+    [mesh.customDepthMaterial,ShaderLib.depth],[mesh.customDistanceMaterial,ShaderLib.distance]]){
+    const shader={...lib,uniforms:{},defines:{...pass.defines,PEOPLE_RAISED:1}};
+    pass.onBeforeCompile(shader);
+    const {vertexShader:v,fragmentShader:f}=shader;
+    const support=v.match(/float ridgeSupport\([^]*?\n}/)?.[0];
+    ok(support);
+    mask??=support;
+    equal(support,mask);
+    match(v,/palmar=palmarChart\.z\*\(1\.-palmarChart\.w\)/);
+    ok(!v.includes('palmDetail('));
+    if(pass!==m)continue;
+    ok(f.includes(support));
+    match(f,/handPalm=palmarChart\.z\*palmarChart\.w/);
+    match(f,/palmVisible\*palmDetail\(palmarChart\.xy/);
+    // Both sides must lose the ridge wave, the sweat ducts and their
+    // unresolved variance together. The dorsal network stays available.
+    match(f,/if\(support>\.001\)[^]*?variance=.*\*support;[^]*?ridgeWave\([^]*?sweatDuct\(/);
+    match(f,/printMetrics,palmarChart\.z,smoothstep\([^)]*,-digitFold\.z\)/);
+    // Lateral detail must survive when the nail-plane projection
+    // collapses. It uses 3-D bind coordinates, including in flexion.
+    match(f,/sideSkin\(skinBind,printPixel,printFrame.z,compressed\)/);
+    const side=f.match(/vec4 sideSkin\([^]*?\n}/)?.[0];
+    ok(side&&!/ridgeWave|sweatDuct|printFlow/.test(side));
+    // A skeleton with no wrist frame retains neutral palm dimensions.
+    deepEqual(shader.uniforms.palmScale.value.toArray(),[1,1]);
+  }
+});
+
 test('the dorsal plate mask preserves skin detail and palmar contact in the colour pass only',()=>{
   const g=new BufferGeometry(),m=new MeshStandardMaterial({name:'body',normalMap:new Texture(),aoMap:new Texture()});
   g.setAttribute('position',new Float32BufferAttribute([.23,.86,.01],3));

@@ -174,9 +174,14 @@ export function tessellatePad(g,id,step=.105){
     geometry.setAttribute(name,dst);
     if(name==='position'||name==='normal')dst.array.set((name==='position'?p:n).subarray(0,3*size));
     else if(name==='digitPad'){
-      // digitVertex derives real coordinates from position. The spare
-      // pair only on this private geometry carries the edge taper.
+      // X is spare on this private geometry. ZW must follow the
+      // anatomical masks even when the patch replaces the whole hand.
       for(let i=0;i<size;i++)dst.setX(i,mask[i]);
+      for(let d=2;d<width;d++){
+        for(let i=0;i<source.length;i++)dst.setComponent(i,d,src.getComponent(source[i],d));
+        for(let i=source.length;i<size;i++)
+          dst.setComponent(i,d,.5*(dst.getComponent(a[i],d)+dst.getComponent(b[i],d)));
+      }
     }else if(name==='skinIndex'||name==='skinWeight'||name==='liveLink'){
       const value=name==='skinIndex'?id:name==='skinWeight'?1:65535;
       if(hand&&name==='skinIndex'){
