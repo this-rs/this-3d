@@ -1003,7 +1003,7 @@ dependencies = [
 [[package]]
 name = "this-inert-generator"
 version = "0.1.0"
-source = "git+https://github.com/this-rs/this.git?rev=46551c3c7768ef4cabefac72b1bc27a21f130500#46551c3c7768ef4cabefac72b1bc27a21f130500"
+source = "git+https://github.com/this-rs/this.git?rev=0b4055e74e9425b2e986f4c369c59912f26b5b73#0b4055e74e9425b2e986f4c369c59912f26b5b73"
 dependencies = [
  "serde",
  "serde_json",
