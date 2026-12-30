@@ -50,7 +50,9 @@ fn tris(p: &Path) -> R<Vec<[u32; 3]>> {
     if b.len() % 12 != 0 {
         return Err("indices".into());
     }
-    Ok(b.chunks_exact(12)
+    Ok(b.as_chunks::<12>()
+        .0
+        .iter()
         .map(|a| {
             std::array::from_fn(|i| u32::from_le_bytes(a[4 * i..4 * i + 4].try_into().unwrap()))
         })
@@ -75,7 +77,7 @@ fn norm(p: [f32; 3]) -> [f32; 3] {
 }
 fn encoded(v: f32) -> u8 {
     let x = v.max(0.);
-    let l = x * (x * (x * 0.305306011 + 0.682171111) + 0.012522878);
+    let l = x * (x * (x * 0.305_306_02 + 0.682_171_1) + 0.012522878);
     byte(if l <= 0.0031308 {
         12.92 * l
     } else {
@@ -114,7 +116,9 @@ impl Field {
         }
         Self::new(
             n,
-            b.chunks_exact(4)
+            b.as_chunks::<4>()
+                .0
+                .iter()
                 .map(|r| std::array::from_fn(|i| f32::from(r[i]) / 255.))
                 .collect(),
         )
@@ -133,8 +137,8 @@ impl Field {
             return Err("source scan dimensions".into());
         }
         let mut texels = Vec::with_capacity(1024 * 1024);
-        for row in b.chunks_exact(3 * 1024).rev() {
-            for rgb in row.chunks_exact(3) {
+        for row in b.as_chunks::<{ 3 * 1024 }>().0.iter().rev() {
+            for rgb in row.as_chunks::<3>().0 {
                 texels.push([
                     f32::from(rgb[0]) / 255.,
                     f32::from(rgb[1]) / 255.,
@@ -262,7 +266,9 @@ fn finest(p: &this_3d_clusters::Packed) -> R<usize> {
     if a.len() % CLUSTER != 0 {
         return Err("cluster record".into());
     }
-    Ok(a.chunks_exact(CLUSTER)
+    Ok(a.as_chunks::<CLUSTER>()
+        .0
+        .iter()
         .filter(|v| (v[14] >> 16) & 31 == 0)
         .map(|v| ((v[12] & 127) + 1) as usize)
         .sum())
@@ -431,7 +437,7 @@ fn main() -> R<()> {
         grain,
     };
     let pages = pictures::cut(
-        &[pic.clone()],
+        std::slice::from_ref(&pic),
         pictures::Options {
             threads: 1,
             ..Default::default()
