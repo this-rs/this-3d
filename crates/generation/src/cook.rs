@@ -123,7 +123,7 @@ fn finest_triangles(packed: &Packed) -> Result<usize, String> {
         return Err("incomplete native cluster record".into());
     }
     let mut count = 0usize;
-    for c in words.chunks_exact(CLUSTER) {
+    for c in words.as_chunks::<CLUSTER>().0 {
         if (c[14] >> 16) & 31 == 0 {
             count = count
                 .checked_add(((c[12] & 127) + 1) as usize)

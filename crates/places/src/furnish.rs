@@ -5,8 +5,8 @@ use crate::design_choice::{ChoiceModel, Refusal as ChoiceRefusal, Resolved};
 use crate::interior::BoxMm;
 use crate::parcel_plan::{ApertureKind, FixturePart, ParcelInteriorPlan};
 use serde_json::{Value, json};
-use this_3d_generation::StageRefusal;
 use this_3d_generation::Budget;
+use this_3d_generation::StageRefusal;
 
 const WALK: i32 = 1200;
 const DOOR: i32 = 900;
@@ -173,10 +173,8 @@ impl Layout {
         Self::emit(
             plan,
             program,
-            lane_l,
-            lane_r,
-            Some(row_left),
-            Some(row_right),
+            [lane_l, lane_r],
+            [Some(row_left), Some(row_right)],
             rows,
             front_end + 150,
         )
@@ -247,10 +245,10 @@ impl Layout {
                 right - wide,
             ]);
         }
-        if let Some(lane) = brief.preferred_lane_start_mm {
-            if (left..=right).contains(&lane) {
-                lanes.push(lane);
-            }
+        if let Some(lane) = brief.preferred_lane_start_mm
+            && (left..=right).contains(&lane)
+        {
+            lanes.push(lane);
         }
         lanes.retain(|&x| (left..=right).contains(&x));
         lanes.sort_unstable();
@@ -332,10 +330,8 @@ impl Layout {
                     let layout = Self::emit(
                         plan,
                         brief.program,
-                        lane_l,
-                        lane_r,
-                        row_left,
-                        row_right,
+                        [lane_l, lane_r],
+                        [row_left, row_right],
                         rows,
                         first_z,
                     )?;
@@ -415,10 +411,8 @@ impl Layout {
     fn emit(
         plan: &ParcelInteriorPlan,
         program: Program,
-        lane_l: i32,
-        lane_r: i32,
-        row_left: Option<i32>,
-        row_right: Option<i32>,
+        [lane_l, lane_r]: [i32; 2],
+        [row_left, row_right]: [Option<i32>; 2],
         rows: i32,
         first_z: i32,
     ) -> Result<Self, String> {
@@ -572,10 +566,8 @@ impl Layout {
     fn legs(
         &mut self,
         g: &str,
-        x: i32,
-        z: i32,
-        w: i32,
-        d: i32,
+        [x, z]: [i32; 2],
+        [w, d]: [i32; 2],
         h: i32,
         s: i32,
         slot: &str,
@@ -604,12 +596,12 @@ impl Layout {
             [x, 720, tz],
             [x + TABLE_WIDTH, 750, tz + 700],
         )?;
-        self.legs(&t, x, tz, TABLE_WIDTH, 700, 720, 55, "frame")?;
+        self.legs(&t, [x, tz], [TABLE_WIDTH, 700], 720, 55, "frame")?;
         for (side, cz, back) in [("f", z - 125, false), ("b", tz + 825, true)] {
             let g = format!("chair-{id}{side}");
             self.groups.push(g.clone());
             let cx = x + (TABLE_WIDTH - 460) / 2;
-            self.legs(&g, cx, cz, 460, 450, 430, 38, "frame")?;
+            self.legs(&g, [cx, cz], [460, 450], 430, 38, "frame")?;
             self.part(&g, "seat", "seat", [cx, 430, cz], [cx + 460, 470, cz + 450])?;
             let bz = if back { cz + 410 } else { cz };
             self.part(&g, "back", "seat", [cx, 470, bz], [cx + 460, 900, bz + 40])?;

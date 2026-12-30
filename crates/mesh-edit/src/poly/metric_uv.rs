@@ -103,7 +103,7 @@ fn projection(p: &[V], axis: V, normal: V) -> Result<Vec<[f64; 2]>, String> {
 /// rings, side quads in index order and two end polygons. Winding may have
 /// been reversed by native orientation, so faces are verified by vertex sets.
 fn topology(m: &Maillage, k: usize) -> Result<usize, String> {
-    if k < 3 || m.positions.len() % k != 0 {
+    if k < 3 || !m.positions.len().is_multiple_of(k) {
         return Err("invalid ring chart topology".into());
     }
     let n = m.positions.len() / k;

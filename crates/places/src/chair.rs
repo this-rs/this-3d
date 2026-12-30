@@ -9,6 +9,7 @@ use crate::shapes::{MaterialChart, Mesh};
 use glam::Vec3;
 use serde_json::{Value, json};
 use std::f64::consts::TAU;
+use this_3d_generation::Budget;
 use this_3d_generation::{
     CheckedChoice, StageRefusal,
     native::{Topology, admit_metric_mesh},
@@ -22,7 +23,6 @@ use this_3d_mesh_edit::{
         primitives::{balayage, cercle, coudre},
     },
 };
-use this_3d_generation::Budget;
 
 const W: usize = 0;
 const D: usize = 1;
