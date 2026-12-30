@@ -72,13 +72,19 @@ const TINTS: [Tints; 4] = [
 fn dripstone(seed: u32) -> Mesh {
     let mut a = Dice::new(u64::from(seed) * 71 + 5);
     let (dx, dz, ph) = (a.sign() * 0.07, a.sign() * 0.07, a.between(0.0, TAU));
-    let line: Vec<(Vec3, f32)> = (0..=11)
+    // (Rings enough for the growth rolls to be geometry, sides enough for
+    // the flutes: at twelve rings and nine sides a dripstone was a smooth
+    // cone, the one shape in the cave with no fractal in it.)
+    let line: Vec<(Vec3, f32)> = (0..=40)
         .map(|k| {
-            let t = k as f32 / 11.0;
-            let r = 0.2 * (1.0 - t).powf(1.35) + 0.012 + 0.018 * (1.0 - t) * (t * 23.0 + ph).sin();
+            let t = k as f32 / 40.0;
+            let r = 0.2 * (1.0 - t).powf(1.35)
+                + 0.012
+                + 0.014 * (1.0 - t) * (t * 61.0 + ph).sin()
+                + 0.006 * (1.0 - t) * (t * 149.0 + ph * 2.0).sin();
             (
                 Vec3::new(dx * t * t, 0.08 - 1.08 * t, dz * t * t),
-                if k == 11 {
+                if k == 40 {
                     0.003
                 } else {
                     r * if k == 0 { 1.7 } else { 1.0 }
@@ -87,13 +93,15 @@ fn dripstone(seed: u32) -> Mesh {
         })
         .collect();
     let mut m = Mesh::default();
-    tube(&mut m, &line, 9, &|t, j| {
+    tube(&mut m, &line, 20, &|t, j| {
         0.72 + 0.3 * t + 0.1 * ((j * 7 % 5) as f32 / 4.0 - 0.5)
     });
-    // Flutes: the water has not run as much everywhere.
+    // Flutes at two sizes: the water has not run as much everywhere.
     for i in 0..m.count() {
         let p = m.place(i);
-        let b = 1.0 + 0.5 * (value3([p.x * 9.0, p.y * 2.2, p.z * 9.0], seed) - 0.5);
+        let b = 1.0
+            + 0.42 * (value3([p.x * 9.0, p.y * 2.2, p.z * 9.0], seed) - 0.5)
+            + 0.22 * (value3([p.x * 23.0, p.y * 5.0, p.z * 23.0], seed ^ 0x51) - 0.5);
         m.vertices[i as usize * STRIDE] = p.x * b;
         m.vertices[i as usize * STRIDE + 2] = p.z * b;
     }
@@ -348,8 +356,12 @@ fn clothe(r: &Rock, shell: &Shell, keep: impl Fn(&[Vec3; 3]) -> bool) -> Mesh {
                 let layer = p.y * 1.1 + 1.6 * at(0.16, 41);
                 let bed = value3([layer * 2.3, 0.5, 0.5], g ^ 42);
                 let iron = ((at(0.21, 43) - 0.52) * 4.0).clamp(0.0, 1.0);
-                let mut c = Vec3::splat(0.22 + 0.95 * front * front) * (0.62 + 0.72 * bed);
-                c *= Vec3::ONE.lerp(Vec3::new(1.2, 0.84, 0.6), 0.85 * iron);
+                // (Kept within the range dressed stone is kept in: this tint
+                // multiplies the picture, and at 0.14 to 1.57 it mottled
+                // and burnt where the halls' stone stays even. The hollows
+                // still darken, the beds still tell, by less.)
+                let mut c = Vec3::splat(0.52 + 0.52 * front * front) * (0.8 + 0.4 * bed);
+                c *= Vec3::ONE.lerp(Vec3::new(1.2, 0.84, 0.6), 0.55 * iron);
                 // The floor: flat and low; the gravel goes a little up the slope. (The deck of a bridge is one.)
                 let (bottom, bridge) = (r.bottom(p.x, p.z), r.footing(p.x, p.z));
                 let low = p.y
@@ -567,10 +579,14 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
     let r = Rock::new(g);
     let tints = &TINTS[g.rock];
     let open = g.plan.iter().flatten().filter(|o| **o).count();
+    // (Fine enough that the rock's smallest octave, a hand's breadth, is
+    // carried by the mesh and not only by the picture: at 0.24 the walls
+    // had nothing between half a metre and the texel, and read as wax.
+    // The clusters' level of detail is what makes this affordable to draw.)
     let mesh = if open as f32 * g.cell * g.cell < 3000.0 {
-        0.24
+        0.15
     } else {
-        0.3
+        0.19
     };
     let cut = (CUT / mesh).round() * mesh;
     let facing = Matter {
@@ -1013,10 +1029,13 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
         laid.push(p);
         if torch {
             // (Its plate a little into the rock, its head thirty centimetres from the wall.)
-            let hollow = (0..25)
+            // (Bounded: the fine rock now draws back further, and an
+            // unbounded search would sink the plate, and its lamp with it,
+            // into the coarse rock behind.)
+            let hollow = (0..10)
                 .map(|k| k as f32 * 0.02)
                 .find(|t| r.fine(p - outward * *t - Vec3::Y * 0.2) <= 0.0)
-                .unwrap_or(0.0);
+                .unwrap_or(0.18);
             let here = p + outward * (0.2 - hollow);
             handles.push(Spot {
                 p: here,
@@ -1321,7 +1340,10 @@ mod tests {
             let kept_clear = g.middle(2, 2);
             let h = dress(std::slice::from_ref(&g), &[kept_clear]);
             let n = h.triangles();
-            assert!((25_000..900_000).contains(&n), "{light}: {n} triangles");
+            // (Source triangles, of which the clusters draw a level-of-detail
+            // fraction: the bound rose when the rock's mesh went from 0.24
+            // to 0.15, so its smallest octave is carried by geometry.)
+            assert!((25_000..1_600_000).contains(&n), "{light}: {n} triangles");
             assert_eq!(h.lamps.is_empty(), light == "none");
             assert!(h.lamps.len() <= FIRES && h.beams.len() == 1 && !h.greens.is_empty());
             assert!(

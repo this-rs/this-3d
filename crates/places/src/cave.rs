@@ -362,6 +362,38 @@ fn breaks(p: Vec3, seed: u32) -> (f32, f32) {
     }
     (face, d2.sqrt() - d1.sqrt())
 }
+/// How far rock draws back at every size at once, from about 0 to 1: a self-affine
+/// cascade. Natural fracture and dissolution surfaces keep the same roughness law
+/// from metres to millimetres (Hurst exponent near 0.7–0.8, no preferred scale),
+/// so each octave half the wavelength carries `2^-H` of the height of the one
+/// before: smaller, but steeper. The cascade stops where the mesh stops seeing
+/// (wavelength under twice its pitch would only alias), so the number of
+/// octaves is read off the mesh, not chosen. Vertically the pattern is stretched:
+/// water runs down, and dissolution flutes follow it.
+fn cascade(q: Vec3, seed: u32, mesh: f32) -> f32 {
+    const H: f32 = 0.75;
+    // (Slantwise, so that no octave follows an axis; down is stretched.)
+    let turn = |p: Vec3| Vec3::new(p.x * 0.83 + p.z * 0.55, p.y * 0.55, p.z * 0.83 - p.x * 0.55);
+    let (mut sum, mut f) = (0.0f32, 0.7f32);
+    while 1.0 / f >= 2.0 * mesh {
+        // (Not normalised by the number of octaves: a finer mesh must add
+        // roughness at its size, not dilute the sizes already there.)
+        sum += (f / 0.7).powf(-H) * noise(turn(q) * f, seed ^ (f * 64.0) as u32);
+        f *= 2.0;
+    }
+    (0.5 + 0.34 * sum).clamp(0.0, 1.0)
+}
+/// Dissolution cups: broad hollows parted by sharp crests, as scallops are on a
+/// limestone wall (centimetres to metres, steeper down-current). From about 0 at
+/// a crest to 1 in a cup; the square root makes the crest a singularity, which
+/// is what a receding interface does to its humps.
+fn cups(q: Vec3, seed: u32) -> f32 {
+    let n = noise(
+        Vec3::new(q.x * 0.9 + q.z * 0.44, q.y * 0.5, q.z * 0.9 - q.x * 0.44) * 2.3,
+        seed,
+    );
+    n.abs().sqrt()
+}
 /// The smaller of two numbers, the angle between them rounded over `k`.
 fn rounded(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
@@ -819,9 +851,9 @@ impl Rock {
         if here.d < -2.0 {
             return here.d;
         }
-        self.fine_at(q, self.clearance_here(q, &here), &here)
+        self.fine_at(q, self.clearance_here(q, &here), &here, 0.15)
     }
-    fn fine_at(&self, q: Vec3, v: f32, here: &Here) -> f32 {
+    fn fine_at(&self, q: Vec3, v: f32, here: &Here, mesh: f32) -> f32 {
         if v.abs() > 1.2 {
             return v;
         }
@@ -834,9 +866,13 @@ impl Rock {
                 ((q.x - c[0]) * (q.x - c[0]) + (q.z - c[1]) * (q.z - c[1])).sqrt() / (c[2] * 2.1)
             })
             .fold(3.0, f32::min);
-        let high =
-            smoothstep(0.02, 0.5, q.y - here.floor).max(smoothstep(0.28, 0.5, 1.0 - here.straight))
-                * (0.12 + 0.88 * smoothstep(1.05, 1.5, flowed));
+        // (The floor keeps a third of it: breakdown and sediment are not a
+        // slab, even where one walks. It only ever draws back, so footing
+        // is untouched.)
+        let high = smoothstep(0.02, 0.5, q.y - here.floor)
+            .max(smoothstep(0.28, 0.5, 1.0 - here.straight))
+            .max(0.35)
+            * (0.12 + 0.88 * smoothstep(1.05, 1.5, flowed));
         // (A bridge is thin: the rock hardly draws back there, or it would have holes.)
         let bridge = self
             .survey
@@ -873,11 +909,19 @@ impl Rock {
             ) * 2.1,
             g ^ 0x24,
         );
+        // (Fractures again, a size down: blocks within blocks.)
+        let (finer, fine_crack) = breaks(q0 * Vec3::new(2.6, 3.4, 2.6), g ^ 0x2D);
         v + high
-            * (0.2 * (0.5 + face * (0.35 + 0.65 * smoothstep(0.0, 0.15, crack)))
-                + 0.075 * (0.5 + small)
+            * (0.16 * (0.5 + face * (0.35 + 0.65 * smoothstep(0.0, 0.15, crack)))
+                + 0.06 * (0.5 + small)
+                + 0.035 * (0.5 + finer * (0.35 + 0.65 * smoothstep(0.0, 0.12, fine_crack)))
                 + 0.012 * (1.0 - smoothstep(0.0, 0.3, crack))
-                + 0.05 * (1.0 + noise(q * 2.1, g ^ 0x22)))
+                // (Every size at once, down to what the mesh can carry, and the
+                // cups dissolution leaves: this is the part that was missing,
+                // and the walls read as wax without it.)
+                + 0.24 * cascade(q, g ^ 0x2E, mesh)
+                + 0.1 * cups(q, g ^ 0x2F)
+                + 0.03 * (1.0 + noise(q * 2.1, g ^ 0x22)))
             + 0.012 * (1.0 + noise(q * 1.3, g ^ 0x23))
     }
     /// Where the open is: the normal of the rock. `fine`: of the one that is seen from near.
@@ -963,7 +1007,11 @@ impl Rock {
                     let q = place(i, k, j);
                     if q.y < roof && q.y > here.floor - 1.5 {
                         let r = self.clearance_here(q, &here);
-                        v[rg(i, k, j)] = if fine { self.fine_at(q, r, &here) } else { r };
+                        v[rg(i, k, j)] = if fine {
+                            self.fine_at(q, r, &here, mesh)
+                        } else {
+                            r
+                        };
                     }
                 }
             }
@@ -1074,7 +1122,7 @@ impl Rock {
         m.normals = m
             .places
             .iter()
-            .map(|p| self.normal(*p, if fine { 0.45 * mesh } else { 0.5 * mesh }, fine))
+            .map(|p| self.normal(*p, if fine { 0.3 * mesh } else { 0.5 * mesh }, fine))
             .collect();
         m.compact()
     }
@@ -1807,5 +1855,51 @@ mod tests {
                 .triangles
                 .len();
         assert_eq!(two, whole.triangles.len());
+    }
+
+    /// The rock keeps its roughness at every size: the mean square step over a
+    /// lag grows as the lag to the 2H, H near 0.75, from a hand's breadth to
+    /// metres — it does not flatten out at the small end, which is what made
+    /// the walls read as wax. And a finer mesh is told more octaves, not the
+    /// same ones louder.
+    #[test]
+    fn the_rock_is_rough_at_every_size() {
+        let step = |lag: f32, mesh: f32| {
+            let (mut sum, mut n) = (0.0f64, 0);
+            for k in 0..4000 {
+                let q = Vec3::new(
+                    (k % 64) as f32 * 0.37,
+                    (k / 64 % 8) as f32 * 0.53,
+                    (k / 512) as f32 * 0.71,
+                );
+                let d = f64::from(
+                    cascade(q + Vec3::new(lag, lag * 0.3, lag * 0.6), 7, mesh)
+                        - cascade(q, 7, mesh),
+                );
+                sum += d * d;
+                n += 1;
+            }
+            (sum / f64::from(n)).sqrt()
+        };
+        let lags = [0.1f32, 0.2, 0.4, 0.8, 1.6];
+        let steps: Vec<f64> = lags.iter().map(|l| step(*l, 0.05)).collect();
+        // (The slope of log step against log lag is H.)
+        let h = (steps[4] / steps[0]).ln() / (lags[4] / lags[0]).ln() as f64;
+        assert!(
+            (0.45..=1.05).contains(&h),
+            "H = {h:.2}, steps {steps:.4?} over lags {lags:?}"
+        );
+        assert!(
+            steps.windows(2).all(|w| w[1] > w[0]),
+            "roughness must grow with lag: {steps:.4?}"
+        );
+        // (At a coarse mesh the small octaves are left out, so a short lag
+        // moves less; at a fine mesh they are there.)
+        assert!(
+            step(0.1, 0.05) > 1.3 * step(0.1, 0.3),
+            "fine {} against coarse {}",
+            step(0.1, 0.05),
+            step(0.1, 0.3)
+        );
     }
 }
