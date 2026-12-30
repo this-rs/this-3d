@@ -119,6 +119,12 @@ jobs:
           cargo test --locked --release -p this-3d-places
           cargo clippy --locked -p this-3d-places --all-targets -- -D warnings
           cargo check --locked -p this-3d-places --target wasm32-unknown-unknown
+      - name: Trees, from their roots to the veins of a leaf, and what lies under them
+        run: |
+          cargo fmt -p this-3d-flora -- --check
+          cargo test --locked --release -p this-3d-flora --features glb
+          cargo clippy --locked -p this-3d-flora --all-targets --features glb -- -D warnings
+          cargo check --locked -p this-3d-flora --target wasm32-unknown-unknown
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check

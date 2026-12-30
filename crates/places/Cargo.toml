@@ -7,9 +7,11 @@ publish = false
 
 [dependencies]
 glam = "0.33"
+this-3d = { path = "../.." }
+this-3d-world = { path = "../world" }
 jpeg-encoder = "0.7.1"
 serde_json = "1.0"
-this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "74b59da04e9e2ca98997685ff6281fab60f15cd1" }
+this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "46551c3c7768ef4cabefac72b1bc27a21f130500" }
 
 [dev-dependencies]
 this-3d-clusters = { path = "../clusters" }
