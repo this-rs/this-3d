@@ -220,6 +220,11 @@ pub fn canary() -> [u32; 92] {
     out[12] = overflow.begin(epoch, 2, [3e38; 3], z) as u32;
     out
 }
+/// Exact source shared by opt-in GPU ledger canaries, not the active frame.
+pub const WGSL: &str = include_str!("../gpu/gi_ledger.wgsl");
+/// Standalone compute entry point; no production dispatch.
+pub const WGSL_CANARY: &str = include_str!("../gpu/tests/gi_ledger_canary.wgsl");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,8 +263,3 @@ mod tests {
         assert_eq!((e.n, e.m), (1, 1));
     }
 }
-
-/// Exact source shared by opt-in GPU ledger canaries, not the active frame.
-pub const WGSL: &str = include_str!("../gpu/gi_ledger.wgsl");
-/// Standalone compute entry point; no production dispatch.
-pub const WGSL_CANARY: &str = include_str!("../gpu/tests/gi_ledger_canary.wgsl");

@@ -2,8 +2,20 @@
 name = "this-3d-flora"
 version = "0.1.0"
 edition = "2024"
-description = "Trees that grow: shoots that race for light, branches that die in the shade and bend under their load"
+description = "Trees that grow, from their roots to the veins of a leaf: shoots that race for light, bark that tears as its stem gets thicker, veins that carry what a leaf needs"
 publish = false
 
 [dependencies]
 glam = "0.33"
+miniz_oxide = { version = "0.8", optional = true }
+
+[features]
+# A tree in one file, for any engine.
+glb = ["dep:miniz_oxide"]
+
+[dev-dependencies]
+miniz_oxide = "0.8"
+
+[[example]]
+name = "tree"
+required-features = ["glb"]

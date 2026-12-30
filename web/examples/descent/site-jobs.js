@@ -36,7 +36,7 @@ export function primeStand(origin,prepared,trees,receive){
     // original array, including the immutable, shared tree templates.
     const ground=nearGround(prepared.data);
     worker.postMessage({job:'clearance',lat,lon,generation,
-      stand:{packed,stand,all,grid,trees,ground,jobs:missingShapes(trees)}},Array.from(buffers(ground)));
+      stand:{packed,stand,all,grid,trees:[...trees],ground,jobs:missingShapes(trees)}},Array.from(buffers(ground)));
     return stop;
   }catch{stop();}finally{if(embedded&&url)URL.revokeObjectURL(url);}
 }

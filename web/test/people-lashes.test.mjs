@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import {deepEqual,equal,match,ok} from 'node:assert/strict';
 import {BufferGeometry,Float32BufferAttribute,Group,MeshStandardMaterial,ShaderLib,SkinnedMesh} from 'three';
 import {lightPeople} from '../examples/descent/people-light.js';
-import {dressLashes} from '../presentation/people-lashes.js';
+import {createLidEdges,dressLashes} from '../presentation/people-lashes.js';
 
 function ribbon(){
   const g=new BufferGeometry();
@@ -172,4 +172,34 @@ test('A partial blink rotates the whole lash around one moving follicle, preserv
     const chord=Math.hypot(...previous);
     ok(arc>chord*1.01,'both lower and upper shafts visibly curve');
   }
+});
+
+test('socket opening follows fitted lash roots and blink deltas independently of gaze',()=>{
+  const head=new Group(),lash=ribbon(),eyes=[];
+  head.name='Head';
+  const position=[],offset=[],uv=[];
+  for(const sign of [1,-1]){
+    const eye=new Group();
+    eye.name=sign===1?'eye_left':'eye_right';eye.position.x=.03*sign;
+    eyes.push(eye);head.add(eye);
+    for(const x of [-.9,-.6,-.3,0,.3,.6,.9])for(const side of [-1,1]){
+      position.push(.03*sign+.01*x+side*.000055,(.00365-.003*x*x),.012);
+      uv.push(.95,.05);
+      offset.push(0,-.006,0);
+    }
+  }
+  lash.material.name='hair';
+  lash.geometry.setAttribute('position',new Float32BufferAttribute(position,3));
+  lash.geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
+  lash.geometry.morphAttributes.position=[new Float32BufferAttribute(offset,3)];
+  lash.morphTargetInfluences=[0];
+  head.add(lash);
+  const {uniforms,update}=createLidEdges(head);
+  const [upper,,right]=uniforms.lidEdges.value;
+  update();
+  equal(upper.x.toFixed(2),'3.50');equal(right.z.toFixed(2),'-3.00');
+  eyes[0].rotation.x=.32;
+  lash.morphTargetInfluences[0]=.5;
+  update();update();
+  equal(upper.x.toFixed(2),'0.50');equal(right.x.toFixed(2),'0.50');
 });

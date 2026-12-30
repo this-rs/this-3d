@@ -133,7 +133,7 @@ export function createGaze(root,rest){
       eye.position.z=original[i].z;
     });
   }
-  function update(camera,seconds,held,walking){
+  function update(camera,seconds,held,walking,focus){
     if(!head||!eyes.length)return;
     const time=seconds%rest.duration,base=blink?.evaluate(time);
     const slot=Math.floor(seconds/interval),start=onset(slot);
@@ -161,7 +161,11 @@ export function createGaze(root,rest){
     eyes.forEach((eye,i)=>{
       original[i].q.copy(eye.quaternion);
       const look=(scans[i]??scans[0])?.evaluate(time);
-      if(look)eye.quaternion.multiply(turn.identity().slerp(scanRotation.fromArray(look),held));
+      if(focus!==undefined){
+        // The live rig already contains the scan. A fixed stare damps
+        // the wandering gaze while keeping binocular tracking.
+        eye.quaternion.slerp(turn.identity(),.78*focus*attention);
+      }else if(look)eye.quaternion.multiply(turn.identity().slerp(scanRotation.fromArray(look),held));
       direction.subVectors(target,eye.position).normalize();
       const yaw=Math.atan2(direction.x,direction.z);
       const pitch=-Math.asin(clamp(direction.y,-1,1));
@@ -175,7 +179,7 @@ export function createGaze(root,rest){
     for(const entry of lids){
       const {weights,index}=entry;
       entry.raw=weights[index];
-      const closure=clamp(entry.raw+held*(base?.[index]??0),0,1);
+      const closure=clamp(entry.raw+(focus===undefined?held*(base?.[index]??0):0),0,1);
       // The held smile already raises the lower lid. A second resting
       // closure here would make the pupil disappear behind the lashes.
       const posed=smoothstep(entry.raw,.04,.22)*held;

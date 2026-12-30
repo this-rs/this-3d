@@ -20,9 +20,10 @@ assert.deepEqual([surface.triangles, surface.clusters, surface.levels, surface.d
 assert.throws(() => readClusters(file().subarray(0, 100)), /not as long as it says/);
 
 // A device that keeps what it was asked for, by the names of WebGPU.
-Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
-  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2}});
+Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, VERTEX: 32, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
+  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2, STORAGE_BINDING: 8}});
 const asked: string[] = [], alive = new Set<string>(), written = new Map<string, ArrayBuffer>();
+const deferred: string[] = [];
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
 const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, setVertexBuffer() {}, drawIndirect() { asked.push(`${label}: by tiles`); }, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => ({})};
@@ -33,6 +34,14 @@ const device = {
   }, writeTexture() {}, submit(_buffers?: unknown[]) {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
   createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
+  createComputePipeline({label, compute}: {label: string, compute: {entryPoint: string}}) {
+    assert.ok(compute.entryPoint);
+    deferred.push(label);
+    return {};
+  },
+  createRenderPipeline({label}: {label: string}) {
+    assert.fail(`unexpected synchronous render pipeline: ${label}`);
+  },
 };
 const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12, near: 64}});
 await drawing.ready();
@@ -55,12 +64,18 @@ assert.ok(asked.splice(before).every(step => !step.startsWith('eye')));
 // And light that goes on from what it falls on: the world around the eye, told anew; and the ways from every other one of 320 by 180 tiles,
 // with what comes back along them.
 const first = asked.length;
+assert.deepEqual(deferred, [], 'ordinary views do not compile the bounced-light pipelines');
 drawing.draw(encoder, {...view, steady: true, bounced: true, reflections: true}, {});
+assert.equal(deferred.filter(name => name === 'begin_near').length, 1);
+assert.equal(deferred.length, 19);
+assert.equal(new Set(deferred).size, 17);
 const own = asked.splice(first).filter(step => /^near|^light/.test(step));
 assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 2048 × 1', 'light, follow: 16384 × 1',
   ...Array(4).fill('light, settle: 40 × 23')]);
 const told: Told = await drawing.tell();
 assert.deepEqual([told.visible, told.triangles, told.near, told.short], [[0, 0], [0, 0], 0, []]);
+drawing.draw(encoder, {...view, steady: true, bounced: true, reflections: true}, {});
+assert.equal(deferred.length, 19, 'the second bounced view reuses all its pipelines');
 const small = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm'});
 await small.ready(); small.resize(64, 64); small.stand([]);
 assert.throws(() => small.draw(encoder, {...view, bounced: true}, {}), /`rooms.near` has no room/);

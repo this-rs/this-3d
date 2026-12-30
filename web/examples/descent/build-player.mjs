@@ -33,7 +33,7 @@ export async function buildExplorer({build, outdir, planet, lead, district, plug
     .replace(/<template(?: id="software-flight")?>[\s\S]*?<\/template>/g, '');
   mkdirSync(outdir, {recursive: true});
   cpSync(join(import.meta.dirname, 'materials'), join(outdir, 'materials'), {
-    recursive: true, filter: source => !basename(source).startsWith('snow_02_'),
+    recursive: true, filter: source => !basename(source).startsWith('snow_02_') && basename(source)!=='bonjour.mp3',
   });
   writeFileSync(join(outdir, 'bake-worker.js'), worker);
   writeFileSync(join(outdir, 'player.js'), player);

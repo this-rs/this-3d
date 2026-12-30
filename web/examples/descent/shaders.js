@@ -10,6 +10,7 @@ import {weatherGLSL,weatherShadowGLSL} from './weather.js';
 import {printGLSL,farPrintGLSL} from './tracks.js';
 import {stoneGLSL} from './stone.js';
 import {forestWeightGLSL} from './forest.js';
+import {fallenGLSL} from './leaf-look.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
 import {daylightGLSL} from '../../src/daylight.js';
@@ -231,6 +232,36 @@ ${forestWeightGLSL}
 ${stoneGLSL}
 
 #ifndef RIDGE
+${fallenGLSL}
+// What lies there of layer kind, turned another way every half metre so
+// that it nowhere comes again: of the three pieces that meet, the one that
+// is higher covers the other two. lean: which way that looks.
+vec4 strewn(vec2 p,mat2 dp,float kind,out vec2 lean){
+  const float wide=${(1.2).toFixed(1)};
+  vec2 s=p/.62,q=vec2(s.x-.57735*s.y,1.1547*s.y),f=fract(q);
+  ivec2 cell=ivec2(floor(q));
+  bool over=f.x+f.y>1.;
+  vec3 share=over?vec3(1.-f.y,1.-f.x,f.x+f.y-1.):vec3(f.x,f.y,1.-f.x-f.y);
+  vec4 sum=vec4(0.);
+  lean=vec2(0.);
+  float all=0.;
+  for(int k=0;k<3;k++){
+    ivec2 corner=k==0?ivec2(1,0):k==1?ivec2(0,1):over?ivec2(1,1):ivec2(0,0);
+    float w=share[k];
+    if(w<.03)continue;
+    uvec3 h=depositHash(ivec3(cell+corner,int(kind)));
+    vec3 r=vec3(h>>9u)*(1./8388608.);
+    float a=6.2832*r.x;
+    mat2 turn=mat2(cos(a),-sin(a),sin(a),cos(a));
+    vec4 one=textureGrad(minerals,vec3(turn*p/wide+r.yz,kind),turn*dp[0]/wide,turn*dp[1]/wide);
+    w*=w;w*=w*(.02+one.b*one.b*one.b);
+    sum+=w*one;all+=w;
+    lean+=w*((one.rg*2.-1.)*turn);
+  }
+  lean/=max(1e-6,all);
+  return sum/max(1e-6,all);
+}
+
 // The low-frequency mask is tied to the trail, not to the pixel grid.
 // Its independent channels warp and rotate the two mineral samples.
 // Separate lobes keep pale rock chips visible on compacted dark earth.
@@ -326,6 +357,42 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
     soil=mix(soil,soilPigment(soil,understory),vegetated);
     soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
   }
+  // Leaves and needles over it, as crates/flora has let them fall: thin
+  // at the edge of a wood, where the soil comes through first where they
+  // lie low, and thick under its crowns.
+  float fallen=0.;
+  vec2 lying=vec2(0.);
+  float outside=max(abs(p.x),abs(p.y));
+  if(vegetated>.02&&outside<500.){
+    vec2 much=texture(pathMask,vec3(p/1024.+.5,3.)).rg*(1.-smoothstep(420.,500.,outside));
+    // Moss on what they leave free, where it is damp.
+    float open=0.;
+    much*=smoothstep(0.,.35,vegetated)*(1.-.55*smoothstep(.55,.95,patchiness.g+.4*stems));
+    vec3 cover=vec3(0.);
+    float top=0.;
+    for(int kind=0;kind<2;kind++){
+      float there=much[kind];
+      if(there<.02)continue;
+      vec2 lean;
+      vec4 one=strewn(p,dp,3.+float(kind),lean);
+      float own=smoothstep(-.10,.14,there*1.30-.86+.62*(one.b-.34)+.24*noise.x);
+      // Beech leaves lie on the needles, unless there are few.
+      own*=1.-(kind==1?.82*fallen:0.);
+      cover+=own*fallenColour(float(kind),one.a);lying+=own*lean;fallen+=own;
+    }
+    open=smoothstep(.05,.4,vegetated)*smoothstep(.12,.45,understory.damp)*(1.-min(1.,fallen))*(1.-smoothstep(35.,70.,groundDistance));
+    if(open>.02){
+      vec2 lean;
+      vec4 one=strewn(p,dp,5.,lean);
+      float own=open*smoothstep(-.25,.10,one.b-.30+.8*noise.y+.5*(patchiness.r-.5));
+      cover+=own*fallenColour(2.,one.a)*mix(vec3(1.),vec3(1.35,1.22,.9),patchiness.r);lying+=own*lean;fallen+=own;
+    }
+    if(fallen>0.){
+      cover/=fallen;lying/=fallen;fallen=min(1.,fallen);
+      soil=mix(soil,pow(cover,vec3(1./2.2)),fallen);
+      sprouts=max(sprouts,fallen);
+    }
+  }
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.
@@ -341,6 +408,7 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 gradient=(u*dFdx(relief)+v*dFdy(relief))*sign(det)/max(1e-8,abs(det));
   vec3 chipsNormal=vec3(2.*stones,0.).xzy;
   n=normalize(n-gradient*gritWeight*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
+  if(fallen>0.)n=normalize(n+1.15*fallen*(vec3(lying.x,0.,lying.y)-face*dot(vec3(lying.x,0.,lying.y),face)));
   float sand=0.;
   #ifdef LITTORAL
     // Graded sand in the wash zone. Keep individual gravel inclusions

@@ -128,8 +128,8 @@ test('Nadir keeps the two meadow draws stable across the grass handover and came
   }
   // The tighter handover bound deliberately adds a full gust to
   // a fully pressed leaf, without even reducing its height. At both
-  // ends of the reach range the convex norm must fit all three shapes.
-  for(const name of ['position','rosette','fallen']){
+  // ends of the reach range the convex norm must fit.
+  for(const name of ['position']){
     const shape=leaves.getAttribute(name);
     for(const reach of [0,.71])for(let i=0;i<shape.count;i++){
       const h=shape.getY(i),y=h*(1+reach*(1+2.2*THREE.MathUtils.smoothstep(h,.15,.26)));

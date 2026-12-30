@@ -1,24 +1,37 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Group} from 'three';
+import {leafTexture} from '../examples/descent/wood.js';
+import {wood} from './support/grown-stand.mjs';
 import {bakeMeadow,createMeadow} from '../examples/descent/meadow.js';
 
-test('fallen blades cross the soil and stay inside the existing ribbon bound',t=>{
-  const group=new Group(),meadow=createMeadow(group,()=>0,{}, {x:0,y:1,z:0});
+test('dead leaves lie on the soil and seedlings stand in it, within the bound of their tuft',t=>{
+  const group=new Group(),library={blade:leafTexture(wood)};
+  const meadow=createMeadow(group,()=>0,{},{x:0,y:1,z:0},undefined,null,0,()=>0,null,null,library);
   t.after(()=>{
     meadow.dispose();
+    library.herbs.dispose();library.blade.dispose();
     for(const mesh of group.children){mesh.geometry.dispose();mesh.material.dispose();}
   });
-  const {fallen,position}=group.children[0].geometry.attributes;
-  equal(fallen.count,position.count);
-  let buried=0;
-  for(let i=0;i<fallen.count;i++){
-    const h=fallen.getY(i);
-    if(h<0)buried++;
-    ok(h<.05);
-    ok(Math.hypot(fallen.getX(i),h,fallen.getZ(i))<.45);
+  const [blades,litter]=group.children,{position,middle,trait,normal,sheet,foot}=litter.geometry.attributes;
+  // They stand where the meadow has put them: these are its own records.
+  equal(foot.data,blades.geometry.attributes.foot.data);
+  const leaves=new Map();
+  for(let i=0;i<position.count;i++){
+    const at=[0,1,2].map(a=>middle.getComponent(i,a)+position.getComponent(i,a));
+    ok(Math.hypot(...at)<.56&&Math.abs(Math.hypot(normal.getX(i),normal.getY(i),normal.getZ(i))-1)<1e-5);
+    ok(sheet.getX(i)>=0&&sheet.getX(i)<=1&&sheet.getY(i)>=0&&sheet.getY(i)<=1);
+    if(trait.getX(i)<0)continue;
+    const key=trait.getZ(i)+'/'+trait.getY(i);
+    leaves.set(key,[...leaves.get(key)??[],position.getY(i)]);
   }
-  ok(buried>fallen.count*.15&&buried<fallen.count*.6);
+  ok(leaves.size===18);
+  for(const [key,heights] of leaves){
+    const low=Math.min(...heights),high=Math.max(...heights);
+    // What has dried curls, and still lies there.
+    if(key.startsWith('0'))ok(low>=0&&low<.004&&high<.06&&high-low>.002,key+' from '+low+' to '+high);
+    else ok(low>.05&&high<.2);
+  }
 });
 
 test('crown competition changes both meadow bands locally without displacing any roots',()=>{

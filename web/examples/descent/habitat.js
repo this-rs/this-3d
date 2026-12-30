@@ -180,6 +180,8 @@ function sprout(data,root,kind,scale,petal,rand){
   }
 }
 
+// How far its longest leaf goes from its root, for a plant of size one.
+const spans={torch:.81,rosette:.39,fern:.58,rush:.53,oat:.38,bloom:.38};
 // Linear reflectance and number of rays around the central disc.
 const petals=[[.88,.75,.49,9],[.68,.37,.025,7],[.24,.104,.38,5],[.55,.105,.15,6]];
 export function sproutRadius(root,data){
@@ -196,7 +198,10 @@ export function sproutRadius(root,data){
   }
   return r;
 }
-export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map(),admission){
+export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map(),room=()=>1,admission){
+  // Preserve the existing source-footprint admission-only call as well as
+  // the ground-plan caller. Both apply when the renderer supplies both.
+  if(typeof room!=='function'){admission=room;room=()=>1;}
   const map=createPlacement(origin),patches=new Map();
   searchFrame(origin,x,z).visit(3.61,reach+10,475391,(point,rand,seed)=>{
     if(previous.has(seed)){patches.set(seed,previous.get(seed));return;}
@@ -235,11 +240,14 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map(),admissio
       if(!(root.y>.015))continue;
       // Skipping one waterlogged root never changes its neighbours.
       const shape=randomStream(seed^Math.imul(i+1,73856093));
-      if(!admission){sprout(data,root,kind,size*(.71+.52*shape()),petal,shape);continue;}
-      // Each sprout already owns its own random stream. Admit its exact
-      // generated strip payload before adding it to the resident patch.
+      // Fit to the physical ground plan before testing the actual source
+      // footprint. The same candidate and random stream serve both gates.
+      const grown=size*(.71+.52*shape()),fits=room(root.x,root.z)/(spans[kind]*grown);
+      if(!(fits>.35))continue;
+      const fitted=grown*Math.min(1,fits);
+      if(!admission){sprout(data,root,kind,fitted,petal,shape);continue;}
       const candidate=[];
-      sprout(candidate,root,kind,size*(.71+.52*shape()),petal,shape);
+      sprout(candidate,root,kind,fitted,petal,shape);
       if(!candidate.length)continue;
       const owner=admission.mask(root.x,root.z,sproutRadius(root,candidate));
       if(owner){admission.stats.removed++;admission.stats.removedStrips+=candidate.length/stride;
@@ -253,7 +261,7 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map(),admissio
   return patches;
 }
 
-function plants({origin,groundAt,uniforms,plantingMask}){
+function plants({origin,groundAt,uniforms,room,plantingMask}){
   const admission=plantingMask?{mask:plantingMask,stats:{removed:0,retained:0,removedStrips:0,retainedStrips:0,byParcel:{}}}:undefined;
   const geometry=new THREE.InstancedBufferGeometry(),vertices=[],triangles=[];
   for(let i=0;i<=5;i++){
@@ -278,7 +286,7 @@ function plants({origin,groundAt,uniforms,plantingMask}){
   function update(camera,nests){
     const {x,z}=camera.position;
     if(Math.hypot(x-east,z-south)>6){
-      patches=plantPatches(origin,groundAt,x,z,patches,admission);
+      patches=plantPatches(origin,groundAt,x,z,patches,room,admission);
       east=x;south=z;
     }
     camera.updateMatrixWorld();
@@ -309,9 +317,9 @@ function plants({origin,groundAt,uniforms,plantingMask}){
   return {mesh,update,planting:admission?.stats};
 }
 
-export function createHabitat({origin,groundAt,uniforms,plantingMask}){
-  const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms,plantingMask});
-  const birds=createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame});
+export function createHabitat({origin,groundAt,uniforms,room,plantingMask}){
+  const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms,room,plantingMask});
+  const birds=createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame,room});
   group.add(flora.mesh,birds.mesh);
   return {group,planting:flora.planting,update(clearance,camera,faunaTime){
     group.visible=clearance<320;

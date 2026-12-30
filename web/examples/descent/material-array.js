@@ -53,20 +53,22 @@ export function snowTexels(){
 }
 
 // One sampler for three independent charts, each with its own mip chain.
-export function groundLayers(trail,powder,canopy,aerial){
+// `floor`: what has come down from the trees, in the chart of `canopy`.
+export function groundLayers(trail,powder,canopy,aerial,floor){
   const {width,height,data}=trail.image;
   if(width!==canopy.image.width||height!==canopy.image.height||
      data.length!==powder.length||data.length!==4*width*height||
-     (aerial&&aerial.length!==2*width*height))throw Error('Incompatible ground maps');
-  const bytes=new Uint8Array(3*data.length);
+     (floor&&floor.length!==2*width*height)||(aerial&&aerial.length!==2*width*height))throw Error('Incompatible ground maps');
+  const bytes=new Uint8Array(4*data.length);
   bytes.set(data);
   bytes.set(powder,data.length);
   const c=canopy.image.data;
   for(let i=0,j=2*data.length;i<c.length;i+=2,j+=4){
     bytes[j]=c[i];bytes[j+1]=c[i+1];
     if(aerial){bytes[j+2]=aerial[i];bytes[j+3]=aerial[i+1];}
+    if(floor){bytes[j+data.length]=floor[i];bytes[j+data.length+1]=floor[i+1];}
   }
-  return layers(bytes,width,height,1);
+  return layers(bytes,width,height,1,4);
 }
 
 // The soil scans and procedural grains all use the same repeat, mip
@@ -78,19 +80,21 @@ export function mineralTexels({earth,gravel}){
   return result;
 }
 
-export function mineralLayers(grains,{colour,normal,anisotropy}){
+// `floors`: the leaves and the needles that crates/flora has let fall.
+export function mineralLayers(grains,{colour,normal,anisotropy},floors=[]){
   const {width,height,data}=grains.image;
-  if(data.length!==4*width*height||data.length!==colour.length||normal.length!==colour.length)
+  if(data.length!==4*width*height||data.length!==colour.length||normal.length!==colour.length||floors.some(f=>f.data.length!==data.length))
     throw Error('Incompatible mineral maps');
-  const bytes=new Uint8Array(3*data.length);
+  const bytes=new Uint8Array((3+floors.length)*data.length);
   bytes.set(data);
   bytes.set(colour,data.length);
   bytes.set(normal,2*data.length);
-  return layers(bytes,width,height,anisotropy);
+  floors.forEach((floor,i)=>bytes.set(floor.data,(3+i)*data.length));
+  return layers(bytes,width,height,anisotropy,3+floors.length);
 }
 
-function layers(bytes,width,height,anisotropy){
-  const texture=new DataArrayTexture(bytes,width,height,3);
+function layers(bytes,width,height,anisotropy,count){
+  const texture=new DataArrayTexture(bytes,width,height,count);
   texture.anisotropy=anisotropy;
   texture.wrapS=texture.wrapT=RepeatWrapping;
   texture.magFilter=LinearFilter;

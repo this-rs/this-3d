@@ -102,7 +102,8 @@ function grade(normal,k=0){
 
 // Planting needs the same centimetre heights as the walker, but none
 // of the moving mesh, skirt, culling or shadow buffers.
-export function treadSurface(rootHeight,seed=0,origin){
+// `mounds`: what the trees have made of it, in metres up at a place.
+export function treadSurface(rootHeight,seed=0,origin,mounds){
   if(origin){
     const material=groundForm(origin);
     const slope=new Float32Array([0,1,0]);
@@ -112,7 +113,8 @@ export function treadSurface(rootHeight,seed=0,origin){
         rootHeight(x,z,slope);
         up=grade(slope);
       }
-      return material.sample(x,z,y,up,0);
+      const own=material.sample(x,z,y,up,0);
+      return mounds?own+mounds(x,z)*smooth((y+.1)/.4):own;
     }
     function height(x,z,normal){
       const n=ArrayBuffer.isView(normal)?normal:slope;
@@ -141,8 +143,8 @@ export function treadSurface(rootHeight,seed=0,origin){
   return {height,relief};
 }
 
-export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin}={}){
-  const {height,relief}=treadSurface(rootHeight,seed,origin);
+export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin,mounds}={}){
+  const {height,relief}=treadSurface(rootHeight,seed,origin,mounds);
   const {count,lookup,adjacent,fade,xs,zs,border,indices,tiles}=layout??=topology();
   const geometry=new T.BufferGeometry();
   const data=new Float32Array(8*(count+border.length));

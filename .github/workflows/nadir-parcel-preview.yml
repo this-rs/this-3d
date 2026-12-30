@@ -25,6 +25,15 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      # The original waterfront is older than either parent of the PR merge.
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this-3d
+          ref: d3f46e0851f963258b3b8d99d7bd91c1943f531a
+          path: waterfront-baseline
+          sparse-checkout: web/examples/descent/waterfront.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: this-rs/this-3d
@@ -56,7 +65,7 @@ jobs:
       - name: Prove source exterior geometry and existing vegetation regressions
         run: |
           set -o pipefail
-          git show d3f46e0851f963258b3b8d99d7bd91c1943f531a:web/examples/descent/waterfront.js > web/examples/descent/waterfront-reference.js
+          cp waterfront-baseline/web/examples/descent/waterfront.js web/examples/descent/waterfront-reference.js
           test "$(git hash-object web/examples/descent/waterfront-reference.js)" = 6a283274d56361d20212f9df5218e63f615922a3
           node web/test/waterfront-ownership-candidate.mjs web/examples/descent/waterfront-reference.js | tee parcel-qualification/source.log
           node --test web/test/descent-{grove,habitat,meadow,plant-light,waterfront}.test.mjs | tee parcel-qualification/regressions.log
