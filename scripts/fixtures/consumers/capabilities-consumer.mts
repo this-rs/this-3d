@@ -6,10 +6,6 @@ import {AnimationClip, Group, Object3D, PerspectiveCamera, VectorKeyframeTrack} 
 import {createAssetAnimator} from '@this-rs/3d/asset-animation';
 import {createAssetLod} from '@this-rs/3d/asset-lod';
 import {assetLevels, createAssetCatalog, placeAsset, type AssetMetadata, type AssetRecord, type PlacedAsset} from '@this-rs/3d/assets';
-import {createCatchment} from '@this-rs/3d/catchment';
-import {hailJourney} from '@this-rs/3d/hail';
-import {hydrometeor} from '@this-rs/3d/hydrometeors';
-import {hailImpact} from '@this-rs/3d/material-impact';
 import {combustion} from '@this-rs/3d/combustion';
 import {hailImpact, surfaceMaterials} from '@this-rs/3d/material-impact';
 import {hailJourney} from '@this-rs/3d/hail';
