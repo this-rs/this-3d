@@ -29580,7 +29580,7 @@
     "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
     "file": "crates/people/src/glb.rs",
     "find": "stage.then(|| crate::stage::lighter(p, form))",
-    "replace": "stage.then(|| (p.clone().into_owned(), Mesh::default()))",
+    "replace": "stage.then(|| Ok::<_, String>((p.clone().into_owned(), Mesh::default())))",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
   },
@@ -30821,6 +30821,62 @@
    ],
    "fails": [
     "rock_that_is_cut_finer_has_no_hole"
+   ]
+  },
+  {
+   "id": "hail-drops-accreted-mass",
+   "issue": 14,
+   "why": "The trajectory loses its record of captured cloud water.",
+   "file": "web/src/hail.js",
+   "find": "caught+=collected;",
+   "replace": "caught+=0;",
+   "tests": [
+    "test/hail.test.mjs"
+   ],
+   "fails": [
+    "dry rime, wet accretion, film drainage and melting conserve water"
+   ]
+  },
+  {
+   "id": "wet-ice-keeps-dry-recoil",
+   "issue": 14,
+   "why": "A water film no longer damps rebound.",
+   "file": "web/src/material-impact.js",
+   "find": "(1-.63*clamp(wetness))",
+   "replace": "1",
+   "tests": [
+    "test/material-impact.test.mjs"
+   ],
+   "fails": [
+    "wetness damps recoil, separating bodies and fully melted drops cannot bounce"
+   ]
+  },
+  {
+   "id": "rain-uses-ice-density",
+   "issue": 14,
+   "why": "Liquid drops are weighed at the density of ice.",
+   "file": "web/src/hydrometeors.js",
+   "find": "mass:1000*volume",
+   "replace": "mass:917*volume",
+   "tests": [
+    "test/hydrometeors.test.mjs"
+   ],
+   "fails": [
+    "volume, deformation, optics and settling depend on phase and diameter"
+   ]
+  },
+  {
+   "id": "runoff-disappears-before-routing",
+   "issue": 14,
+   "why": "Water released locally vanishes before crossing a cell face.",
+   "file": "web/src/catchment.js",
+   "find": "(stock.liquid+stock.runoff)*.001",
+   "replace": "stock.liquid*.001",
+   "tests": [
+    "test/catchment.test.mjs"
+   ],
+   "fails": [
+    "one cell recovers all vertical transfers, including locally released runoff"
    ]
   }
  ]
