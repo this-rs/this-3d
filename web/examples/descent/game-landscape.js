@@ -3,8 +3,9 @@
 // the physics world or the local shadow map.
 import {BufferAttribute,BufferGeometry,Group,Matrix2,Mesh,ShaderMaterial,Vector3,Vector4} from 'three';
 import {worldFrame} from './world.js';
+export {worldFrame};
 import {spindrift} from './spindrift.js';
-import {gameGlintGLSL} from '../../src/water-optics.js';
+import {gameGlintGLSL,seaLightingGLSL} from '../../src/water-optics.js';
 import {EFFECTS} from '../../src/effects-shader.js';
 import {oceanGLSL,oceanSpectrum} from '../../src/ocean.js';
 import {coastalWater,joinCoast,joinGround} from './game-coast.js';
@@ -12,6 +13,7 @@ import {grid} from './site.js';
 import {groundForm,groundMix} from './ground-form.js';
 import {groundField,gameFoldGLSL} from './game-ground.js';
 import {createMeadow} from './meadow.js';
+import {siteHabitat} from './forest.js';
 import {growingSun,plantLight} from './plant-light.js';
 import {bakeGameForest,gameForest} from './game-forest.js';
 import {landscapeDetail,ringLevels} from './game-detail.js';
@@ -25,7 +27,7 @@ import {surfaceDetailGLSL} from '../../presentation/surface-detail.js';
 export function gameGround(sky){
   const site=sky?worldFrame(sky.latitude,sky.longitude):null;
   const datum=site?Math.max(0,site.height(0,0)):0;
-  if(site)site.home=false; // the trail belongs to the explorer, not the authored level
+  if(site&&!sky.nadir)site.home=false; // the trail belongs to the explorer, not the authored level
   const form=site&&groundForm(site);
   return (positions,normals)=>{
     const colours=new Uint8Array(normals.length);
@@ -90,7 +92,7 @@ function gameRings(site,half,levels,minStep,budget){
 
 // This is the explorer's mesh producer. Keep the annuli and leave the
 // central patch to the authored level or the live WASM terrain tiles.
-export function distantRelief(site,extent,sea=false,stage=false,half=grid.half,budget=0){
+export function distantRelief(site,extent,sea=false,stage=false,half=grid.half,budget=0,nadir=false){
   const guard=Math.max(16,extent),base=Math.max(0,site.height(0,0));
   const minStep=2*guard/half,levels=ringLevels(guard);
   const {vertices,annuli,centers,coreLength}=gameRings(site,half,levels,minStep,budget);
@@ -99,7 +101,9 @@ export function distantRelief(site,extent,sea=false,stage=false,half=grid.half,b
   const elevations=new Float32Array(count),pigments=new Float32Array(count*3);
   for(let i=0;i<count;i++){
     const j=i*stride,x=vertices[j],z=vertices[j+2],h=vertices[j+3];
-    const blend=smooth((Math.max(Math.abs(x),Math.abs(z))-guard)/(guard+65));
+    // A planetary window has the same bed on both sides. A transition
+    // towards the stage height would carve a square valley around it.
+    const blend=nadir?1:smooth((Math.max(Math.abs(x),Math.abs(z))-guard)/(guard+65));
     // Preserve the curvature and the resolved surface at each octave.
     // Fade down the first strip to avoid clipping through the level.
     const height=vertices[j+1]-Math.min(h,0)-base;
@@ -189,6 +193,12 @@ uniform float diffuse,seconds;
 #define OCEAN_PACKETS
 ${oceanGLSL}
 ${gameGlintGLSL}
+#ifdef NADIR_DAY
+  ${seaLightingGLSL}
+  #ifndef FX_WATER_LIGHT
+  uniform float moonTransmission;
+  #endif
+#endif
 #ifdef FX_WATER_LIGHT
 ${EFFECTS}
 uniform vec3 uColor,uAbyss,uSky,uHorizon,coastGround;
@@ -232,6 +242,14 @@ vec3 openSea(vec3 ray,float span){
       float ct=sqrt(1.-(1.-incidence*incidence)/1.777);
       body=mix(uAbyss,uColor,exp(-(1.-uAbyss)*vec3(.43,.23,.17)*(uDepth/ct)));
     #endif
+    #ifdef NADIR_DAY
+    vec3 c=mix(seaAbyss*dayFill(sun.y),reflected,f);
+    c+=dayBeam*solarGlint(waterNormal,ray,r,sun,incidence,0.,0.);
+    if(moonlight>0.&&moonDirection.y>0.){
+      float slope=lunarSlope(oceanParams.w,span,0.);
+      c+=dayLunarTint()*(moonlight*moonTransmission*waterGlint(waterNormal,ray,moonDirection,incidence,slope));
+    }
+    #else
     vec3 c=mix(body*diffuse,reflected,f);
     float rough=.009+oceanParams.w*(.039+.064*smoothstep(.02,.75,span))
                 +.024*smoothstep(.07,.235,waves.w);
@@ -242,6 +260,7 @@ vec3 openSea(vec3 ray,float span){
         vec3 white=vec3(.68,.78,.81)*(diffuse+.043*waterBeam*max(0.,dot(waterNormal,source)));
         c=mix(c,white,uFoam*foam.x*(.52+.37*smoothstep(-.1,.24,waves.w)));
       }
+    #endif
     #endif
     return c;
 }
@@ -268,17 +287,26 @@ void main(){
         if(offshore>0.)c=mix(c,openSea(ray,pixel.span),offshore);
       }else c=openSea(ray,pixel.span);
       #endif
+      #ifndef NADIR_DAY
       c=mix(horizon,c,exp(-range*.000093*offshore));
+      #endif
     #else
       c=openSea(ray,pixel.span);
+      #ifndef NADIR_DAY
       c=mix(horizon,c,exp(-range*.000093));
+      #endif
     #endif
   }else{
     // Terrain colour depends on elevation, exposure and slope. Texture
     // coordinates remain in metres when the player turns or walks.
     c=landLight(site-landOrigin,height,heightSpan,pixel,n,pigment,beam,source,diffuse);
+    #ifndef NADIR_DAY
     c=mix(horizon,c,exp(-range*vec3(.000081,.000096,.00012)));
+    #endif
   }
+  #ifdef NADIR_DAY
+    c=localAir(c,ray,range);
+  #endif
   gl_FragColor=vec4(c,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -286,12 +314,12 @@ void main(){
 
 // Render-independent reply for an in-process build or a transferable
 // worker message. The same buffers survive graphics-context restoration.
-export function bakeLandscape({latitude,longitude,extent,sea,stage,quality},solver){
+export function bakeLandscape({latitude,longitude,extent,sea,stage,quality,nadir},solver){
   if(extent>=30000)return null;
   const site=worldFrame(latitude,longitude);
   const detail=solver?landscapeDetail(solver,{extent,stage,sea,quality,seed:site.seed}):null;
   const reserve=detail?Math.max(0,detail.budget-detail.triangles-(sea?2048:stage?0:4352)):0;
-  const geometry=distantRelief(site,extent,sea,stage,detail?.half,reserve);
+  const geometry=distantRelief(site,extent,sea,stage,detail?.half,reserve,nadir);
   if(detail)detail.triangles=geometry.index.count/3+6*detail.trees;
   const forest=sea?null:bakeGameForest(site,geometry,extent,solver,detail);
   const attributes=Object.entries(geometry.attributes).map(([name,{array,itemSize}])=>({name,array,itemSize}));
@@ -311,12 +339,22 @@ export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,o
   const geometry=new BufferGeometry();
   for(const {name,array,itemSize} of attributes)geometry.setAttribute(name,new BufferAttribute(array,itemSize));
   geometry.setIndex(new BufferAttribute(index,1));
-  const water=sea?coastalWater(options.effects,options.waterId):null;
   const half=detail?.half??grid.half;
+  const land=groundField({...options,surface:air.surface});
+  let water=sea||options.nadir?coastalWater(options.effects,options.waterId):null;
+  // Only continue a sheet centred on Nadir's sea level that spans the
+  // entire playable bed. An authored pond cannot drive the offshore sea.
+  if(water&&!sea){
+    const p=options.effects.objects.get(options.waterId).position;
+    const {width,height}=water.geometry.parameters;
+    const {cote,etendue}=options.terrain??{};
+    if(!cote||p.x||p.z||Math.abs(p.y+land.uniforms.datum.value)>.001||
+      [width,height].some((d,i)=>d!==2*Math.ceil(etendue.max[i]/cote)*cote))water=null;
+  }
   let vertex=vertexShader,defines={},margin=0;
   const seaChart=new Matrix2();
   if(water){
-    margin=joinCoast(geometry,half,water.geometry);
+    if(sea)margin=joinCoast(geometry,half,water.geometry);
     // Authored waves move against the wind axis (+omega*t), the deep
     // water spectrum towards +Z. This orthogonal chart is its own inverse.
     const {x,y:z}=water.material.uniforms.uWaterWind.value;
@@ -327,7 +365,7 @@ export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,o
     defines={FX_WATER_LIGHT:1,FX_LATTICE:1};
     if(water.material.defines.NADIR_SEA)defines.NADIR_SEA=1;
   }
-  const land=groundField({...options,surface:air.surface});
+  if(air.surface?.day)defines.NADIR_DAY=1;
   const u={...water?.material.uniforms,coast:{value:Math.max(16,options.extent)},ringScale:{value:1.5/half},
     coastGround:{value:options.ground??new Vector3()},seaChart:{value:seaChart},
     nadirSky:{value:air.texture},...land.uniforms,landOrigin:{value:new Vector3().fromArray(center)},beam:{value:new Vector3()},
@@ -340,9 +378,9 @@ export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,o
     u.oceanParams=inputs.oceanParams;
     u.seconds=inputs.seconds;
   }
-  if(options.terrain&&!water&&(!detail||detail.triangles+4352<=detail.budget))
-    margin=joinGround(geometry,half,options.terrain,u.datum.value);
-  const transition=margin&&!water?{
+  if(options.terrain&&!sea&&(!detail||detail.triangles+4352<=detail.budget))
+    margin=joinGround(geometry,half,options.terrain,u.datum.value,water?.geometry);
+  const transition=margin&&!sea?{
     nadirEdge:{value:options.terrain.etendue.max.map(x=>Math.ceil(x/options.terrain.cote)*options.terrain.cote)},
     nadirBeam:u.beam,nadirSource:u.source,nadirDiffuse:u.diffuse,
   }:null;
@@ -355,7 +393,7 @@ export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,o
   mesh.name='Nadir · horizon';
   mesh.position.fromArray(center);
   mesh.raycast=()=>{};
-  const handle=water&&options.effects.objects.get(options.waterId);
+  const handle=sea&&water&&options.effects.objects.get(options.waterId);
   return {mesh,transition,detail:margin&&detail?{...detail,triangles:detail.triangles+margin}:detail,stand:baked.forest?.stand,
     animate(seconds){
       u.seconds.value=seconds;
@@ -375,14 +413,16 @@ export function gameLandscape(options,air,panorama,baked=bakeLandscape(options,o
 
 // Use the explorer's cell sampler, herb atlas, curved blades and LODs.
 // Only the height probe changes. Missing tiles cannot grow floating roots.
-export function gameMeadow({latitude,longitude,seed,height}){
+export function gameMeadow({latitude,longitude,seed,height,nadir=false}){
   const site=worldFrame(latitude,longitude);
   const group=new Group(),sun=growingSun.clone(),clock={value:0};
   group.name='Nadir · prairie';
   const surface=(x,z)=>height(x,z)??NaN;
   const shade={light:()=>1,stamp:()=>{}};
-  const origin={basis:site.basis,home:false,datum:Math.max(0,site.height(0,0))};
-  const meadow=createMeadow(group,surface,shade,sun,clock,null,seed,surface,null,null,null,null,origin);
+  const origin={basis:site.basis,home:nadir&&site.home,datum:Math.max(0,site.height(0,0))};
+  const habitat=nadir?siteHabitat(site.seed,site):null;
+  const meadow=createMeadow(group,surface,shade,sun,clock,null,nadir?(habitat?.seed??site.seed):seed,
+    surface,habitat,null,null,null,origin);
   for(const blade of group.children){
     blade.material.defines.LINEAR_MEADOW=1;
     blade.raycast=()=>{};

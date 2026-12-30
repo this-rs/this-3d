@@ -23,6 +23,12 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     return rig.sample({...state,points:stations},(x,z)=>{
       const fluid=surface(x,z);
       fluid.wave-=heave;
+      if(lake.breakers&&fluid.wavenumber){
+        fluid.layers=lake.breakers.column(x,z,state.time,fluid.wave+heave);
+        if(fluid.layers)for(const layer of fluid.layers){
+          layer.bottom-=heave;layer.top-=heave;
+        }
+      }
       if(fluid.wavenumber)fluid.frameSpeed=heaveSpeed;
       else fluid.vertical-=heaveSpeed;
       return fluid;

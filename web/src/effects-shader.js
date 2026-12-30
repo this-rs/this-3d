@@ -1,3 +1,5 @@
+import {localAirGLSL} from './daylight.js';
+import {seaLightingGLSL} from './water-optics.js';
 import {surfGLSL,surfDriftGLSL} from './surf.js';
 import {waveFilterGLSL,windOptics,seaNoiseGLSL,oceanDetailGLSL} from './wind-waves.js';
 import {whitewaterGLSL} from './whitewater.js';
@@ -50,6 +52,12 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
 #ifdef FX_WATER_LIGHT
   // Optional moving light in the Three water passes. The host already
   // includes phase, atmospheric transmission and eclipse coverage.
+  #ifdef NADIR_DAY
+    ${localAirGLSL}
+    ${seaLightingGLSL}
+    uniform vec2 uBedOverrides;
+    uniform float moonTransmission;
+  #endif
   uniform vec3 uWaterDirection;
   uniform vec4 uWaterLight; // direct RGB, diffuse gain (-1 for authored water)
   uniform vec3 uWaterPatch;
@@ -189,23 +197,49 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
     float rp = (1.333 * nv - ct) / (1.333 * nv + ct);
     float f = .5 * (rs * rs + rp * rp);
     vec3 through = exp(-(1. - s.deep) * vec3(.43, .23, .17) * (depth / ct));
-    vec3 body = mix(s.deep, s.color, through) * uWaterLight.w;
+    #ifdef NADIR_DAY
+    // Keep the author's palette when present. Unpainted game water
+    // sees the explorer's silt and spectrum through the same two paths.
+    vec3 fill=dayFill(sun.y);
+    vec3 bottom=seaBottom(mix(seaSilt,s.color,uBedOverrides.x),depth);
+    vec3 body=seaReturn(bottom,mix(seaAbyss,s.deep,uBedOverrides.y),depth,nv)*fill;
+    #else
+    vec3 fill=vec3(uWaterLight.w);
+    vec3 body = mix(s.deep, s.color, through) * fill;
+    #endif
     float entry = dot(normal, uWaterDirection);
     float face = clamp(.65 + 2.7 * pressure + 1.6 * (entry - uWaterDirection.y), .19, 1.46);
     body *= mix(1., face, exposed);
     float rim = smoothstep(.01, .29, pressure);
     float transmitted = .37 + .63 * max(0., dot(-view.xz, uWaterDirection.xz));
-    body += uWaterLight.w * (vec3(.008,.102,.107) * rim * transmitted * exposed
+    body += fill * (vec3(.008,.102,.107) * rim * transmitted * exposed
             + vec3(.038,.148,.143) * air.y * foamGain);
     vec3 ray = reflect(-view, n);
+    #ifdef NADIR_DAY
+    ray.y=max(ray.y,.35*view.y);
+    ray=normalize(ray);
+    vec3 light=mix(body,fxWaterSky(s,ray),f);
+    light+=dayBeam*solarGlint(n,-view,ray,sun,nv,crest,air.x);
+    if(moonlight>0. && moonDirection.y>0.){
+      float slope=lunarSlope(wind,span,crest);
+      light+=dayLunarTint()*(moonlight*moonTransmission*waterGlint(n,-view,moonDirection,nv,slope));
+    }
+    #else
     float rough = .009 + wind * (.039 + .064 * smoothstep(.02, .75, span)) + .024 * crest;
     vec3 light = mix(body, fxWaterSky(s, ray), f)
       + uWaterLight.rgb * gameGlint(n, view, uWaterDirection, nv, rough);
+    #endif
     float opacity = mix(s.opacity * (1. - .6 * through.g), 1., f);
     if (air.x * foamGain + wake.a > 0.) {
       float foam = min(1., foamGain * air.x + wake.a * (.45 + .42 * gust));
+      #ifdef NADIR_DAY
+      vec3 white=vec3(.69,.78,.79)*crestLight(n,vec3(1.,1.,0.));
+      white*=mix(.34,.72,smoothstep(.19,1.26,face));
+      foam=min(.91,foam);
+      #else
       vec3 white = vec3(.68, .78, .81) * (uWaterLight.w + .043 * uWaterLight.rgb * max(0., dot(n, uWaterDirection)));
       white *= mix(.48, .93, smoothstep(.19, 1.26, face));
+      #endif
       light = mix(light, white, foam);
       opacity = mix(opacity, 1., foam);
     }
@@ -215,7 +249,13 @@ struct FxSea { vec3 color, deep, sky, horizon; float depth, opacity, foam, tall,
 // A place of the water, 'high' over its level: 'n' is up from it and 'v' the way to the eye.
 vec4 fxSea(FxSea s, vec3 n, vec3 v, vec3 place, float high) {
   #ifdef FX_WATER_LIGHT
-    if (uWaterLight.w >= 0.) return fxLitSea(s, n, v, high);
+    if (uWaterLight.w >= 0.) {
+      vec4 lit=fxLitSea(s,n,v,high);
+      #ifdef NADIR_DAY
+      lit.rgb=localAir(lit.rgb,-v,length(cameraPosition-place));
+      #endif
+      return lit;
+    }
   #endif
   float c = clamp(dot(n, v), .02, 1.), slant = 1. - c, f = .02 + .98 * slant * slant * slant * slant * slant;
   // Each colour fades towards that of the deep, the more the longer the way down is.

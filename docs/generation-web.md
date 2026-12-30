@@ -68,7 +68,14 @@ They have no individual mesh or collision in this adapter.
 `landscapeTransfers(result)`, then supply the result to `gameLandscape`.
 Use `gameAssets` from `web/examples/descent/build-game.mjs` as an esbuild
 setup hook for the tree projections and the four local Poly Haven scans.
-Keep the planetary WASM define from the same checkout.
+Keep the planetary WASM define from the same checkout. Pass the path to
+the generation module as the second argument of `gameAssets` and as
+`generation` to `buildExplorer` so both builds share the circulation bake.
+The [adaptive ocean](../web/src/ocean-tree.js) asks the descent for
+successive refinements of the sampled shoreline and high-gradient
+water columns. The pressure solve conserves transport between leaves.
+Only the packed tree, corner responses and leaf indices enter the player.
+No pressure solve or global texture upload is needed on weather updates.
 
 The two water renderers share the distribution and masking of the
 reflecting facets. The explorer transports the wind field across the

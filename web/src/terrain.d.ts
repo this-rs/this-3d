@@ -35,8 +35,12 @@ export type ReliefRecipe = {
 /** The Rust `ReliefRecipe::default()`, frozen. */
 export const defaultReliefRecipe: Readonly<Required<ReliefRecipe>>;
 
+/** Nadir in the observer's local east/up/south frame. Coordinates in
+ * degrees. Elevations relative to the landing point, sea level offshore. */
+export type NadirRecipe = {source: 'nadir'; latitude?: number; longitude?: number};
+
 export type TerrainTileRequest = {
-  recipe: ReliefRecipe;
+  recipe: ReliefRecipe | NadirRecipe;
   /** Integer tile coordinates: the tile spans `x * size .. (x + 1) * size` metres, `size = cells * cellSize`. */
   x: number;
   z: number;
@@ -89,7 +93,7 @@ export type TerrainTile = {
 
 export type TerrainTiles = {
   /** 16 hexadecimal digits identifying the recipe, defaults applied. Part of every tile key. */
-  recipeFingerprint(recipe: ReliefRecipe): string;
+  recipeFingerprint(recipe: ReliefRecipe | NadirRecipe): string;
   /** Validate a request and return the key of its tile without generating it. */
   tileKey(request: TerrainTileRequest): string;
   /**

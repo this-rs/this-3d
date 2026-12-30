@@ -1,5 +1,6 @@
 // Both sides of the playable boundary use the explorer's planetary
 // faults and folds. The cloud volume has no part in the terrain.
+import {localAirGLSL} from '../../src/daylight.js';
 import {worldFrame} from './world.js';
 import {radius} from './site.js';
 import {coverField} from './ecology.js';
@@ -24,7 +25,7 @@ export function groundField({latitude,longitude,surface},near=false,crystals=fal
   const site=worldFrame(latitude,longitude);
   const {faultOrigin,foldOrigin}=reliefChart(site);
   const field=tile(coverField(),256);
-  const uniforms={field:{value:field},faultOrigin,foldOrigin,...snowChart(site),
+  const uniforms={...surface?.day,field:{value:field},faultOrigin,foldOrigin,...snowChart(site),
     rainFilm:surface?.rainFilm??{value:new Vector3()},frostFilm:surface?.frostFilm??{value:new Vector3()},
     freshSnow:surface?.freshSnow??{value:new Vector2()},groundSun:surface?.groundSun??{value:new Vector3(0,1,0)},
     planetBasis:{value:new Float32Array(site.basis)},datum:{value:Math.max(0,site.height(0,0))}};
@@ -44,6 +45,9 @@ vec4 crystalTap(vec2 uv,vec2 dx,vec2 dy){return textureGrad(nadirPowder,uv,dx,dy
 `;
 
 export const gameFoldGLSL=/* glsl */`
+#ifdef NADIR_DAY
+${localAirGLSL}
+#endif
 uniform sampler2D field;
 uniform mat3 planetBasis;
 uniform float datum;
@@ -111,8 +115,12 @@ vec3 landLight(vec3 local,float height,float heightSpan,SurfacePixel pixel,vec3 
   vec3 bed=vec3(clamp(.5-strata.w,0.,1.),stone,1.-smoothstep(.012,.112,pigment.g-pigment.r));
   float roughness=.96;
   groundCover(local,height,heightSpan,pixel,face,strata,bed,ground,n,roughness);
+  #ifdef NADIR_DAY
+  return ground*(dayAmbient(n,vec3(1.,1.,0.))+dayBeam*max(0.,dot(n,sun)));
+  #else
   float up=n.y;
   return ground*(vec3(.38,.47,.61)*diffuse*(.45+.55*up)+beam*max(0.,dot(n,source)));
+  #endif
 }
 `;
 

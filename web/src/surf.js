@@ -1,4 +1,5 @@
 import {oceanGLSL,boundedSpectrum} from './ocean.js';
+import {createBreakers} from './breakers.js';
 
 // A pair of transported eddies resolved even between bed samples.
 // Each mode is a stream function, so its velocity is perpendicular to
@@ -26,6 +27,7 @@ export function createSurf(state,spec,flow,coast){
   const spectrum=boundedSpectrum(state,spec,{axis,sample:flow.sample});
   const span=Math.max(...(spec.size??[20,20]))/(spec.segments??64);
   const surf=shoreSpectrum(spectrum,coast,{axis,sample:flow.sample},span);
+  surf.breakers=createBreakers({...surf},spec.size??[20,20]);
   // One bounded cache per sheet for all contacts, including predicted
   // physics steps. Retain only the vertices visited at this instant.
   let stamp;
@@ -46,20 +48,26 @@ export function createSurf(state,spec,flow,coast){
 export function shoreSpectrum(spectrum,coast,flow,span=0){
   const {axis}=flow,{height,params:[,k]}=spectrum;
   const bed={},current={};
-  function sample(x,z,time,water,footprint=span){
-    if(!coast)return spectrum.sample(x,z,time,water,footprint);
-    const s=spectrum.sample(x,z,time,undefined,footprint);
-    coast.sampleBed(x,z,bed);
-    const {depth,slopeX,slopeZ,shear}=bed;
+  function sample(x,z,time,water,footprint=span,probe){
+    if(!coast)return spectrum.sample(x,z,time,water,footprint,!!probe);
+    const s=spectrum.sample(x,z,time,probe?water:undefined,footprint,!!probe);
+    if(!probe)coast.sampleBed(x,z,bed);
+    const {depth,slopeX,slopeZ,shear}=probe||bed;
     const d=Math.max(.08,depth),a=Math.max(0,Math.min(1,1-d*k/1.6));
     const shoal=1+.22*smooth(a);
     const h=s.wave*shoal,ratio=h/(.39*d);
     // Match open water continuously beyond the moving near-bed layer.
     const fade=Math.max(0,Math.min(1,(12-d)/5)),weight=smooth(fade);
-    const cap=1/Math.sqrt(1+ratio*ratio),gain=1+weight*(shoal*cap**3-1);
+    const cap=1/Math.sqrt(1+ratio*ratio);
+    const scale=1+weight*(shoal*cap-1);
+    if(probe){
+      s.wave*=scale;
+      s.breaking=weight*smooth((height/d-.42)/.46);
+      return s;
+    }
+    const gain=1+weight*(shoal*cap**3-1);
     const dd=depth<=.08?0:weight*cap**3*(h*ratio*ratio/d-1.32*s.wave*a*(1-a)*k/1.6)
       -1.2*fade*(1-fade)*(h*cap-s.wave);
-    const scale=1+weight*(shoal*cap-1);
     s.heaveSpeed=s.heaveSpeed*scale-weight*s.heave*shoal**3*s.wave*s.vertical*cap**3/(.39*d)**2;
     s.wave*=scale;
     s.heave*=scale;

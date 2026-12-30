@@ -4,6 +4,7 @@ import {
 } from 'three';
 import {breakerLags,driftRatio,packetCurve} from './ocean.js';
 import {surfGLSL} from './surf.js';
+import {breakerMesh} from './breaker-mesh.js';
 import {gameGlintGLSL} from './water-optics.js';
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
 import {meshesOf, wholeOf} from './scene-assets.js';
@@ -338,6 +339,7 @@ function water(spec, {shared}) {
     uWaterWind: {value: new Vector4(Math.cos(wind), Math.sin(wind), 2 * Math.PI / (spec.waveLength ?? 4), spec.waveSpeed ?? 1)},
     uWaterFlow: {value: new Vector4()},
     uWaterWake: {value: null}, uWaterPatch: {value: new Vector3()},
+    uBedOverrides: {value: new Vector2(Number(spec.color !== undefined), Number(spec.absorptionColor !== undefined))},
     uWaterOverrides: {value: new Vector2(Number(spec.skyColor !== undefined), Number(spec.horizonColor !== undefined))},
     ...shared.waterLight};
   // Authored waves use +omega*t, so travel towards the negative
@@ -357,7 +359,8 @@ function water(spec, {shared}) {
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
   // Physics may take several steps per frame, with many contacts at each
   // step. Keep a single set of scratch phases separate from the uniforms.
-  let scratch, sampledAt, clipRows, flow, displayed, predicted, surf;
+  let scratch, sampledAt, clipRows, flow, displayed, predicted, surf, rollers;
+  const eye = new Vector3();
   function advance(target, t) {
     const state = flow?.(t);
     if (surf && target !== uniforms.uWaves.value) return {...state, surf, time: t};
@@ -443,6 +446,10 @@ function water(spec, {shared}) {
     update(t, {camera, cullWater}) {
       time.value = t;
       display(t);
+      if (rollers) {
+        handle.worldToLocal(eye.setFromMatrixPosition(camera.matrixWorld));
+        rollers.update(t, eye.x, eye.y, eye.z);
+      }
       if (cullWater && segments >= 32) clipRows ??= waterRows(g, waves, surf ? 2 * surf.height : 0);
       clipRows?.(cullWater ? camera : null, handle.matrixWorld);
     },
@@ -453,6 +460,8 @@ function water(spec, {shared}) {
     setFlow(field, packets, sea) {
       flow = field;
       if (surf !== sea) {
+        rollers?.dispose();
+        rollers = null;
         surf = sea;
         clipRows?.(null);
         clipRows = null;
@@ -471,12 +480,15 @@ function water(spec, {shared}) {
             surfBed: {value: surf.bed ?? null}, surfResponse: {value: surf.response ?? null},
           });
           for (const mat of [over, alone]) Object.assign(mat.uniforms, uniforms);
+          rollers = breakerMesh(surf.breakers, uniforms);
+          if (rollers) handle.add(rollers.mesh);
         }
       }
       uniforms.uSeaPackets.value = !!field && packets;
       sampledAt = undefined;
       display(time.value);
     },
+    release() { rollers?.dispose(); rollers = null; },
     sample(x, z, t) {
       if (t === time.value) return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z, displayed);
       if (t !== sampledAt) {
@@ -658,6 +670,28 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
     return seas.length > 0 && here.some(item => !item.alone);
   };
   const waterById = new Map(waters.map(item => [item.spec.id, item]));
+  // Both transparent passes and the separate curling lip see the same
+  // sky, including its non-occluded lunar path. Borrow the uniform cells
+  // so a change of time or weather never requires a shader rebuild.
+  let daylight;
+  const optical = ['sun', 'moonDirection', 'solarTint', 'lunarTint', 'skyTint',
+    'dayObscuration', 'solarEclipse', 'moonlight', 'moonTransmission',
+    'nadirEyeAltitude', 'clearance', 'showers', 'showerBase', 'showerStrength'];
+  function illuminate(water) {
+    function bind(material) {
+      if (!daylight && !material.defines.NADIR_DAY) return;
+      if (daylight) {
+        material.defines.NADIR_DAY = 1;
+        for (const key of optical) material.uniforms[key] = daylight[key];
+      } else {
+        delete material.defines.NADIR_DAY;
+        for (const key of optical) delete material.uniforms[key];
+      }
+      material.needsUpdate = true;
+    }
+    for (const material of water.materials) if (material.defines.FX_WATER_LIGHT) bind(material);
+    water.handle.traverse(({material}) => { if (material?.defines?.NADIR_ROLLER) bind(material); });
+  }
   let dips = false;
   return {object: root, objects: byId,
     // The host may draw a moving sky. All the passes and the ray layers
@@ -670,12 +704,18 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
       shared.sky.zenith.fromArray(zenith);
       shared.sky.horizon.fromArray(horizon);
     },
-    setWaterEnvironment(texture) {
+    setWaterEnvironment(texture, illumination) {
       if (!shared.waterLight || disposed) return;
       if (texture !== null && (!texture?.isTexture || texture.isCubeTexture || texture.isData3DTexture || texture.isDataArrayTexture || texture.isDepthTexture))
         throw new TypeError('Expected a 2D water environment texture or null');
+      if (illumination && (!texture || optical.some(key => illumination[key]?.value == null)))
+        throw new TypeError('Expected the complete daylight of the water panorama');
       shared.waterLight.uWaterEnvironment.value = texture;
       shared.waterLight.uWaterHasEnvironment.value = texture !== null;
+      if (daylight !== illumination) {
+        daylight = illumination;
+        waters.forEach(illuminate);
+      }
     },
     setWaterLight(direction, radiance, diffuse = 1) {
       if (!shared.waterLight || disposed) return;
@@ -698,7 +738,9 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
     },
     setWaterFlow(id, field, packets = false, surf) {
       if (field !== null && typeof field !== 'function') throw new TypeError('Expected water flow function or null');
-      waterById.get(id)?.setFlow(field, packets, surf);
+      const water = waterById.get(id);
+      water?.setFlow(field, packets, surf);
+      if (water && daylight) illuminate(water);
     },
     sampleWaterAt(id, x, z, seconds) {
       const item = waterById.get(id);
@@ -753,7 +795,7 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {},
     dispose() {
       if (disposed) return; disposed = true;
       if (shared.waterLight) shared.waterLight.uWaterEnvironment.value = null;
-      for (const {handle, geometries = [], materials = [], textures = []} of items) { handle.removeFromParent(); for (const one of [...geometries, ...materials, ...textures]) one.dispose(); }
+      for (const {handle, geometries = [], materials = [], textures = [], release} of items) { release?.(); handle.removeFromParent(); for (const one of [...geometries, ...materials, ...textures]) one.dispose(); }
       squares?.dispose(); pool?.dispose(); glance.dispose(); noise?.dispose(); root.removeFromParent(); items.length = 0; byId.clear(); waterById.clear();
     }};
 }

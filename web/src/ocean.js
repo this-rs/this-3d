@@ -125,12 +125,23 @@ export function oceanSpectrum(state,flow,profile){
   const components=bands.map(b=>({
     a:b.a*amplitude,k:b.k*k,kx:b.kx*k,kz:b.kz*k,phase:b.phase,omega:b.omega*omega,
     gx:k*(along*b.kx-across*b.kz),gz:k*(along*b.kz+across*b.kx),bias:b.bias,
-    orbital:Math.exp(-b.k*k),
+    orbital:Math.exp(-b.k*k),gain:1,bound:b.k*k,
   }));
   // Pair interactions in the crest packet. Subtract the diagonal
   // (already in the individual Stokes harmonics) before combining.
   const coupling=.82*k*Math.max(0,wind-1.02)/.66,secondOrbit=Math.exp(-2*k);
-  function sample(x,z,time,water={wave:0,slopeX:0,slopeZ:0},span=0){
+  // All crest probes on a sheet share a single footprint. Keep its
+  // Nyquist weights separate from the swimmer's variable contact span.
+  const angles=new Float64Array(components.length);
+  let probeSpan=0;
+  function filter(span){
+    for(const b of components){
+      b.gain=span?waveGain(b.k*span):1;
+      b.bound=span?b.k*waveGain(2*b.k*span):b.k;
+    }
+    probeSpan=span;
+  }
+  function sample(x,z,time,water={wave:0,slopeX:0,slopeZ:0},span=0,crestOnly=false){
     const initialHeight=water.wave,initialVelocity=water.vertical??0;
     const adv=flow?.sample(time),vx=adv?.currentX??0,vz=adv?.currentZ??0;
     const px=x-(adv?.offsetX??0),pz=z-(adv?.offsetZ??0);
@@ -139,42 +150,52 @@ export function oceanSpectrum(state,flow,profile){
     let xx=1,xz=0,zx=0,zz=1;
     for(const e of eddies){
       const theta=e.x*cx+e.z*cz+e.phase;
-      const offset=(Math.sin(theta)-e.bias)/k,gradient=Math.cos(theta);
+      const offset=(Math.sin(theta)-e.bias)/k;
       cross+=e.u*offset;down+=e.v*offset;
+      if(crestOnly)continue;
+      const gradient=Math.cos(theta);
       xx+=e.u*e.x*gradient;xz+=e.u*e.z*gradient;
       zx+=e.v*e.x*gradient;zz+=e.v*e.z*gradient;
     }
     let vertical=water.vertical??0,u=water.currentX??0,v=water.currentZ??0;
     let compression=0,heave=0,heaveSpeed=0;
     let linear=0,dx=0,dz=0,dt=0,q=0,qx=0,qz=0,qt=0;
-    for(const b of components){
-      const gain=span?waveGain(b.k*span):1;
+    let wave=initialHeight;
+    if(crestOnly&&span!==probeSpan)filter(span);
+    for(let i=0;i<components.length;i++){
+      const b=components[i];
+      const gain=crestOnly?b.gain:span?waveGain(b.k*span):1;
       if(!gain)continue;
       const group=b.gx*cross+b.gz*(down-drift*time)+b.phase;
       const r=2*(group-Math.floor(group))-1,t=2*Math.abs(r)-1;
+      const theta=cross*b.kx+down*b.kz+b.phase-time*b.omega+bend*t*(1.5-.5*t*t)-b.bias;
+      const y=b.a*Math.sin(theta);
+      const bound=crestOnly?b.bound:span?b.k*waveGain(2*b.k*span):b.k;
+      // The bound second harmonic of a Stokes wave sharpens the peak,
+      // flattens the trough and leaves the mean height unchanged.
+      const pair=coupling*gain;
+      linear+=gain*y;
+      wave-=pair*gain*y*y;
+      wave+=y*gain+bound*(y*y-.5*b.a*b.a);
+      compression+=b.k*y*gain;
+      if(crestOnly){
+        angles[i]=theta;
+        continue;
+      }
+      const tangent=b.a*Math.cos(theta);
+      q+=gain*tangent;
       const turn=6*bend*Math.sign(r)*(1-t*t);
       const ux=b.kx+turn*b.gx,uz=b.kz+turn*b.gz;
       const sx=xx*ux+zx*uz,sz=xz*ux+zz*uz;
       const kx=south*sx+east*sz,kz=south*sz-east*sx;
       const speedAtProbe=b.omega+(sz-b.kz)*drift+vx*kx+vz*kz;
-      const bound=span?b.k*waveGain(2*b.k*span):b.k;
-      const theta=cross*b.kx+down*b.kz+b.phase-time*b.omega+bend*t*(1.5-.5*t*t)-b.bias;
-      const y=b.a*Math.sin(theta),tangent=b.a*Math.cos(theta);
-      // The bound second harmonic of a Stokes wave sharpens the peak,
-      // flattens the trough and leaves the mean height unchanged.
-      const pair=coupling*gain;
       const derivative=tangent*(gain+2*bound*y-2*pair*gain*y);
-      linear+=gain*y;
       dx+=gain*tangent*kx;
       dz+=gain*tangent*kz;
       dt-=gain*tangent*speedAtProbe;
-      q+=gain*tangent;
       qx-=gain*y*kx;
       qz-=gain*y*kz;
       qt+=gain*y*speedAtProbe;
-      water.wave-=pair*gain*y*y;
-      water.wave+=y*gain+bound*(y*y-.5*b.a*b.a);
-      compression+=b.k*y*gain;
       water.slopeX+=kx*derivative;
       water.slopeZ+=kz*derivative;
       vertical-=speedAtProbe*derivative;
@@ -187,7 +208,21 @@ export function oceanSpectrum(state,flow,profile){
       u+=kx*speed;
       v+=kz*speed;
     }
-    water.wave+=coupling*linear*linear;
+    water.wave=wave+coupling*linear*linear;
+    if(crestOnly){
+      // Only a steep positive crest leans into the face. Defer the
+      // quadrature pass until we know the whole packet's steepness.
+      if(coupling>0&&k*linear>.035){
+        const a=Math.min(1,(k*linear-.035)/.16);
+        for(let i=0;i<components.length;i++){
+          const b=components[i];
+          if(b.gain)q+=b.gain*(b.a*Math.cos(angles[i]));
+        }
+        water.wave-=.26*a*a*(3-2*a)*q;
+      }
+      water.driftX=vx;water.driftZ=vz;water.compression=compression;
+      return water;
+    }
     water.slopeX+=2*coupling*linear*dx;
     water.slopeZ+=2*coupling*linear*dz;
     water.vertical=vertical+2*coupling*linear*dt;

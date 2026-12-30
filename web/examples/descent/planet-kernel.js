@@ -33,3 +33,13 @@ export async function preparePlanet(){
   })();
   await loading;
 }
+
+// Orbit omits drowned tributaries, the last erosional folds and the
+// walking-scale grain. Query the actual shore profile where those can
+// change a wet/dry decision, including the two-chart transition.
+export function currentBed(sample){
+  return (x,y,z)=>{
+    const h=sample(x,y,z,'orbit');
+    return (Math.abs(y)<.16||(h>=-200&&h<450))?sample(x,y,z,false):h;
+  };
+}

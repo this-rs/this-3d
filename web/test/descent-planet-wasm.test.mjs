@@ -3,9 +3,9 @@ import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {elevation,radius as R} from '../examples/descent/site.js';
 import {globalHeight,worldFrame} from '../examples/descent/world.js';
-import {loadPlanet,planetKernel} from '../examples/descent/planet-kernel.js';
+import {currentBed,loadPlanet,planetKernel} from '../examples/descent/planet-kernel.js';
 import {currentDefine} from '../examples/descent/build-game.mjs';
-import {basinWidth,createOceanCurrents} from '../src/ocean-currents.js';
+import {createPlanetCurrents} from '../src/ocean-currents.js';
 import {channel} from '../examples/descent/basin.js';
 
 // Keep the JS oracle independent. loadPlanet returns a new standalone
@@ -17,9 +17,8 @@ const modes=[false,true,'orbit'];
 test('the WASM bake embeds the same three current responses as the live JS coast',()=>{
   throws(()=>currentDefine(''));
   const {__NADIR_CURRENTS__:encoded}=currentDefine(bytes.toString('base64'));
-  const live=createOceanCurrents({width:basinWidth,sampleCoasts:true,
-    height:(x,y,z)=>globalHeight(x,y,z,'orbit')});
-  deepEqual(Buffer.from(JSON.parse(encoded),'base64'),Buffer.from(live.responses.buffer));
+  const live=createPlanetCurrents({height:currentBed(globalHeight)});
+  deepEqual(Buffer.from(JSON.parse(encoded),'base64'),Buffer.from(live.bytes.buffer));
 });
 
 test('the inhabited valley has a connected bed and identical banks in Rust and JS',()=>{

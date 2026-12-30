@@ -2,7 +2,8 @@
 //! including its input validation, column-major heights and stitched LOD.
 use crate::{
     StageRefusal,
-    terrain::{self, Brief, Refusal},
+    continuous::realize,
+    terrain::{self, Refusal},
 };
 use std::cell::Cell;
 use this_3d_world::{
@@ -30,15 +31,23 @@ pub extern "C" fn generation_generate(
 ) -> u32 {
     RECEIPT.set(None);
     let tile = web::request(x, z, cells, cell_size, lod, flags);
-    web::generate_checked(|recipe, buffers| {
-        let output =
-            terrain::generate_reusing(Brief { recipe, tile }, buffers).map_err(
-                |why| match why {
-                    StageRefusal::Construction(Refusal::Tile(e)) => e.to_string(),
-                    StageRefusal::Construction(Refusal::Recipe(e)) => e.to_string(),
-                    _ => format!("terrain generation refused: {why:?}"),
-                },
-            )?;
+    web::generate_checked(|field, mut buffers| {
+        let output = realize(
+            (field, tile),
+            |(field, request)| {
+                buffers
+                    .generate(field, *request)
+                    .map(|_| buffers)
+                    .map_err(Refusal::Tile)
+                    .into()
+            },
+            |(field, request), geometry| terrain::measure_field(field, *request, geometry),
+        )
+        .map_err(|why| match why {
+            StageRefusal::Construction(Refusal::Tile(e)) => e.to_string(),
+            StageRefusal::Construction(Refusal::Recipe(e)) => e.to_string(),
+            _ => format!("terrain generation refused: {why:?}"),
+        })?;
         let (_, geometry, receipt) = output.into_parts();
         RECEIPT.set(Some(receipt));
         Ok::<_, String>((geometry, receipt.key))

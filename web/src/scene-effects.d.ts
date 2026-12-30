@@ -3,7 +3,12 @@ import type {TrailHistory} from './scene-effects-sim.js';
 import type {SceneSky} from './scene-schema.js';
 import type {EffectLimits,SceneEffect} from './scene-effects-schema.js';
 type Triple=readonly number[];
-type WaterSample={height:number; verticalVelocity:number; currentX:number; currentZ:number; driftX:number; driftZ:number; normal:[number,number,number]};
+type WaterDaylight=Record<'sun'|'moonDirection'|'solarTint'|'lunarTint'|'skyTint',{value:import('three').Vector3}>
+  &Record<'moonlight'|'moonTransmission'|'solarEclipse'|'dayObscuration'|'nadirEyeAltitude'|'clearance'|'showerBase'|'showerStrength',{value:number}>
+  &{showers:{value:Float32Array}};
+type WaterSample={height:number; verticalVelocity:number; currentX:number; currentZ:number; driftX:number; driftZ:number; normal:[number,number,number];
+  /** Additional liquid intervals over the carrier, ascending. Air between them is excluded. */
+  layers?:{bottom:number;top:number;vx:number;vy:number;vz:number}[]};
 /** Shared Nadir mesh samples and borrowed textures for the displaced water passes. */
 type WaterSurf={
   params:Triple;axis:Triple;span:number;height:number;field:Texture;
@@ -36,8 +41,9 @@ export type SceneEffects={
   setWaterSky(zenith:Triple,horizon:Triple):void;
   /** Optional linear RGB upper hemisphere for moving water lighting.
    * U = atan2(x, -z) / (2π) + ½, V = elevation / (π / 2).
-   * The caller owns the texture. Pass null to return to the sky colours. */
-  setWaterEnvironment(texture:Texture|null):void;
+   * Optional daylight cells supply the same direct beams as the landscape.
+   * The caller owns the cells and texture. Pass null to return to the sky colours. */
+  setWaterEnvironment(texture:Texture|null,illumination?:WaterDaylight):void;
   /** Three water passes only. Unit world direction towards the light,
    * linear RGB glint radiance and diffuse gain on water and foam.
    * Pass null to restore the authored response. */

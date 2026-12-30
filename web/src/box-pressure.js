@@ -113,6 +113,14 @@ export function createBoxPressure({size,dims,wide,stride,first,wrapped,cells}){
   const worst=()=>{let most=0;for(let q=0;q<count;q++){const v=Math.abs(r[cells[q]]);if(!(v<=most))most=v;}return most;};
   return {
     w:finest.w,b:r,
+    // A nonuniform chart can restrict its residual to this box. Prepare
+    // the coarser operators once for fixed face weights. Each call uses
+    // b as input, starts from zero and returns borrowed scratch space.
+    preconditioner(){
+      joined(finest);
+      for(let l=1;l<=last;l++)coarsen(levels[l-1],levels[l],halves[l-1]);
+      return ()=>{lead();return finest.x;};
+    },
     /**
      * Betters `p`, that starts from what it holds, until no cell misses what it is asked for by more than `enough`; it is left
      * as it is if none misses it by more than `least` times the most that any is asked for: no digits are left for that.

@@ -1,19 +1,40 @@
 import {groupSpeedRatio} from './sea-flow.js';
+import {maxOceanDepth} from '../../src/ocean-atlas.js';
 
 // At tens of metres per pixel the camera resolves wind patches, not
 // individual crests. Integrate their slope distribution about the specular
 // half-vector. A fixed world-space footprint avoids changing the wave
 // phases when a different landing site (and lake spectrum) is loaded.
-export const orbitalWaterGLSL=/* glsl */`
+export const seaTransportGLSL=/* glsl */`
 uniform vec3 windRotation,currentTravel;
 uniform highp sampler2DArray oceanCurrents;
 vec3 seaTransport(vec3 geo){
   vec2 uv=.5+vec2(atan(geo.x,geo.y)/6.28318530718,asin(clamp(geo.z,-1.,1.))/3.14159265359);
+  // The atlas starts with a coarse rectangular directory. A pointer
+  // opens four children only where the physical solve refined the bed.
+  // Across the antimeridian and at the poles the CPU shares the knots.
+  ivec2 extent=textureSize(oceanCurrents,0).xy;
+  vec2 root=vec2(extent.x,extent.x/2);
+  vec2 p=vec2(fract(uv.x),clamp(uv.y,0.,1.))*root;
+  ivec2 address=ivec2(min(floor(p),root-1.));
+  p-=vec2(address);
+  for(int level=0;level<=${maxOceanDepth};level++){
+    vec3 link=texelFetch(oceanCurrents,ivec3(address,0),0).xyz;
+    if(link.z==0.)return vec3(0.);
+    if(link.z<0.){
+      uv=(link.xy+p+.5)/vec2(extent);
+      break;
+    }
+    ivec2 child=ivec2(step(.5,p));
+    address=ivec2(link.xy)+ivec2(child.x+2*child.y,0);
+    p=p*2.-vec2(child);
+  }
   vec3 d=currentTravel.x*textureLod(oceanCurrents,vec3(uv,0.),0.).xyz
         +currentTravel.y*textureLod(oceanCurrents,vec3(uv,1.),0.).xyz
         +currentTravel.z*textureLod(oceanCurrents,vec3(uv,2.),0.).xyz;
   return d-geo*dot(geo,d);
-}
+}`;
+export const orbitalWaterGLSL=seaTransportGLSL+/* glsl */`
 vec3 orbitalGlitter(vec3 geo,vec3 viewSun,bool moonlit){
   vec3 p=geo*R;
   float metres=max(length(dFdx(p)),length(dFdy(p)));

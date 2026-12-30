@@ -5,8 +5,9 @@
 
 extern crate std;
 
-use crate::chunks::ChunkKey;
+use crate::chunks::{ChunkKey, HeightField};
 use crate::terrain_relief::{RECIPE_RANGES, Relief, ReliefError, ReliefRecipe};
+use crate::terrain_source::TerrainField;
 use crate::terrain_tile::{HeightOrder, TerrainTile, TileError, TileRequest};
 use core::fmt::Write;
 use std::cell::RefCell;
@@ -17,7 +18,7 @@ const RECIPE_SLOTS: usize = RECIPE_RANGES.len() + 1;
 
 struct State {
     input: [f64; RECIPE_SLOTS],
-    relief: Option<Relief>,
+    relief: Option<TerrainField>,
     tile: TerrainTile,
     key: String,
     error: String,
@@ -90,7 +91,7 @@ pub extern "C" fn terrain_set_recipe(seed: u64) -> u32 {
         };
         match relief {
             Ok(relief) => {
-                state.relief = Some(relief);
+                state.relief = Some(TerrainField::Recipe(relief));
                 1
             }
             Err(why) => {
@@ -101,14 +102,30 @@ pub extern "C" fn terrain_set_recipe(seed: u64) -> u32 {
     })
 }
 
+/// Select the planetary sampler in the same worker. Refusal also clears
+/// the previous source, so a failed relocation cannot reuse the old site.
+#[unsafe(no_mangle)]
+pub extern "C" fn terrain_set_nadir(latitude: f64, longitude: f64) -> u32 {
+    with(|state| {
+        state.error.clear();
+        match TerrainField::nadir(latitude, longitude) {
+            Ok(field) => {
+                state.relief = Some(field);
+                1
+            }
+            Err(why) => {
+                state.relief = None;
+                let _ = write!(state.error, "{why}");
+                0
+            }
+        }
+    })
+}
+
 /// Fingerprint of the current recipe, `0` without one.
 #[unsafe(no_mangle)]
 pub extern "C" fn terrain_fingerprint() -> u64 {
-    with(|state| {
-        state
-            .relief
-            .map_or(0, |relief| relief.recipe().fingerprint())
-    })
+    with(|state| state.relief.map_or(0, |relief| relief.identity()))
 }
 
 pub fn request(x: i32, z: i32, cells: u32, cell_size: f64, lod: u32, flags: u32) -> TileRequest {
@@ -149,14 +166,14 @@ pub extern "C" fn terrain_tile_key(
 /// through this same ABI. A refusal clears the previous result, including
 /// the key. Passing ownership lets the producer reuse the tile's buffers.
 pub fn generate_checked<E: core::fmt::Display>(
-    solve: impl FnOnce(ReliefRecipe, TerrainTile) -> Result<(TerrainTile, ChunkKey), E>,
+    solve: impl FnOnce(TerrainField, TerrainTile) -> Result<(TerrainTile, ChunkKey), E>,
 ) -> u32 {
     with(|state| {
         let buffers = core::mem::take(&mut state.tile);
         let Some(relief) = state.relief else {
             return settle(state, None);
         };
-        match solve(relief.recipe(), buffers) {
+        match solve(relief, buffers) {
             Ok((tile, key)) => {
                 state.tile = tile;
                 settle(state, Some(Ok(key)))

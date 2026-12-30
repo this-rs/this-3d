@@ -78,14 +78,16 @@ test('all contacts use the displaced triangle once per instant, including a seek
   ok(at(3).height!==point.height);
   deepEqual(at(2),point);
   equal(calls,9);
-  let passes=0;
+  let passes=0,rollers=0;
   effects.object.traverse(child=>{
     if(!child.isMesh)return;
+    if(child.material.defines.NADIR_ROLLER){rollers++;return;}
     equal(child.material.defines.NADIR_SEA,1);
     equal(child.material.uniforms.seconds.value,2);
     passes++;
   });
   equal(passes,2);
+  equal(rollers,1);
   effects.setWaterFlow('sea',null);
   effects.object.traverse(child=>{if(child.isMesh)equal(child.material.defines.NADIR_SEA,undefined);});
   ok(at(2).height!==point.height);

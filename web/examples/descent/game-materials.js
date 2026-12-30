@@ -1,6 +1,6 @@
 // Apply the waterfront finishes while the ground and rock scans load.
 // The filtered surface grain also works without a browser or JPEG assets.
-import {Vector4} from 'three';
+import {ShaderChunk,Vector4} from 'three';
 import {deck, gravel, lime, masonry, tile, timber, waterfrontMaterial, waterfrontSpans} from './waterfront-material.js';
 import {surfaceDetailGLSL} from '../../presentation/surface-detail.js';
 import {applyScans, scansGLSL, gameScans, scanSources} from './game-scans.js';
@@ -156,6 +156,16 @@ export function gameMaterials(entries, {ground, tread, latitude, longitude, surf
     m.onBeforeCompile = (shader, renderer) => {
       onBeforeCompile.call(m, shader, renderer);
       shade(shader, texture, settings, scans, scan === 'sol', terrain && field);
+      if (terrain && surface?.day) {
+        // The directional light already casts lunar shadows at night.
+        // Add only Nadir's indirect field, keeping Three's specular IBL.
+        const lights=ShaderChunk.lights_fragment_begin.replace(
+          'getAmbientLightIrradiance( ambientLightColor )',
+          'PI*dayIndirect(geometryNormal*mat3(viewMatrix),vec3(1.,1.,0.))');
+        shader.fragmentShader='#define NADIR_DAY\n'+shader.fragmentShader
+          .replace('#include <lights_fragment_begin>',lights)
+          .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\niblIrradiance=vec3(0.);');
+      }
       if (terrain && tread) installTread(shader, tread.chart, m !== ground, tread.tracks);
       if (terrain && transition) {
         Object.assign(shader.uniforms, transition);
@@ -180,9 +190,16 @@ export function gameMaterials(entries, {ground, tread, latitude, longitude, surf
           }
           #include <opaque_fragment>`);
       }
+      if (terrain && surface?.day && !surface.authoredFog) {
+        shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+          vec3 terrainRay=vMatiereP-cameraPosition;
+          outgoingLight=localAir(outgoingLight,normalize(terrainRay),length(terrainRay));
+          #include <opaque_fragment>`).replace('#include <fog_fragment>','');
+      }
     };
     const patch = terrain ? (tread ? (m === ground ? '/tiles' : '/tread') : '/ground') : '';
-    m.customProgramCacheKey = () => key + (scans ? '/matieres-nadir/scans' : '/matieres-nadir') + patch + (terrain && transition ? '/join' : '');
+    m.customProgramCacheKey = () => key + (scans ? '/matieres-nadir/scans' : '/matieres-nadir') + patch + (terrain && transition ? '/join' : '')
+      + (terrain && surface?.day ? (surface.authoredFog ? '/day' : '/day-air') : '');
     m.needsUpdate = true;
   }
   for (const [material, name] of entries) install(material, name);

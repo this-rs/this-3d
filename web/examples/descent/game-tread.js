@@ -6,9 +6,9 @@ import {createTread} from './tread.js';
 import {createTracks,printGLSL,farPrintGLSL} from './tracks.js';
 import {createFootLoads} from './foot-loads.js';
 
-export function gameTread({latitude,longitude,surface,available,material,scene,renderer,weather,mass}){
+export function gameTread({latitude,longitude,nadir,surface,available,material,scene,renderer,weather,mass}){
   const origin=worldFrame(latitude,longitude);
-  origin.home=false;
+  if(!nadir)origin.home=false;
   const datum=Math.max(0,origin.height(0,0));
   const tread=createTread(surface,origin.seed,{origin,datum,pigments:true});
   // Retain a bounded history for this play session. The actor uses the

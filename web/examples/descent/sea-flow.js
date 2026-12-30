@@ -1,7 +1,7 @@
-import {DataArrayTexture,DataTexture,FloatType,LinearFilter,RepeatWrapping} from 'three';
+import {DataArrayTexture,DataTexture,FloatType,LinearFilter} from 'three';
 import {createSurfaceWake} from '../../src/surface-wake.js';
 import {observerFrame} from '../../src/lunar-sky.js';
-import {basinWidth,createOceanCurrents,readOceanCurrents,localCurrent} from '../../src/ocean-currents.js';
+import {createPlanetCurrents,readPlanetCurrents,localCurrent,windSlab} from '../../src/ocean-currents.js';
 import {windAxisAt,meanWindAxis} from './weather.js';
 import {gameBathymetry} from './game-bathymetry.js';
 import {lakeWind} from './lake-wind.js';
@@ -10,6 +10,7 @@ import {createCoastalFlow} from '../../src/coastal-flow.js';
 import {createSurf,shoreSpectrum} from '../../src/surf.js';
 import {habitatSeed} from './site.js';
 import {worldFrame,globalHeight} from './world.js';
+import {currentBed} from './planet-kernel.js';
 
 export const gameWeatherEpoch=0;
 // Group velocity of the wind sea (roughly 6 m/s at 14 m/s fetch wind).
@@ -21,9 +22,9 @@ function circulation(){
   if(typeof __NADIR_CURRENTS__!=='undefined'){
     const raw=atob(__NADIR_CURRENTS__),bytes=new Uint8Array(raw.length);
     for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-    field=readOceanCurrents(basinWidth,new Float32Array(bytes.buffer));
+    field=readPlanetCurrents(new Uint16Array(bytes.buffer));
   }else{
-    field=createOceanCurrents({width:basinWidth,sampleCoasts:true,height:(x,y,z)=>globalHeight(x,y,z,'orbit')});
+    field=createPlanetCurrents({height:currentBed(globalHeight)});
   }
   return field;
 }
@@ -31,12 +32,11 @@ function circulation(){
 // One immutable array for every landing site in this renderer.
 // Filterable half floats are part of WebGL2. No per-frame map upload.
 export function currentMap(){
-  const {responses,width,height}=circulation();
-  const map=new DataArrayTexture(responses,width,height,3);
+  const {data,width,height}=circulation().atlas();
+  const map=new DataArrayTexture(data,width,height,3);
   map.type=FloatType;
   map.internalFormat='RGBA16F';
   map.minFilter=map.magFilter=LinearFilter;
-  map.wrapS=RepeatWrapping;
   map.needsUpdate=true;
   return map;
 }
@@ -46,8 +46,15 @@ function localWind(basis,[a,b,c]){
   return localCurrent(basis,[b*z-c*y,c*x-a*z,a*y-b*x]);
 }
 
-export function createSeaFlow(basis,epoch=0){
-  const project=circulation().localResponse(basis);
+export function createSeaFlow(basis,epoch=0,localDepth=0){
+  // A level may explicitly create a sea in a dry valley. Apply the
+  // local rotating wind stress there, without borrowing ocean transport
+  // from across a land bridge. Ordinary dry land has no incident flow.
+  const project=circulation().localResponse(basis)??(w=>{
+    if(!localDepth)return {east:0,south:0};
+    const {east,south}=localWind(basis,w);
+    return windSlab(east,south,basis[5],localDepth);
+  });
   // A swell keeps the bearing of its fetch. Rotating an entire ocean
   // with every gust would accelerate distant crests around the observer.
   const wind=localWind(basis,windAxisAt(epoch));
@@ -128,7 +135,7 @@ export function coastalTexture(data,size){
 }
 
 export function connectSeaFlow(effects,id,latitude,longitude,options){
-  const flow=createSeaFlow(observerFrame(latitude,longitude),gameWeatherEpoch);
+  const flow=createSeaFlow(observerFrame(latitude,longitude),gameWeatherEpoch,options?.spec?.depth??2);
   let surf;
   if(options?.state){
     const {state,spec}=options;

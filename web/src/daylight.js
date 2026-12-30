@@ -1,3 +1,4 @@
+import {landscapeAirGLSL,landscapeTransportGLSL} from './air-transport.js';
 import {waveFilterGLSL} from './wind-waves.js';
 import {Color,DataTexture,LinearFilter,LinearMipmapLinearFilter,ShaderMaterial,Vector2,Vector3} from 'three';
 import {bakeTerrainLight} from './terrain-light.js';
@@ -10,6 +11,8 @@ import {lunarGLSL} from './lunar-shader.js';
 // Changing the viewing direction redistributes light without changing
 // the extinction length of the atmosphere.
 export const daylightAirGLSL=/* glsl */`
+#ifndef NADIR_DAY_AIR
+#define NADIR_DAY_AIR
 uniform vec3 sun;
 uniform vec3 moonDirection;
 uniform vec3 lunarTint,solarTint,skyTint;
@@ -62,13 +65,38 @@ vec3 dayHorizon(vec3 ray){return dayHorizonAt(ray,sun.y);}
 vec3 dayTransmission(float metres) {
   return exp(-vec3(.000013,.000017,.000022)*max(metres,0.));
 }
-vec3 dayAmbient(vec3 n,vec3 vis) {
+vec3 dayIndirect(vec3 n,vec3 vis) {
   vec3 sky=mix(vec3(.067,.064,.053),vec3(.195,.29,.45),.5+.5*n.y);
+  return sky*dayFill(sun.y)*vis.g+dayBeam*vec3(.205,.172,.12)*vis.b;
+}
+vec3 dayAmbient(vec3 n,vec3 vis) {
   // Night-adapted display gain. The terrain sky view limits moonlight,
   // since the baked solar shadow map points in a different direction.
   vec3 reflected=vec3(.048,.073,.12)*dayLunarTint()*moonlight*max(0.,dot(n,moonDirection));
-  return (sky*dayFill(sun.y)+reflected)*vis.g+dayBeam*vec3(.205,.172,.12)*vis.b;
+  return dayIndirect(n,vis)+reflected*vis.g;
 }
+// A submerged diffuse bed seen through a flat dielectric interface.
+// Snell's law limits the in-water path even for a grazing view from air.
+vec3 daySubmerged(vec3 bed,vec3 scatter,vec3 absorption,float depth,float cosine) {
+  float path=max(0.,depth)*inversesqrt(1.-(1.-cosine*cosine)/1.777);
+  return mix(scatter,bed,exp(-absorption*path));
+}
+#endif
+`;
+// A game uses site-relative coordinates, including when its camera
+// rises high above the playable area. The terrain, sky and sea share a
+// single extinction law and the same nine precipitation columns.
+export const localAirGLSL=daylightAirGLSL+/* glsl */`
+#ifndef NADIR_LOCAL_COLUMN
+#define NADIR_LOCAL_COLUMN
+${landscapeAirGLSL}
+${landscapeTransportGLSL}
+vec3 localAir(vec3 light,vec3 ray,float distanceLimit){
+  vec3 weight,scatter;
+  landscapeTransport(ray,distanceLimit,weight,scatter);
+  return light*weight+scatter;
+}
+#endif
 `;
 // Visibility is also sampled by instanced geometry before rasterisation.
 export const daylightFieldGLSL=daylightAirGLSL+/* glsl */`
@@ -81,10 +109,35 @@ vec3 dayVisibility(vec2 p) {
   return mix(texture2D(lightMap,q+.5).rgb,vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(q.x),abs(q.y))));
 }
 `;
-export const daylightGLSL=daylightFieldGLSL+lunarGLSL+/* glsl */`
-uniform float dayExposure;
+// Keep the same response in a linear HDR composite and in a direct
+// draw. The caller applies the output transfer function only once.
+export const dayToneGLSL=/* glsl */`
+vec3 dayTone(vec3 radiance,float exposure){
+  vec3 c=exposure*max(vec3(0.),radiance);
+  // A continuous shoulder above diffuse white, identity below the knee.
+  vec3 excess=max(vec3(0.),c-.60);
+  return min(c,vec3(.60))+excess/(1.+2.5*excess);
+}
+`;
+
+// These small angles must be resolved at eye resolution even when
+// the clouds are projected into a lower resolution panorama.
+export const dayDiscsGLSL=lunarGLSL+/* glsl */`
 uniform vec3 moonPositionKm;
 uniform float moonRadius,sunRadius,lunarEclipse;
+vec3 dayDiscs(vec3 ray,float resolvedDisc,float resolvedMoon){
+  float sky=smoothstep(-.188,.255,sun.y);
+  // The unresolved solar beam has already been attenuated for a local
+  // eclipse. The uncovered part of the resolved Sun keeps its radiance.
+  vec3 direct=dayLocalSun()*(16.*resolvedDisc*(1.-dayObscuration));
+  float moon=resolvedMoon*mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
+  vec3 c=resolvedDisc*solarCorona(ray,sun,moonDirection,sunRadius,moonRadius,solarEclipse);
+  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon,moonPositionKm,dayLunarTint());
+}
+`;
+
+export const daylightGLSL=daylightFieldGLSL+dayToneGLSL+dayDiscsGLSL+/* glsl */`
+uniform float dayExposure;
 vec3 daySky(vec3 ray,float resolvedDisc,float resolvedMoon) {
   float a=clamp(dot(ray,sun),0.,1.);
   float y=max(0.,ray.y);
@@ -96,12 +149,7 @@ vec3 daySky(vec3 ray,float resolvedDisc,float resolvedMoon) {
   // radiance until after attenuation through clouds and water.
   c+=dayBeam*(vec3(.373,.304,.187)*pow(a,14.)+.30*pow(a,205.));
   if(moonRadius<=0.)return c+dayBeam*(16.*smoothstep(.999976,.999996,a)*resolvedDisc);
-  // The unresolved solar beam has already been attenuated for a local
-  // eclipse. The uncovered part of the resolved Sun keeps its radiance.
-  vec3 direct=dayLocalSun()*(16.*resolvedDisc*(1.-dayObscuration));
-  float moon=resolvedMoon*mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
-  c+=resolvedDisc*solarCorona(ray,sun,moonDirection,sunRadius,moonRadius,solarEclipse);
-  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon,moonPositionKm,dayLunarTint());
+  return c+dayDiscs(ray,resolvedDisc,resolvedMoon);
 }
 vec3 daySky(vec3 ray,float resolvedDisc) {return daySky(ray,resolvedDisc,1.);}
 vec3 daySky(vec3 ray) {return daySky(ray,1.);}
@@ -136,11 +184,7 @@ vec3 dayLinear(vec3 pigment) {
   return c*(c*(c*.305306011+.682171111)+.012522878);
 }
 vec3 dayDisplay(vec3 radiance) {
-  vec3 c=dayExposure*max(vec3(0.),radiance);
-  // A continuous shoulder above diffuse white, identity below the knee.
-  vec3 excess=max(vec3(0.),c-.60);
-  c=min(c,vec3(.60))+excess/(1.+2.5*excess);
-  return sRGBTransferOETF(vec4(c,1.)).rgb;
+  return sRGBTransferOETF(vec4(dayTone(radiance,dayExposure),1.)).rgb;
 }
 // Differentiate the intersection of a perspective pixel ray with a
 // horizontal plane. stepX and stepY are the changes in the unnormalised
@@ -159,12 +203,6 @@ vec4 dayWaterSample(sampler2D source,vec2 offset,mat2 footprint,vec2 period) {
   return textureGrad(source,offset*inv,footprint[0]*inv,footprint[1]*inv);
 }
 ${waveFilterGLSL}
-// A submerged diffuse bed seen through a flat dielectric interface.
-// Snell's law limits the in-water path even for a grazing view from air.
-vec3 daySubmerged(vec3 bed,vec3 scatter,vec3 absorption,float depth,float cosine) {
-  float path=max(0.,depth)*inversesqrt(1.-(1.-cosine*cosine)/1.777);
-  return mix(scatter,bed,exp(-absorption*path));
-}
 // Filter in metres on the water plane, independently of the apparent
 // position of the terrain triangle seen by the unrefracted camera ray.
 float dayBedDepth(sampler2D chart,vec2 p,mat2 footprint,vec3 spans,float fallback) {

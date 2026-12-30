@@ -2,6 +2,7 @@ import * as T from 'three';
 import {spindrift} from './spindrift.js';
 import {lakeSurface} from './wake-surface.js';
 import {oceanGrid} from './ocean-grid.js';
+import {breakerMesh} from '../../src/breaker-mesh.js';
 
 export function oceanGeometry(){
   const {points,triangles}=oceanGrid();
@@ -27,7 +28,7 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
 }`;
 
-export function createOcean(uniforms,above,below){
+export function createOcean(uniforms,above,below,breakers){
   const defines=uniforms.surfChart?{OCEAN_SURFACE:1,COASTAL_SEA:1}:{OCEAN_SURFACE:1};
   const air=new T.ShaderMaterial({uniforms,vertexShader:oceanVertex,fragmentShader:above,
     defines:{...defines,LAKE:1}});
@@ -38,13 +39,17 @@ export function createOcean(uniforms,above,below){
   mesh.renderOrder=-3;
   const spray=uniforms.oceanParams.value.w>1.5?spindrift(uniforms):null;
   if(spray)mesh.add(spray.points);
+  const rollers=breakerMesh(breakers,uniforms,true);
+  if(rollers)mesh.add(rollers.mesh);
   return {mesh,air,water,
-    select(under){
+    select(under,eye){
       mesh.visible=!uniforms.mirrorEye.value&&uniforms.clearance.value<1800;
       mesh.material=under?water:air;
+      if(mesh.visible&&rollers)rollers.update(uniforms.seconds.value,eye.x,eye.y,eye.z);
       if(spray)spray.points.visible=!under&&uniforms.clearance.value<100;
     },
     dispose(){
+      rollers?.dispose();
       spray?.dispose();
       mesh.geometry.dispose();
       air.dispose();

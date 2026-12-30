@@ -1,9 +1,10 @@
 // The same planetary air mass as the explorer, rendered once for all
 // views, surface reflections and indirect lighting in a play session.
-import {BackSide,BoxGeometry,Color,CubeCamera,HalfFloatType,LinearMipmapLinearFilter,
+import {MathUtils,BackSide,BoxGeometry,Color,CubeCamera,HalfFloatType,LinearMipmapLinearFilter,
   LinearSRGBColorSpace,Matrix3,Mesh,OrthographicCamera,PlaneGeometry,PMREMGenerator,RepeatWrapping,
   Scene,ShaderMaterial,Vector2,Vector3,Vector4,WebGLCubeRenderTarget,WebGLRenderTarget} from 'three';
-import {daylightGLSL} from '../../src/daylight.js';
+import {daylightGLSL,dayToneGLSL} from '../../src/daylight.js';
+export {dayToneGLSL,localAirGLSL,dayDiscsGLSL} from '../../src/daylight.js';
 import {lightSpectrum} from '../../src/light-spectrum.js';
 import {atmosphere,cloudCeiling,cloudDetail,weatherField,weatherGLSL} from './weather.js';
 import {createCloudColumns} from './software-clouds.js';
@@ -15,6 +16,49 @@ import {surfaceWater,setSurfaceStocks,snowDepth,retainedSnow} from './surface-wa
 import {gameWeatherEpoch} from './sea-flow.js';
 export {firstSea,seaSpecification,seaStateFor} from '../../src/ocean.js';
 export {connectSeaFlow,seaWindDirection} from './sea-flow.js';
+export {planetWater} from './game-hydrology.js';
+export {throughWater,breakerLoad} from '../../src/breakers.js';
+
+// Three normalises Lambertian irradiance by pi. Convert the incident
+// light from dayLocalSun() before assigning it to the shadow caster.
+// The near terrain receives the diffuse part from dayIndirect().
+export function incidentLight(day){
+  const y=day.sun.value.y;
+  if(y<=0)return Math.PI*.073*day.moonlight.value*day.moonTransmission.value;
+  const air=1/Math.sqrt(.0013+y*y);
+  return Math.PI*2.20*Math.exp(-.085*Math.max(0,air-2.75))*MathUtils.smoothstep(y,-.012,.013)*
+    (1-day.dayObscuration.value)*(1-day.solarEclipse.value);
+}
+
+// Low quality draws straight to the backbuffer. Fit the same shoulder
+// there without a second fullscreen pass or modifying Three globally.
+// Render targets stay linear, including mirrors and the HDR composite.
+export function gameDisplay(scene){
+  const bindings=new Map();
+  scene.traverse(node=>{
+    if(!node.material)return;
+    for(const material of [node.material].flat()){
+      if(!material?.toneMapped||material.isRawShaderMaterial||bindings.has(material))continue;
+      const {onBeforeCompile,customProgramCacheKey}=material,key=material.customProgramCacheKey();
+      bindings.set(material,{onBeforeCompile,customProgramCacheKey});
+      material.customProgramCacheKey=()=>key+'/day-tone';
+      material.onBeforeCompile=function(shader,renderer){
+        onBeforeCompile.call(this,shader,renderer);
+        if(!shader.fragmentShader.includes('#include <tonemapping_fragment>'))return;
+        shader.fragmentShader=dayToneGLSL+shader.fragmentShader.replace('#include <tonemapping_fragment>',
+          '\n#ifdef TONE_MAPPING\ngl_FragColor.rgb=dayTone(gl_FragColor.rgb,toneMappingExposure);\n#endif\n');
+      };
+      material.needsUpdate=true;
+    }
+  });
+  return ()=>{
+    for(const [material,original] of bindings){
+      Object.assign(material,original);
+      material.needsUpdate=true;
+    }
+    bindings.clear();
+  };
+}
 
 export const panoramaGLSL=/* glsl */`
 uniform sampler2D nadirSky;
@@ -178,7 +222,6 @@ export function createGameSky(renderer,basis,site={}){
       scene.add(flakes.mesh);
     }
     if(flakes){
-      shade.value=beamObscuration(front.showers,(fall.base??5300)-altitude,surface.groundSun.value);
       flakes.setScene(null,width,height);
       flakes.update(time,rate,.5*height*camera.projectionMatrix.elements[5],fall);
     }
@@ -193,9 +236,15 @@ export function createGameSky(renderer,basis,site={}){
   const u={...air.uniforms,planetBasis:{value:axes},weather:{value:weather},cloudDensity:{value:cloudDensity},
     cloudPixelAngle:{value:Math.PI/(2*height)},stormCell:{value:new Vector4(0,0,0,0)},
     stormState:{value:new Vector4(0,0,0,0)},chargeSite:{value:new Vector2()},
-    dayObscuration:{value:0},sun:{value:new Vector3()},moonDirection:{value:new Vector3()},
+    dayObscuration:shade,sun:surface.groundSun,moonDirection:{value:new Vector3()},
     moonRadius:{value:0},solarEclipse:{value:0},moonlight:{value:0},
     solarTint:{value:new Vector3()},skyTint:{value:new Vector3()},lunarTint:{value:new Vector3()}};
+  // The pane is cached, while direct light, cloud shadows, wetness
+  // and slopes can keep evolving at their own simulation frequency.
+  const day=surface.day={sun:u.sun,moonDirection:u.moonDirection,moonlight:u.moonlight,
+    solarEclipse:u.solarEclipse,solarTint:u.solarTint,lunarTint:u.lunarTint,skyTint:u.skyTint,
+    dayObscuration:shade,moonTransmission:{value:1},showers:{value:front.showers},
+    showerBase:{value:5300},showerStrength:{value:0},nadirEyeAltitude:{value:landing},clearance:{value:0}};
   const sheet=new Mesh(new PlaneGeometry(2,2),new ShaderMaterial({
     uniforms:u,depthTest:false,depthWrite:false,toneMapped:false,
     vertexShader:'varying vec2 chart; void main(){chart=uv; gl_Position=vec4(position.xy,0.,1.);}',
@@ -204,8 +253,8 @@ export function createGameSky(renderer,basis,site={}){
   sheet.frustumCulled=false;
   world.add(sheet);
   const beam=new Vector3();
-  let stamp,transmission=1,requested=height;
-  function update(sky,seconds){
+  let stamp,eclipse,lunar,veil,spectrum,transmission=1,requested=height;
+  function update(sky,seconds,{x=0,y=2,z=0}={},heightAt){
     const time=gameWeatherEpoch+seconds;
     surface.groundSun.value.fromArray(sky.sun);
     const ground=receiver.update(time,sky.sun[1]);
@@ -217,26 +266,37 @@ export function createGameSky(renderer,basis,site={}){
         snowDepth(Math.max(0,ground.soil.snow-deposit.snow),ground.temperature);
     }
     deposit={time,snow:ground.soil.snow};
-    const sun=u.sun.value;
+    const sun=u.sun.value,moon=u.moonDirection.value.fromArray(sky.moon);
+    const altitude=landing+y,floor=heightAt?.(x,z)??0;
+    const fall=altitude<cloudCeiling?front.update(x,z,landing+(y-floor<7?floor:y),time):null;
+    const base=day.showerBase.value=fall?.base??5300;
+    const strength=day.showerStrength.value=fall?Math.max(...front.showers):0;
+    day.clearance.value=Math.max(0,y-floor);
+    day.nadirEyeAltitude.value=Math.max(0,altitude);
+    shade.value=strength>0?beamObscuration(front.showers,base-altitude,sun):0;
+    const cover=strength>0?beamObscuration(front.showers,base-altitude,moon):0;
+    u.moonlight.value=sky.moonlight*(1-cover)*(1-MathUtils.smoothstep(sun.y,-.16,.025));
+    u.solarEclipse.value=sky.solarEclipse;
+    spectrum=lightSpectrum(sky);
+    for(const key of ['solarTint','lunarTint','skyTint'])u[key].value.fromArray(spectrum[key]);
     // The panorama follows the simulation, including pauses and jumps.
-    // A turn of the player's head never requires a second volume pass.
-    const delta=1-sun.dot(beam.fromArray(sky.sun));
-    if(stamp!==undefined&&Math.abs(time-stamp)<5&&delta<.00075&&
-      Math.abs(u.solarEclipse.value-sky.solarEclipse)<.018&&
-      Math.abs(u.moonlight.value-sky.moonlight)<.05)return false;
+    // Lifting off the terrain changes the atmospheric path. Turning the
+    // head in place leaves the preintegrated cloud volume intact.
+    if(stamp!==undefined&&Math.abs(time-stamp)<5&&1-sun.dot(beam)<.00075&&
+      Math.abs(eclipse-sky.solarEclipse)<.018&&Math.abs(lunar-u.moonlight.value)<.05&&
+      Math.abs(veil-shade.value)<.075&&Math.abs(eye.position.y-altitude)<48&&
+      Math.hypot(x-eye.position.x,z-eye.position.z)<96)return false;
     stamp=undefined;
     if(requested!==target.height){
       target.setSize(4*requested,requested);
       u.cloudPixelAngle.value=Math.PI/(2*requested);
     }
-    sun.fromArray(sky.sun);
-    u.moonDirection.value.fromArray(sky.moon);
-    u.moonlight.value=sky.moonlight;
-    u.solarEclipse.value=sky.solarEclipse;
-    const spectrum=lightSpectrum(sky);
-    for(const key of ['solarTint','lunarTint','skyTint'])u[key].value.fromArray(spectrum[key]);
+    beam.copy(sun);
+    eye.position.set(x,altitude,z);
+    eclipse=sky.solarEclipse;lunar=u.moonlight.value;veil=shade.value;
     air.update(time,axes);
-    transmission=beamTransmission(columns,axes,sun.y>0?sun:u.moonDirection.value,time);
+    day.moonTransmission.value=lunar>0&&moon.y>0?beamTransmission(columns,axes,moon,time,x,z):1;
+    transmission=sun.y>0?beamTransmission(columns,axes,sun,time,x,z):day.moonTransmission.value;
     const previous=renderer.getRenderTarget();
     try{
       renderer.setRenderTarget(target);
@@ -254,7 +314,7 @@ export function createGameSky(renderer,basis,site={}){
     stamp=undefined;
     return true;
   }
-  return {update,setHeight,surface,precipitation,density:cloudDensity,texture:target.texture,get transmission(){return transmission;},dispose(){
+  return {update,setHeight,surface,precipitation,density:cloudDensity,texture:target.texture,get spectrum(){return spectrum;},get transmission(){return transmission;},dispose(){
     flakes?.mesh.removeFromParent();flakes?.dispose();
     sheet.geometry.dispose();sheet.material.dispose();weather.dispose();cloudDensity.dispose();target.dispose();
   }};

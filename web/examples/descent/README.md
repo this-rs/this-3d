@@ -409,6 +409,7 @@ refusal paths or to benchmark a hardware-equipped machine.
 ```sh
 node web/examples/descent/check-device.mjs
 node web/examples/descent/check-shaders.mjs
+node web/examples/descent/check-currents.mjs
 node web/examples/descent/check-handoff.mjs
 node web/examples/descent/check-steering.mjs
 node web/examples/descent/check-pan-light.mjs
@@ -749,20 +750,40 @@ the current. This reduces straight repetitions seen looking down on a
 storm while keeping the normals and the buoyancy probes in agreement.
 
 The global wind that transports the clouds also drives a rotating ocean
-layer up to 30 m deep. The pressure projection uses the free-surface
-solver's pressure operator on a 96 × 48 spherical chart. Four depth probes
-per cell and two per face sample the planetary relief. Dry faces block
-transport. The model includes Coriolis, friction and a wind stress
-linearized at 14 m/s. WASM builds precompute the three unit responses
-from the planet kernel. At runtime the weather clock sets their weights.
+layer up to 30 m deep. The model includes Coriolis, friction and a wind
+stress linearized at 14 m/s. Its finite volumes form a spherical quadtree.
+The default budget of 12,288 leaves starts with 64 × 32 parent cells.
+Five further subdivisions can reach 0.176° (about 19.5 km north to south)
+where a passage needs them. These are bounds, not global pixel sizes.
+The survey checks the centre, quarters and face midpoints of each cell.
+It revisits low relief and the chart overlap with the ground height kernel
+to resolve drowned tributaries that the orbital mesh would miss.
+
+The generation module selects how many passages and steep gradients to
+refine on each scale. A fine face shares one transport with the adjoining
+coarse cell. Two probes across each wet face measure the sill. Dry faces
+are closed. The pressure projection restricts residuals through the tree
+to the same multigrid operator as the free-surface solver. The stopping
+test runs on the individual leaf fluxes. The shore can still miss a
+feature that falls between probes or exceeds the budget.
+
+WASM builds precompute three unit responses once with the planet kernel.
+The game passes its terrain generator to the bake. A source build with
+no generation module uses the same ranked prefix choices. Orbital WebGL,
+software rendering, and local contacts walk the same compact tree.
+Interpolation shares corner velocities across changes of resolution,
+including longitude wrap and the poles. The atlas is uploaded once.
+At runtime the weather clock sets the three weights.
 Integrating the wind between updates transports crests, spray and the
 swimmer's wake without multiplying a gust by the age of the simulation.
 The swimmer feels drag relative to the local flow. Orbital motion decays
 with depth and the near camera follows the swimmer's eyes when diving.
 
 This is an estimate of large-scale circulation in equilibrium with the
-wind. In the local view the chart supplies the incident current. A second
-pressure solve resolves the flow around islands and banks from the bed.
+wind. In the local view the chart supplies the incident current. A game
+that declares water on dry continental terrain gets the local wind stress
+instead. A second pressure solve resolves the flow around islands and
+banks from the bed.
 On a shelf the survey covers 512 m at the landing site. In a game it
 covers the water rectangle, including submerged static geometry and the
 terrain available when the game opens. Gaps use the authored depth.
@@ -788,9 +809,26 @@ estimate. Wind stretches the trails, and short-lived spray follows a
 ballistic arc from the crest at launch. Only the near storm view adds
 a spray pass. Canvas uses a simpler slope-based trail.
 
-The sea setting leaves the weather unchanged. The height field represents
-spilling breakers. It cannot overturn into a barrel or predict storm surge.
-The local eddies model shear without reconstructing a 3D turbulent volume.
+The sea setting leaves the weather unchanged. Near an energetic crest,
+WebGL adds a folded free surface to the carrier. Both the explorer and
+playable water use the same local spectrum, shoaling and compression to
+locate active fronts. The material chart follows the arc down the lip
+and back into the cavity, carrying the same foam, wind facets, sunlight
+and moonlight as the surrounding water.
+
+Run `node scripts/bake-breaker.mjs` from `web` to regenerate the reference
+wave. The two-phase volume-of-fluid solver advances an 80 × 52 × 6 box
+for 0.60 s and checks the volume balance at every step. The game interpolates
+13 snapshots of the interface and velocities from 0.36 to 0.60 s, scales
+them by local depth and wave height, and bends them along the crest.
+Slicing the displayed triangles gives separate intervals of liquid and
+air to the eye, swimmer and floating bodies. See `overturning-sea.test.mjs`.
+
+The wave library represents one family of plunging waves. The placement
+and overlap of the fronts are approximate. There is no global volume
+budget for these additions or live 3D pressure solve around each body.
+The distant ocean and Canvas keep a single-valued surface. Neither the
+local eddies nor the global model predict storm surge.
 
 Games under the astronomical sky start at the explorer's weather epoch.
 Their ground receives the same atmospheric column, phase partition and

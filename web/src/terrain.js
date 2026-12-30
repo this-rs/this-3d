@@ -56,6 +56,15 @@ export function bindTerrain(api, checked = false) {
 
   function setRecipe(recipe) {
     if (!api) throw new Error('Terrain tiles disposed');
+    if (recipe?.source === 'nadir') {
+      plain(recipe, 'Nadir recipe', ['source', 'latitude', 'longitude']);
+      const {latitude = 0, longitude = 0} = recipe;
+      if (typeof latitude !== 'number' || typeof longitude !== 'number')
+        throw new TypeError('Nadir latitude and longitude must be numbers');
+      if (typeof api.terrain_set_nadir !== 'function') throw new TypeError('Terrain WASM lacks Nadir terrain');
+      if (!api.terrain_set_nadir(latitude, longitude)) refuse();
+      return;
+    }
     plain(recipe, 'relief recipe', ['seed', ...slots]);
     const seed = recipe.seed ?? defaultReliefRecipe.seed;
     const wide = typeof seed === 'bigint' ? seed : Number.isSafeInteger(seed) ? BigInt(seed) : -1n;

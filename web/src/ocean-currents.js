@@ -4,13 +4,25 @@
 // pressure solver used by free-surface.js. Short waves, tides and local
 // shoreline inundation belong to the separate, finer-scale water solvers.
 import {createBoxPressure} from './box-pressure.js';
+import {createPlanetCurrents as solveTree} from './ocean-tree.js';
+export {readPlanetCurrents,maxOceanDepth} from './ocean-atlas.js';
 
-export const basinWidth=96; // Nadir's precomputed and live charts must agree.
 const tau=2*Math.PI,rotation=7.292115e-5; // sidereal angular speed (rad/s)
 const layer=30,drag=1/(6*3600); // metres, inverse seconds
 // Linearise the air stress rho_a C_D |W| W at the prevailing 14 m/s.
 // A fixed coefficient makes the entire pressure response linear in W.
 const stress=1.225*.0013*14/1025; // stress divided by seawater density and W
+
+// All scales use the same rotating mixed layer. A game can also
+// declare a water surface on terrain that was dry at planetary scale.
+export function windSlab(east,south,sin,depth){
+  const r=drag*layer,f=-2*rotation*sin*Math.min(layer,depth),gain=stress/(r*r+f*f);
+  return {east:gain*(r*east-f*south),south:gain*(r*south+f*east)};
+}
+
+export function createPlanetCurrents(options){
+  return solveTree(options,layer,windSlab);
+}
 
 /** Project a planet-space velocity onto the east and south columns of a
  * worldFrame basis, or a Three Matrix3 containing those same columns. */
@@ -114,9 +126,9 @@ function response(grid,rgba,ax,ay,az){
       if(!depth[k])continue;
       const c=columns[i],windE=row.sin*(ax*c.sin+ay*c.cos)-az*row.cos;
       const windS=ax*c.cos-ay*c.sin;
-      const r=drag*layer,f=-2*rotation*row.sin*wetDepth[k],gain=stress/(r*r+f*f);
-      u[k]=gain*(r*windE-f*windS);
-      v[k]=gain*(r*windS+f*windE);
+      const wind=windSlab(windE,windS,row.sin,wetDepth[k]);
+      u[k]=wind.east;
+      v[k]=wind.south;
     }
     u[start-1]=u[start+width-1];
     for(let k=start;k<start+width;k++){

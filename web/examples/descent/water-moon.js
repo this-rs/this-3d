@@ -1,4 +1,4 @@
-import {waterOpticsGLSL} from '../../src/water-optics.js';
+import {waterOpticsGLSL,seaLightingGLSL,lunarStrength as strength} from '../../src/water-optics.js';
 import {lunarSky,observerFrame} from '../../src/lunar-sky.js';
 import {lightSpectrum,lunarExtinction} from '../../src/light-spectrum.js';
 import {oceanSpectrum} from '../../src/ocean.js';
@@ -38,7 +38,6 @@ export function lunarSlope(wind,span,broken=0){
 // whole pixel of distant water. Angles are cosines in the water frame.
 // Night-adapted display gain, fixed through the entire approach. A
 // smooth shoulder limits subpixel flashes on nearly tangent facets.
-const strength=.078;
 export function waterGlint(nl,nv,nh,lh,rough){
   if(nl<=0||nv<=0||nh<=0)return 0;
   const a2=rough*rough,d=nh*nh*(a2-1)+1;
@@ -71,14 +70,7 @@ export function broadMoon(out,source,sun,x,y,z,dx,dy,dz,rough){
 }
 
 export const moonGlitterGLSL=waterOpticsGLSL+/* glsl */`
-float waterGlint(vec3 n,vec3 ray,vec3 source,float nv,float rough){
-  vec2 response=waterSpecular(n,-ray,source,nv,rough);
-  float power=${strength}*response.x;
-  return smoothstep(0.,.04,nv)*power/(response.y+power/1.65);
-}
-float lunarSlope(float wind,float span,float broken){
-  return .012+wind*(.018+.046*smoothstep(.03,2.4,span))+.042*broken;
-}
+${seaLightingGLSL}
 #if !defined(LAKE) && !defined(LITTORAL)
 uniform float lunarPower,seaWind;
 uniform vec3 moonAtSea[${last+1}];

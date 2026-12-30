@@ -96,6 +96,8 @@ impl fmt::Display for ReliefError {
                 write!(f, "relief recipe field `{name}` must be ")?;
                 match RECIPE_RANGES.iter().find(|range| range.0 == *name) {
                     Some((_, min, max)) => write!(f, "a finite number in {min}..={max}"),
+                    None if *name == "latitude" => f.write_str("a finite number in -90..=90"),
+                    None if *name == "longitude" => f.write_str("a finite number in -180..=180"),
                     None => write!(f, "an integer in 1..={MAX_OCTAVES}"),
                 }
             }

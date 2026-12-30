@@ -118,5 +118,7 @@ export function sampleWater(waves, rates, width, length, n, x, z, flow) {
   // A finite time can still overflow when multiplied by a wave's frequency.
   if (!Number.isFinite(height)) return null;
   const s = Math.hypot(nx, ny, nz);
-  return {height, verticalVelocity, currentX, currentZ, driftX, driftZ, normal: [nx / s, ny / s, nz / s]};
+  const layers = flow?.surf?.breakers?.column(x, z, flow.time, height);
+  return {height, verticalVelocity, currentX, currentZ, driftX, driftZ, normal: [nx / s, ny / s, nz / s],
+    ...(layers && {layers})};
 }

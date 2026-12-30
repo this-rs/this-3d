@@ -615,7 +615,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   // along the refracted ray. Avoid dragging a remote slope underneath the
   // viewer at grazing incidence. No repeated colour field in deep water.
   float depth=dayBedDepth(bathymetry,p,dp,waterSpans,max(0.,-h));
-  vec3 deep=vec3(.0026,.051,.072);
+  vec3 deep=seaAbyss;
   vec3 water=deep;
   if(depth<55.){
     vec3 sub=refract(ray,n,1./1.333);
@@ -631,7 +631,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
       depth=mix(clamp(corrected,.55*depth,1.8*depth),depth,keepDepth);
     }
     vec2 hit=p+offset*depth;
-    vec3 bed=vec3(.073,.108,.107);
+    vec3 bed=seaSilt;
     if(depth<12.){
       // Follow the refracted ray into the hollow before evaluating
       // sediment, shadows and caustics. The shore sheet already measures
@@ -660,9 +660,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     }
     // Two optical paths. Attenuate the incoming solar beam independently
     // of the return path through the water, especially in the red band.
-    vec3 sigma=vec3(.36,.096,.112);
-    float sunPath=depth*inversesqrt(1.-(1.-sun.y*sun.y)/1.777);
-    vec3 bottom=bed*exp(-sigma*sunPath);
+    vec3 bottom=seaBottom(bed,depth);
     #if !defined(WIND_ONLY) || defined(WALKER) || defined(LAKE)
       bottom*=1.-.76*waterShadow(hit,-depth);
     #endif
@@ -671,8 +669,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
       // projection as the underwater view, at the refracted bed hit.
       if(focusStrength>0. && depth<18.)bottom*=mix(1.,focusedSun(vec3(hit.x,-depth,hit.y)),.63*focusStrength);
     #endif
-    water=daySubmerged(bottom,deep+vec3(.002,.024,.016)*exp(-depth*.044),sigma,depth,facing);
-    water=mix(water,deep,smoothstep(34.,55.,depth));
+    water=seaReturn(bottom,deep,depth,facing);
   }
   water*=dayFill(sun.y);
   vec3 reflection;
@@ -746,21 +743,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
       water=throughSwimmer(water,p,ray,n,facing,wake,waterLight,bodyCoverage);
   #endif
   vec3 c=mix(water,reflection,fresnel);
-  float glint=pow(max(0.,dot(r,sun)),1650.);
-  if(broken>.02){
-    // A distribution of unresolved facets broadens the solar glint
-    // around the resolved normal. Integrate GGX with Smith masking.
-    vec3 halfVector=normalize(sun-ray);
-    float nh=max(0.,dot(n,halfVector)),nl=max(0.,dot(n,sun));
-    float a=.028+.039*broken+.081*crest;
-    float a2=a*a,d=nh*nh*(a2-1.)+1.;
-    float visibility=.5/max(.001,nl*sqrt(facing*facing*(1.-a2)+a2)
-                                    +facing*sqrt(nl*nl*(1.-a2)+a2));
-    float specular=dayFresnel(dot(halfVector,sun),.0204)*a2*visibility*nl/(d*d);
-    // The mirror already contains the direct solar disc. Add
-    // only its unresolved fraction, avoiding a second sun in the wake.
-    glint=mix(glint,min(1.7,.063*specular),.78*smoothstep(.02,.85,broken));
-  }
+  float glint=solarGlint(n,ray,r,sun,facing,broken,crest);
   // At altitude the specular lobe represents all unresolved crests,
   // including the solar disc that was removed from the sky sample.
   glint=mix(glint,.33*seaState.y,integratedSea);
@@ -787,7 +770,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   c+=bubbleLight(wake.a,facing,vis.r)*dayFill(sun.y);
   // Surface whitewater masks the reflection, unlike submerged bubbles.
   if(crest>.0001){
-    vec3 scatter=dayAmbient(n,vis)+dayBeam*vis.r*max(0.,dot(n,sun));
+    vec3 scatter=crestLight(n,vis);
     #ifdef OCEAN_SURFACE
       scatter*=mix(.34,.72,smoothstep(.19,1.26,exposure));
     #endif

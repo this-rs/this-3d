@@ -7,10 +7,10 @@ import {currentDefine} from './build-game.mjs';
 // A host supplies its own esbuild and dependency resolution. In particular,
 // a read-only Cargo checkout does not have or need a node_modules folder.
 // Keep the worker, player and maps separate for hosts with a self-only CSP.
-export async function buildExplorer({build, outdir, planet, lead, district, plugins = [], target = 'es2022'}) {
+export async function buildExplorer({build, outdir, planet, generation, lead, district, plugins = [], target = 'es2022'}) {
   const bytes = readFileSync(planet);
   const wasm = bytes.toString('base64');
-  const define = {...districtDefine(district), ...currentDefine(wasm), __NADIR_RUST_PLANET__: JSON.stringify(wasm)};
+  const define = {...districtDefine(district), ...currentDefine(wasm,generation), __NADIR_RUST_PLANET__: JSON.stringify(wasm)};
   const base = {platform: 'browser', bundle: true, minify: true, legalComments: 'inline',
     target, plugins, metafile: true, write: false};
   const compile = async (entry, format, flags) => {

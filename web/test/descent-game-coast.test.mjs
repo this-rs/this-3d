@@ -130,3 +130,48 @@ test('the coast borrows the active phases and optical inputs without modifying t
   effects.dispose();
   equal(disposed,3);
 });
+
+test('planet tiles meet water knots offshore and physical knots on land without flattening the first ring',t=>{
+  const site=worldFrame(),datum=site.height(0,0),half=24,extent=64.5;
+  const water={id:'inlet',kind:'water',size:[128,128],segments:160,position:[0,-datum,0],depth:12};
+  const terrain={cell:.5,cote:32,nadir:true,etendue:{max:[64,64]},surface(x,z,n,c){
+    n?.set([0,1,0]);c?.set([24,75,180]);
+    return z-1.25-datum;
+  }};
+  const effects=createSceneEffects([water],new Map(),new Scene());
+  t.after(()=>effects.dispose());
+  const geometry=distantRelief(site,extent,false,false,half,0,true);
+  t.after(()=>geometry.dispose());
+  const attributes=Object.entries(geometry.attributes).map(([name,{array,itemSize}])=>({name,array,itemSize}));
+  const index=geometry.index.array,first=geometry.attributes.position.count;
+  const baked={attributes,index,detail:{half,triangles:index.length/3,budget:250000}};
+  const sky=gameLandscape({terrain,nadir:true,effects,waterId:'inlet',center:[0,0,0],sea:null,extent},{},'',baked);
+  t.after(()=>sky.dispose());
+  const {mesh}=sky,{position:p,altitude}=mesh.geometry.attributes;
+  const local=coastalWater(effects,water.id);
+  equal(mesh.material.uniforms.uWaves,local.material.uniforms.uWaves);
+  ok(sky.transition);
+  const corner=half/2*(2*half+2);
+  ok(Math.abs(p.getY(corner)-geometry.attributes.position.getY(corner))<1e-6);
+  ok(Math.abs(p.getY(corner)+datum)<.02);
+  const wet=new Set();
+  for(let i=0;i<local.geometry.attributes.position.count;i++){
+    const q=local.geometry.attributes.position,x=q.getX(i),z=q.getZ(i);
+    if(Math.max(Math.abs(x),Math.abs(z))===64&&z<1.25)wet.add(x+','+z);
+  }
+  for(let i=first;i<p.count;i++){
+    const x=p.getX(i),z=p.getZ(i);
+    if(altitude.getX(i)<0){
+      equal(p.getY(i),Math.fround(-datum));
+      ok(wet.delete(x+','+z),[x,z]);
+    }else{
+      ok(Number.isInteger(2*x)&&Number.isInteger(2*z));
+      equal(p.getY(i),Math.fround(z-1.25-datum));
+    }
+  }
+  equal(wet.size,0);
+  for(let i=index.length;i<mesh.geometry.index.count;i+=3){
+    const [a,b,c]=Array.from(mesh.geometry.index.array.subarray(i,i+3),j=>new Vector3().fromBufferAttribute(p,j));
+    ok(b.sub(a).cross(c.sub(a)).y>0);
+  }
+});

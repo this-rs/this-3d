@@ -69,6 +69,7 @@ import {createLake} from './wake-surface.js';
 import {openOcean} from '../../src/ocean.js';
 import {createSeaFlow,currentMap,siteSpectrum,coastalTexture} from './sea-flow.js';
 import {createOcean} from './ocean-surface.js';
+import {createBreakers,throughWater} from '../../src/breakers.js';
 import {createRunoff} from './runoff.js';
 import {createWaterline,waterlineScissors} from './waterline.js';
 import {createSubmerged} from './submerged.js';
@@ -646,6 +647,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
   const currents=createSeaFlow(origin.basis);
   const oceanField=ocean?siteSpectrum(origin,sea,currents):null;
   const lake=createLake(wake,oceanField);
+  lake.breakers=oceanField&&createBreakers({...oceanField,axis:currents.axis});
   const shore=createShore({tide,groundAt,lake,exchange:wake.exchange,deferPresentation:true});
   const line=createWaterline();
   // RGBA16F is linearly filterable in core WebGL2. Upload floats
@@ -771,7 +773,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     uniforms.surfBed={value:coastalTexture(c.bathymetry,c.size)};
     uniforms.surfResponse={value:coastalTexture(c.data,c.size)};
   }
-  const oceanSurface=ocean?createOcean(uniforms,groundFragment,undersideFragment):null;
+  const oceanSurface=ocean?createOcean(uniforms,groundFragment,undersideFragment,lake.breakers):null;
   if(oceanSurface)scene.add(oceanSurface.mesh);
 
   const obstacles=[...grove.obstacles,...forest.obstacles,...(district?.obstacles??[])];
@@ -1411,9 +1413,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
     const sample=lake.sample(camera.position.x,camera.position.z);
     // On the open sea the eye may be in air below mean sea level, or
     // submerged above it. Clip and mirror about the actual local level.
-    const level=uniforms.oceanLevel.value=ocean?sample.wave:0;
+    const layers=lake.breakers&&Math.abs(y-sample.wave)<oceanField.height?
+      lake.breakers.column(camera.position.x,camera.position.z,time,sample.wave):null;
+    const eyeSurface=throughWater(layers,y,sample.wave);
+    const level=uniforms.oceanLevel.value=ocean?eyeSurface:0;
     uniforms.oceanDatum.value=ocean&&avatar.mesh.visible?lake.height(x,z):0;
-    const lens=y-sample.wave,angle=THREE.MathUtils.degToRad(moonLens?camera.getEffectiveFOV():camera.fov);
+    const lens=y-eyeSurface,angle=THREE.MathUtils.degToRad(moonLens?camera.getEffectiveFOV():camera.fov);
     const split=wet&&local>0&&line.crosses(lens,tilt,angle);
     const under=lens<0;
     uniforms.inspectWaves.value=inspectWaves&&swimming&&!under;
@@ -1439,7 +1444,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,seaSta
 
     function orientEye(mirror){
       uniforms.mirrorEye.value=mirror;
-      oceanSurface?.select(underside.visible);
+      oceanSurface?.select(underside.visible,camera.position);
       camera.rotation.set(mirror?-tilt:tilt,yaw+pose.yaw,0,'YXZ');
       if(!aim)return;
       const q=aim.rotation;

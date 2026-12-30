@@ -1,14 +1,15 @@
 //! One tile of a procedural relief, in buffers a renderer and a physics
 //! engine can take as they are.
 //!
-//! A tile is a [`TerrainChunk`] of a [`Relief`]: same lattice, same bits. This
+//! A tile is a [`TerrainChunk`] of a [`TileField`]: same lattice, same bits. This
 //! module adds what a streaming host needs around it: a level of detail, the
 //! heights alone for a height-field collider, validation that names the
 //! offending input, and buffers that are reused from one tile to the next.
 
 use crate::chunks::{ChunkCoord, ChunkError, ChunkKey, GridSpec, MAX_CELLS, TerrainChunk};
 use crate::terrain_lod::{CoarseTerrainView, build_coarse_terrain_view};
-use crate::terrain_relief::{MAX_COORDINATE, RELIEF_VERSION, Relief};
+use crate::terrain_relief::MAX_COORDINATE;
+use crate::terrain_source::TileField;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -63,7 +64,7 @@ pub enum TileError {
     Coordinate,
     /// A coarse view needs an even number of at least four cells at this level.
     CoarseView,
-    /// The kernel refused the chunk; not reachable with a valid [`Relief`].
+    /// The kernel refused the chunk; not reachable with a valid [`TileField`].
     Chunk(ChunkError),
 }
 
@@ -93,7 +94,7 @@ impl TileRequest {
     /// requests name the same data exactly when their keys are equal: level
     /// `n` of a `cells`/`cell_size` tile is the level 0 of a
     /// `cells / 2^n`, `cell_size × 2^n` tile and shares its key.
-    pub fn key(&self, relief: &Relief) -> Result<ChunkKey, TileError> {
+    pub fn key(&self, relief: &impl TileField) -> Result<ChunkKey, TileError> {
         if !(1..=MAX_CELLS).contains(&self.cells) {
             return Err(TileError::Cells);
         }
@@ -104,8 +105,8 @@ impl TileRequest {
         }
         // A power-of-two factor is exact: level samples are level-0 samples.
         let size = self.cell_size * f64::from(1u32 << self.lod);
-        let recipe = relief.recipe();
-        let grid = GridSpec::new(self.cells >> self.lod, size, recipe.seed, RELIEF_VERSION)
+        let grid = relief
+            .grid(self.cells >> self.lod, size)
             .map_err(|_| TileError::Lod)?;
         let coord = ChunkCoord::new(self.x, self.z);
         let reach = |v: i32| (f64::from(v).abs() + 1.0) * base.width() + size;
@@ -122,7 +123,7 @@ impl TileRequest {
         Ok(ChunkKey {
             coord,
             grid,
-            field: recipe.fingerprint(),
+            field: relief.identity(),
         })
     }
 }
@@ -172,7 +173,7 @@ impl TerrainTile {
     /// empty.
     pub fn generate(
         &mut self,
-        relief: &Relief,
+        relief: &impl TileField,
         request: TileRequest,
     ) -> Result<ChunkKey, TileError> {
         self.heights.clear();

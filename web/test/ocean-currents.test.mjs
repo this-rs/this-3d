@@ -118,10 +118,17 @@ test('coastal integration preserves a passage around an island and closes a ridg
   ok(split.residual<1.01e-8);
 });
 
-test('the real planetary mask keeps the home inlet and both deep-water sites connected',()=>{
-  for(const [lat,lon] of [[0,0],[-50,-45],[-50,-75]]){
+test('the real planetary mask separates the home valley from both deep-water sites',()=>{
+  const home=observerFrame();
+  ok(globalHeight(...normal(home))>0);
+  deepEqual(createSeaFlow(home).sample(0),{currentX:0,currentZ:0,offsetX:0,offsetZ:0});
+  // A game can still put a free water surface here. Its own wind drives
+  // its current without changing the planetary mask beneath it.
+  const pond=createSeaFlow(home,0,2).sample(0);
+  ok(Math.hypot(pond.currentX,pond.currentZ)>.002);
+  for(const [lat,lon] of [[-50,-45],[-50,-75]]){
     const frame=observerFrame(lat,lon);
-    if(lat!==0)ok(globalHeight(...normal(frame),'orbit')<-1000);
+    ok(globalHeight(...normal(frame),'orbit')<-1000);
     for(const epoch of [gameWeatherEpoch,41200]){
       const {currentX,currentZ}=createSeaFlow(frame,epoch).sample(0);
       const speed=Math.hypot(currentX,currentZ);

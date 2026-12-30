@@ -7,6 +7,7 @@ use crate::{
 use this_3d_world::{
     chunks::ChunkKey,
     terrain_relief::{Relief, ReliefError, ReliefRecipe},
+    terrain_source::TileField,
     terrain_tile::{HeightOrder, TerrainTile, TileError, TileRequest},
 };
 
@@ -59,7 +60,15 @@ pub fn generate_reusing(
 /// This qualifies shared mesh/heightfield geometry, not material or dynamics.
 pub fn measure(b: &Brief, tile: &TerrainTile) -> Result<Receipt, Refusal> {
     let relief = Relief::new(b.recipe).map_err(Refusal::Recipe)?;
-    let key = b.tile.key(&relief).map_err(Refusal::Tile)?;
+    measure_field(&relief, b.tile, tile)
+}
+
+pub(crate) fn measure_field(
+    relief: &impl TileField,
+    request: TileRequest,
+    tile: &TerrainTile,
+) -> Result<Receipt, Refusal> {
+    let key = request.key(relief).map_err(Refusal::Tile)?;
     let c = tile.chunk();
     let n = key.grid.cells() as usize;
     let side = n + 1;
@@ -71,7 +80,7 @@ pub fn measure(b: &Brief, tile: &TerrainTile) -> Result<Receipt, Refusal> {
         || c.uv.len() != samples
         || tile.heights().len() != samples
         || c.triangles.len() != n * n * 6
-        || b.tile.coarse_view != tile.coarse_view().is_some()
+        || request.coarse_view != tile.coarse_view().is_some()
     {
         return Err(fail);
     }
@@ -82,8 +91,8 @@ pub fn measure(b: &Brief, tile: &TerrainTile) -> Result<Receipt, Refusal> {
             let gx = i64::from(key.coord.x) * n as i64 + i as i64;
             let gz = i64::from(key.coord.z) * n as i64 + j as i64;
             let (x, z) = (gx as f64 * size, gz as f64 * size);
-            let sample = relief.sample(x, z) as f32;
-            let h = match b.tile.height_order {
+            let sample = relief.height(x, z) as f32;
+            let h = match request.height_order {
                 HeightOrder::RowMajor => k,
                 HeightOrder::ColumnMajor => i * side + j,
             };

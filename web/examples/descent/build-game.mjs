@@ -1,21 +1,26 @@
 // Bundle the same growing stock and material files as the flight. Keep
 // esbuild in the host so the host can select its own platform and target.
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {packGrowth} from './game-growth.js';
-import {loadPlanet} from './planet-kernel.js';
-import {basinWidth,createOceanCurrents} from '../../src/ocean-currents.js';
+import {currentBed,loadPlanet} from './planet-kernel.js';
+import {createPlanetCurrents} from '../../src/ocean-currents.js';
+import {bindDescent} from '../../src/descent.js';
 
 // Bake the mixed layer with the same WASM terrain as the published
 // viewer. Neither a worker nor a new play session has to solve it again.
-let previous,encoded;
-export function currentDefine(planet){
-  if(previous!==planet){
+const localGeneration=new URL('../../build/generation.wasm',import.meta.url);
+let previous,encoded,usedSolver;
+export function currentDefine(planet,generation=existsSync(localGeneration)?localGeneration:null){
+  if(previous!==planet||usedSolver!==generation){
     const kernel=loadPlanet(Buffer.from(planet,'base64'));
-    const {responses}=createOceanCurrents({width:basinWidth,sampleCoasts:true,
-      height:(x,y,z)=>kernel.planet_height(x,y,z,2)});
-    encoded=JSON.stringify(Buffer.from(responses.buffer).toString('base64'));
+    const solver=generation?{descend:bindDescent(new WebAssembly.Instance(
+      new WebAssembly.Module(readFileSync(generation))).exports)}:undefined;
+    const height=currentBed((x,y,z,mode)=>kernel.planet_height(x,y,z,mode==='orbit'?2:0));
+    const {bytes}=createPlanetCurrents({solver,height});
+    encoded=JSON.stringify(Buffer.from(bytes.buffer).toString('base64'));
+    usedSolver=generation;
     previous=planet;
   }
   return {__NADIR_CURRENTS__:encoded};
@@ -27,11 +32,11 @@ function embed(path,name,data){
     resolveDir:base,loader:'js'};
 }
 
-export function gameAssets(build){
+export function gameAssets(build,generation){
   const define=build.initialOptions?.define;
   if(define?.__NADIR_RUST_PLANET__&&!define.__NADIR_CURRENTS__){
     const planet=JSON.parse(define.__NADIR_RUST_PLANET__);
-    if(planet)Object.assign(define,currentDefine(planet));
+    if(planet)Object.assign(define,currentDefine(planet,generation));
   }
   build.onLoad({filter:/game-scans\.js$/},({path})=>{
     if(path!==join(base,'game-scans.js'))return;

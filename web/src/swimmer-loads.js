@@ -1,3 +1,4 @@
+import {breakerLoad} from './breakers.js';
 // The same world-space landmarks that generate the wake also feel it.
 // Endpoints: hands, feet, mouth, shoulders, sternum, pelvis, elbows,
 // knees, crown. Quadrature stations give litres, radius for the wet
@@ -52,18 +53,20 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
       cz+=litres*forward;
       const water=surface(px,pz);
       const coupling=swimmerCurrent(water,water.wave-py,flow);
+      const f=clamp(.5+.5*(water.wave-py)/r,0,1);
+      const base=water.waterDepth===undefined?0:clamp(.5+.5*(water.wave-py-water.waterDepth)/r,0,1);
+      const bulk=f*f*(3-2*f)-base*base*(3-2*base);
+      const lip=water.layers&&breakerLoad(water.layers,py,r);
+      const wet=bulk+(lip?.wet??0);
+      if(lip?.wet){
+        flow.currentX=(bulk*flow.currentX+lip.x)/wet;
+        flow.currentZ=(bulk*flow.currentZ+lip.z)/wet;
+      }
       const vx=(px-prior[k])*rate-flow.currentX;
       const vz=(pz-prior[k+2])*rate-flow.currentZ;
       const tow=lastForward+s*flow.currentX+c*flow.currentZ;
       const speed=-s*vx-c*vz;
       prior[k]=px;prior[k+1]=py;prior[k+2]=pz;
-      // Submerged spherical cap fraction. A finite radius avoids impulses
-      // when a moving limb crosses the surface between consecutive ticks.
-      const f=clamp(.5+.5*(water.wave-py)/r,0,1);
-      // A film thinner than a limb displaces a spherical band, not
-      // the entire submerged cap (which also includes solid sand).
-      const base=water.waterDepth===undefined?0:clamp(.5+.5*(water.wave-py-water.waterDepth)/r,0,1);
-      const wet=f*f*(3-2*f)-base*base*(3-2*base);
       const source=reactions[i];
       source.fx=source.fy=source.fz=0;
       source.x=px;source.z=pz;source.radius=r;
@@ -87,7 +90,7 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
       // of the wave field before comparing against an advected station.
       const vertical=(water.vertical??0)+(water.driftX??0)*(water.slopeX??0)+(water.driftZ??0)*(water.slopeZ??0);
       const rise=vertical*(water.wavenumber?coupling:clamp(1+3*(py-water.wave),0,1));
-      const relative=vy-(rise-(water.frameSpeed??0));
+      const relative=vy-((lip?.wet?(bulk*rise+lip.vertical)/wet:rise)-(water.frameSpeed??0));
       const n=b<2&&t>.8?Math.hypot(v.nx,v.ny,v.nz):0;
       let pressure;
       if(n>1e-6&&Number.isFinite(n)){
