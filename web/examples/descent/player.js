@@ -38,6 +38,8 @@ const duration=seconds*1000,breeze=$('#breeze');
 const weatherRate=$('#weather-rate');
 const solarPanel=$('#solar-panel');
 const skyParams=new URLSearchParams(location.search);
+const native5k=skyParams.get('definition')==='5k';
+const crowdSize=Math.trunc(option('foule',2,256,96));
 // Additional equipment borne by the soles, independent of stored water.
 const walkerMass=73+Math.max(0,Math.min(35,Number(skyParams.get('charge'))||0));
 function option(key,lo,hi,fallback){
@@ -347,6 +349,7 @@ function draw(force=false,now=performance.now()){
     x===look.x && z===look.z && moving===look.moving)return false;
   const movedAlongPath=progress!==shown;
   look.time=wind.time;
+  look.crowded=location.hash==='#foule'||skyParams.has('foule');
   const held=key=>Number(keys.has(key)||vertical.has(key));
   if(!tour)look.dive=held('c')-held(' ');
   down.classList.toggle('held',look.dive>0);
@@ -746,7 +749,7 @@ function resize(animate=true){
   cssHeight=h;
   if(adaptive)adaptive.most=frameSize(w,h,devicePixelRatio).most;
   const scale=adaptive?.ratio??1;
-  const frame=frameSize(w,h,devicePixelRatio,scale),{width:x,height:y}=frame;
+  const frame=native5k?{width:5120,height:2880}:frameSize(w,h,devicePixelRatio,scale),{width:x,height:y}=frame;
   // A run that is measured shows what it draws, as it always did.
   const full=adaptive?.gathers?frame.shown:undefined;
   if(x===width&&y===heightPx&&shownSize?.width===full?.width&&shownSize?.height===full?.height)return;
@@ -933,7 +936,7 @@ function showDeviceError(error){
   // Keep the requested scene and build, not temporary host parameters.
   const version=url.searchParams.get('v');
   const scene=url.searchParams;
-  const selected=['heure','jour','meteo','generation','loupe','age','veines','expression'].filter(key=>scene.has(key))
+  const selected=['heure','jour','meteo','generation','loupe','age','veines','reseau','expression'].filter(key=>scene.has(key))
     .map(key=>[key,scene.get(key)]);
   url.search='';
   if(version&&/^[a-f0-9]+$/i.test(version))url.searchParams.set('v',version);
@@ -2208,10 +2211,16 @@ async function initialise(){
   // Replay accumulates in this tab, and cannot overwrite a real hike.
   try{if(!measurement&&!diagnostic&&!stepSite(location.hash))trackStorage=localStorage;}catch{/* The session journal still works. */}
   const skin={age:option('age',26,86,undefined),veins:option('veines',0,2,1),
-    expression:skyParams.get('expression')};
-  const initial=await createDescent(canvas,origin,{walkerMass,skin,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+    vesselMap:skyParams.get('reseau')==='1',expression:skyParams.get('expression')};
+  const initial=await createDescent(canvas,origin,{walkerMass,skin,crowdSize,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+    onPerformance:(resume=true)=>{
+      if(!view)return;
+      if(resume)breeze.ariaPressed='true';
+      shown=undefined;
+      schedule();
+    },
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
-    onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
+    onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:!(location.hash==='#foule'&&skyParams.has('mesure'))});
   if(closed){initial.dispose();return;}
   if(deviceOnly&&measurement!==tourRoute(location.hash)){initial.dispose();location.reload();return;}
   canvas=initial.canvas;
@@ -2224,6 +2233,14 @@ async function initialise(){
   const brand=$('.brand span');
   brand.textContent=canvas.dataset.renderer;
   brand.title=release;
+  if(location.hash==='#foule'&&skyParams.has('mesure')&&sceneStart('#foule')){
+    resize(false);
+    starting.abort();
+    status.hidden=true;
+    const {measureCrowd}=await import('./crowd-measure.js');
+    return measureCrowd(view,gl,sceneStart('#foule'),Math.trunc(option('mesure',1,600,6)),name,
+      skyParams.get('marche')==='1');
+  }
   if(diagnostic){
     resize(false);
     starting.abort();
@@ -2244,7 +2261,7 @@ async function initialise(){
     cadence=createGpuCadence(gl,{maxPending:2});
     rate.title='Images WebGL confirmées par le GPU sur une seconde';
     // Both the scripted benchmark and the diagnostic have returned above.
-    if(!software&&skyParams.get('natif')!=='1')adaptive=createRenderScale();
+    if(!native5k&&!software&&skyParams.get('natif')!=='1')adaptive=createRenderScale();
   }
   let lastLoss=-Infinity,repeatedLoss=false;
   function resumeScene(){

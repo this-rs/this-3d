@@ -27,6 +27,7 @@ test('People is opt-in and embedded with the original notices',()=>{
   equal(bakeLeadThickness(data,three),data);
   const html=embedLead(page,data,three);
   match(html,/ICT-FaceKit/);
+  match(html,/<audio id="people-voice" preload="none" src="data:audio\/mpeg;base64,[A-Za-z0-9+/=]+"><\/audio>/);
   match(html,/Apache License/);
   const bytes=embeddedBytes({textContent:html.match(/id="people-lead">([^<]+)/)[1]});
   deepEqual(bytes,new Uint8Array(data));
@@ -83,4 +84,11 @@ test('bake the face once, preserving binary offsets and the original export',()=
   bufferViews[0].byteOffset=2;
   const unaligned=create();
   equal(bakeLeadThickness(unaligned,three),unaligned);
+});
+
+test('a Lead without scalp strands still carries its detailed facial rig',()=>{
+  const face={primitives:[{material:0,extras:{this:{expressions:{cheek:14}}}}]};
+  const data=fixture({materials:[{name:'face'}],meshes:[face]});
+  equal(leadDocument(data).materials[0].name,'face');
+  throws(()=>leadDocument(fixture({materials:[{name:'face'}],meshes:[{primitives:[{material:0}]}]})),/self-contained/);
 });
