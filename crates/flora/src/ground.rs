@@ -11,9 +11,9 @@
 //!   whose leaves bury what lies flat on the soil each autumn, moss is only on what stands out of it, a root or a stone (under spruce and pine it carpets the
 //!   soil too).
 //!
-//! Each answer is kept with what it read, and what that was (a receipt). When something changes, a tree is cut or the site is another, only the parts that
-//! read it are asked again. The others give back what they had, and that is checked again on the ground, not believed. Their proof of it can be kept too
-//! ([`Ground::proofs`]): what they read, stated as facts, from which the answer follows by a firm rule.
+//! Receipts keep the selected ranks and their worth together with the result, the question and what it read. Only decisions from a scale whose
+//! settled parts were all proved best are cached. Reuse checks the inputs and the geometry again. The optional proof ([`Ground::proofs`]) records
+//! the provenance of that specific result. The descent reports optimality separately for each scale.
 
 use crate::Dice;
 use crate::grow::Tree;
@@ -177,6 +177,17 @@ pub enum On {
 }
 
 impl Thing {
+    fn words(&self) -> [u64; 6] {
+        [
+            self.kind as u64,
+            self.at.x.to_bits() as u64,
+            self.at.y.to_bits() as u64,
+            self.size.to_bits() as u64,
+            self.turn.to_bits() as u64,
+            self.on as u64,
+        ]
+    }
+
     /// How much of the ground it takes, around its middle: a fern takes it with its clump, and spreads its fronds over others.
     fn base(&self) -> f32 {
         match self.kind {
@@ -270,19 +281,51 @@ pub enum Settled {
     Lying(Vec<Thing>),
 }
 
-/// An answer, what it read, and what that was. With the proof that the answer is what these give, when proofs are kept.
+impl Settled {
+    fn fingerprint(&self) -> u64 {
+        match self {
+            Self::Stand(s) => mix(s.iter().flat_map(|&(id, turn)| [id as u64, turn as u64])),
+            Self::Lying(l) => mix(l.iter().flat_map(Thing::words)),
+        }
+    }
+
+    // Include the ordered offers: the same ranks can refer to entirely different things.
+    fn question_id(&self, q: &Question) -> u64 {
+        let ranks = |r: &[u32]| mix(r.iter().map(|&k| k as u64));
+        mix([
+            self.fingerprint(),
+            mix(q.worth.iter().map(|&w| w as u64)),
+            mix(q.apart.iter().map(|pair| ranks(pair))),
+            mix(q
+                .needs
+                .iter()
+                .flat_map(|(k, choices)| [*k as u64, ranks(choices)])),
+            mix(q.one_of.iter().map(|choices| ranks(choices))),
+        ])
+    }
+}
+
+/// A locally optimal answer and its inputs. The optional proof binds the receipt to the result.
 #[derive(Clone, Debug)]
 pub struct Receipt {
     pub settled: Settled,
     pub seen: BTreeMap<Key, u64>,
+    /// Fingerprint of the original offers, objective and constraints.
+    pub question: u64,
+    /// Original rank and worth of each selected stem or thing, in result order.
+    pub selected: Vec<(u32, i64)>,
     pub proof: Option<Answer>,
 }
 
 /// What a part is asked, rank by rank.
 #[derive(Clone, Debug)]
 enum Asked {
-    Stand(Vec<(u32, u8)>),
-    Lying(Vec<Thing>),
+    Fresh {
+        offer: Settled,
+        question: u64,
+        worth: Vec<i64>,
+    },
+    Pending(Box<Receipt>),
     Again(Settled),
 }
 
@@ -439,16 +482,7 @@ impl<'a> Ground<'a> {
                     ]
                 })),
             Key::Turn(id) => self.turns[id as usize].map_or(0, |t| t as u64 + 1),
-            Key::Things(id) => mix(self.things[id as usize].iter().flat_map(|t| {
-                [
-                    t.kind as u64,
-                    t.at.x.to_bits() as u64,
-                    t.at.y.to_bits() as u64,
-                    t.size.to_bits() as u64,
-                    t.turn.to_bits() as u64,
-                    t.on as u64,
-                ]
-            })),
+            Key::Things(id) => mix(self.things[id as usize].iter().flat_map(Thing::words)),
         }
     }
     fn read(&mut self, key: Key) -> u64 {
@@ -800,12 +834,25 @@ impl<'a> Ground<'a> {
         ok
     }
 
-    /// What an answer read, stated as facts, and the firm rule that from them the answer follows. Its proof is what the resolver gives for that.
-    fn theory(part: Part, seen: &BTreeMap<Key, u64>) -> (Theory, Lit) {
+    /// Record the descent's decision as a fact alongside its inputs. This rule
+    /// identifies the result of that decision, without repeating the search.
+    fn theory(part: Part, receipt: &Receipt) -> (Theory, Lit) {
         let mut t = Theory::new();
-        let it = t.claim(&format!("{part:?} is as it was settled")).unwrap();
-        let mut facts = vec![];
-        for (key, print) in seen {
+        let result = receipt.settled.fingerprint();
+        let it = t.claim(&format!("{part:?} result {result:016x}")).unwrap();
+        let choice = mix(receipt
+            .selected
+            .iter()
+            .flat_map(|&(rank, worth)| [rank as u64, worth as u64]));
+        let decision = t
+            .claim(&format!(
+                "question {:016x} choice {choice:016x}",
+                receipt.question
+            ))
+            .unwrap();
+        t.known(decision).unwrap();
+        let mut facts = vec![decision];
+        for (key, print) in &receipt.seen {
             let fact = t.claim(&format!("{key:?} reads {print:016x}")).unwrap();
             t.known(fact).unwrap();
             facts.push(fact);
@@ -813,8 +860,8 @@ impl<'a> Ground<'a> {
         t.rule(Rule::when(facts).then([it])).unwrap();
         (t, it)
     }
-    fn prove(part: Part, seen: &BTreeMap<Key, u64>) -> Answer {
-        let (t, it) = Self::theory(part, seen);
+    fn prove(part: Part, receipt: &Receipt) -> Answer {
+        let (t, it) = Self::theory(part, receipt);
         t.resolve(
             &Query {
                 why: vec![it],
@@ -834,14 +881,13 @@ impl<'a> Ground<'a> {
         if !r.seen.iter().all(|(k, p)| self.print_of(*k) == *p) {
             return None;
         }
-        let (settled, seen, proof) = (r.settled.clone(), r.seen.clone(), r.proof.clone());
         if self.proofs {
-            let now: BTreeMap<Key, u64> = seen.keys().map(|k| (*k, self.print_of(*k))).collect();
-            let (t, _) = Self::theory(part, &now);
-            if !proof.is_some_and(|p| p.matches_theory(&t)) {
+            let (t, _) = Self::theory(part, r);
+            if !r.proof.as_ref()?.matches_theory(&t) {
                 return None;
             }
         }
+        let settled = r.settled.clone();
         if !self.holds_now(part, &settled) {
             self.pass.broken += 1;
             return None;
@@ -853,6 +899,7 @@ impl<'a> Ground<'a> {
     pub fn pass(&mut self, limits: Limits) -> Result<Pass, Refusal> {
         self.turns.iter_mut().for_each(|t| *t = None);
         self.things.iter_mut().for_each(|t| t.clear());
+        self.asked.clear();
         self.taken_back.clear();
         self.pass = Pass::default();
         let lands: BTreeSet<(i32, i32)> = (self.bins.keys())
@@ -866,6 +913,20 @@ impl<'a> Ground<'a> {
             })
             .collect();
         let descended = descent::descend(self, tops, limits)?;
+        // settle receives ranks only. The descent reports optimality by scale,
+        // so a single open choice prevents caching new answers at that scale.
+        for (part, asked) in std::mem::take(&mut self.asked) {
+            let scale = usize::from(matches!(part, Part::Foot(_)));
+            if let Asked::Pending(mut receipt) = asked
+                && !self.taken_back.contains(&part)
+                && descended.scales[scale].proved == descended.scales[scale].parts
+            {
+                if self.proofs {
+                    receipt.proof = Some(Self::prove(part, &receipt));
+                }
+                self.receipts.insert(part, *receipt);
+            }
+        }
         let mut pass = std::mem::take(&mut self.pass);
         pass.descended = descended;
         Ok(pass)
@@ -929,57 +990,74 @@ impl Scales for Ground<'_> {
         self.pass.asked += 1;
         if let Some(settled) = self.still(*part) {
             self.pass.again += 1;
-            let n = match &settled {
-                Settled::Stand(s) => s.len(),
-                Settled::Lying(l) => l.len(),
-            };
+            let selected = &self.receipts[part].selected;
             self.asked.insert(*part, Asked::Again(settled));
-            // What it had, and nothing else: taken whole, and proved by adding up.
+            // Replay the original score, including any zero-worth selections.
             return Question {
-                worth: vec![1; n],
+                worth: selected.iter().map(|&(_, w)| w).collect(),
+                one_of: selected
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, w))| *w == 0)
+                    .map(|(i, _)| vec![i as u32])
+                    .collect(),
                 ..Default::default()
             };
         }
+        self.receipts.remove(part);
         self.seen.clear();
-        let (q, asked) = match *part {
+        let (q, offer) = match *part {
             Part::Land(i, j) => {
                 let (q, offer) = self.land_question((i, j));
-                (q, Asked::Stand(offer))
+                (q, Settled::Stand(offer))
             }
             Part::Foot(id) => {
                 let (q, offer) = self.foot_question(id);
-                (q, Asked::Lying(offer))
+                (q, Settled::Lying(offer))
             }
         };
-        self.asked.insert(*part, asked);
+        self.asked.insert(
+            *part,
+            Asked::Fresh {
+                question: offer.question_id(&q),
+                worth: q.worth.clone(),
+                offer,
+            },
+        );
         q
     }
 
     fn settle(&mut self, part: &Part, taken: &[u32]) -> Vec<Below<Part>> {
-        let settled = match self.asked.get(part).cloned() {
-            Some(Asked::Again(s)) => s,
-            Some(Asked::Stand(offer)) => {
-                Settled::Stand(taken.iter().map(|&k| offer[k as usize]).collect())
+        let asked = self
+            .asked
+            .get_mut(part)
+            .expect("a question before its answer");
+        let settled = match asked {
+            Asked::Again(s) => s.clone(),
+            Asked::Fresh {
+                offer,
+                question,
+                worth,
+            } => {
+                let settled = match offer {
+                    Settled::Stand(s) => {
+                        Settled::Stand(taken.iter().map(|&k| s[k as usize]).collect())
+                    }
+                    Settled::Lying(l) => {
+                        Settled::Lying(taken.iter().map(|&k| l[k as usize]).collect())
+                    }
+                };
+                *asked = Asked::Pending(Box::new(Receipt {
+                    settled: settled.clone(),
+                    seen: std::mem::take(&mut self.seen),
+                    question: *question,
+                    selected: taken.iter().map(|&k| (k, worth[k as usize])).collect(),
+                    proof: None,
+                }));
+                settled
             }
-            Some(Asked::Lying(offer)) => {
-                Settled::Lying(taken.iter().map(|&k| offer[k as usize]).collect())
-            }
-            None => panic!("{part:?} is settled without being asked"),
+            Asked::Pending(_) => panic!("{part:?} is already settled"),
         };
-        if !matches!(self.asked.get(part), Some(Asked::Again(_))) {
-            let seen = std::mem::take(&mut self.seen);
-            let proof = self.proofs.then(|| Self::prove(*part, &seen));
-            if !self.taken_back.contains(part) {
-                self.receipts.insert(
-                    *part,
-                    Receipt {
-                        settled: settled.clone(),
-                        seen,
-                        proof,
-                    },
-                );
-            }
-        }
         match settled {
             Settled::Stand(stand) => (stand.iter().enumerate())
                 .map(|(k, &(id, turn))| {
@@ -1003,21 +1081,22 @@ impl Scales for Ground<'_> {
         }
     }
 
-    fn unsettle(&mut self, part: &Part, taken: &[u32]) {
-        let _ = taken;
+    fn unsettle(&mut self, part: &Part, _taken: &[u32]) {
         self.taken_back.insert(*part);
         self.receipts.remove(part);
-        match *part {
-            Part::Land(..) => {
-                if let Some(Asked::Stand(offer)) | Some(Asked::Again(Settled::Stand(offer))) =
-                    self.asked.get(part).cloned()
-                {
-                    for (id, _) in offer {
-                        self.turns[id as usize] = None;
-                    }
+        let settled = match self.asked.remove(part) {
+            Some(Asked::Again(s)) => s,
+            Some(Asked::Pending(r)) => r.settled,
+            _ => panic!("{part:?} was not settled"),
+        };
+        match (part, settled) {
+            (Part::Land(..), Settled::Stand(stand)) => {
+                for (id, _) in stand {
+                    self.turns[id as usize] = None;
                 }
             }
-            Part::Foot(id) => self.things[id as usize].clear(),
+            (Part::Foot(id), Settled::Lying(_)) => self.things[*id as usize].clear(),
+            _ => unreachable!(),
         }
     }
 }
@@ -1223,6 +1302,35 @@ mod tests {
         assert_eq!(kept.pass(limits()).unwrap().again, after.asked);
     }
 
+    // The middle beech is worth more than either neighbour, but less than both.
+    #[test]
+    fn a_larger_budget_can_improve_an_unproved_stand() {
+        let stems = [(4.0, 2), (5.25, 3), (6.5, 2)].map(|(x, worth)| Stem {
+            at: Vec2::new(x, 4.0),
+            form: 1,
+            scale: 1.0,
+            worth,
+        });
+        let mut g = Ground::new(forms(), stems.to_vec(), site(2));
+        g.ways = 1;
+        g.proofs = true;
+        let mut small = limits();
+        small.each.steps = 0;
+        let first = g.pass(small).unwrap();
+        assert_eq!(g.standing(), [(1, 0)]);
+        assert_eq!(first.descended.scales[0].proved, 0);
+        assert_eq!(first.descended.scales[0].worth, 3);
+        assert!(g.receipt(Part::Land(0, 0)).is_none());
+
+        let better = g.pass(limits()).unwrap();
+        assert_eq!(g.standing(), [(0, 0), (2, 0)]);
+        assert_eq!(better.descended.scales[0].proved, 1);
+        assert_eq!(better.descended.scales[0].worth, 4);
+        let again = g.pass(limits()).unwrap();
+        assert_eq!(again.again, better.asked);
+        assert_eq!(again.descended.scales, better.descended.scales);
+    }
+
     /// After every change, what is given back from receipts and what is asked again is the very ground that asking all of it again gives; and what is not
     /// near the change is given back.
     #[test]
@@ -1362,19 +1470,32 @@ mod tests {
             assert_eq!(reason.verdict, resolve::Verdict::Follows, "{part:?}");
             assert_eq!(reason.level, Some(resolve::Level::Certain));
             assert!(reason.proof.is_some());
-            let (t, _) = Ground::theory(part, &r.seen);
+            let (t, _) = Ground::theory(part, r);
             assert!(proof.matches_theory(&t));
+            let mut other = r.clone();
+            other.question ^= 1;
+            assert!(!proof.matches_theory(&Ground::theory(part, &other).0));
+            let mut other = r.clone();
+            other.selected[0].1 += 1;
+            assert!(!proof.matches_theory(&Ground::theory(part, &other).0));
+            let mut other = r.clone();
+            match &mut other.settled {
+                Settled::Stand(s) => s[0].1 ^= 1,
+                Settled::Lying(l) => l[0].size *= 0.9,
+            }
+            assert!(!proof.matches_theory(&Ground::theory(part, &other).0));
         }
         let again = g.pass(limits()).unwrap();
         assert_eq!(again.again, first.asked);
+        assert_eq!(again.descended.scales, first.descended.scales);
         // What the foot read changes: its proof is not one of the ground as it is.
-        let r = g.receipt(foot).unwrap().clone();
+        let mut r = g.receipt(foot).unwrap().clone();
         g.set_site(Site {
             rock: 0.1,
             ..site(4)
         });
-        let now: BTreeMap<Key, u64> = r.seen.keys().map(|k| (*k, g.print_of(*k))).collect();
-        let (t, _) = Ground::theory(foot, &now);
+        r.seen = r.seen.keys().map(|k| (*k, g.print_of(*k))).collect();
+        let (t, _) = Ground::theory(foot, &r);
         assert!(!r.proof.unwrap().matches_theory(&t));
         let after = g.pass(limits()).unwrap();
         assert!(after.again < after.asked);
