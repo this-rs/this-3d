@@ -62,9 +62,9 @@ fn tint(t: f32, band: f32, wet: f32, ice: bool, dice: &mut Dice) -> Vec3 {
         let pale = Vec3::new(0.92, 0.97, 1.0);
         return deep.lerp(pale, (0.35 + 0.45 * band + 0.3 * wet).clamp(0.0, 1.0));
     }
-    let cream = Vec3::new(0.86, 0.77, 0.62);
-    let amber = Vec3::new(0.66, 0.48, 0.32);
-    let grey = Vec3::new(0.5, 0.48, 0.44);
+    let cream = Vec3::new(0.76, 0.65, 0.49);
+    let amber = Vec3::new(0.5, 0.34, 0.2);
+    let grey = Vec3::new(0.4, 0.38, 0.34);
     let mut c = cream.lerp(amber, band.clamp(0.0, 1.0));
     c = c.lerp(grey, (1.0 - t) * 0.35);
     c.lerp(Vec3::new(0.8, 0.74, 0.62), wet * 0.6)
@@ -93,7 +93,7 @@ fn loft(m: &mut Mesh, line: &[(Vec3, f32, Vec3)], sides: u32, seed: u32, flutes:
             let th = j as f32 / sides as f32 * TAU;
             let flute = 1.0
                 + flutes * (0.65 * (k1 * th + ph + 1.7 * t).cos() + 0.35 * (k2 * th - ph).cos())
-                + 0.1
+                + 0.24
                     * (value3(
                         [
                             c.x * 14.0 + th.cos() * 2.0,
@@ -348,7 +348,7 @@ fn mound(
             )
         })
         .collect();
-    loft(m, &line, 20, d.seed ^ 0xA5, 0.07, a.between(0.02, 0.16));
+    loft(m, &line, 24, d.seed ^ 0xA5, 0.14, a.between(0.02, 0.16));
     // The splash cup: a rim, and the hollow the drop keeps open.
     let top = floor + high;
     let cup: Vec<(Vec3, f32, Vec3)> = (0..=6)

@@ -25,8 +25,10 @@ const PIECE: f32 = 12.0;
 const WET: f32 = 0.12;
 /// How far the small things are seen.
 const DETAILS: f32 = 45.0;
-/// How many lights a cave has at most.
-const FIRES: usize = 32;
+/// How many lights a cave has at most. (A cave is dark between its fires:
+/// at thirty-two the whole of it was lit like a museum, and nothing in a
+/// photograph of one is.)
+const FIRES: usize = 16;
 /// The lamps that the lava of a cave carries, at most.
 const GLOWS: usize = 10;
 /// The height, above the foot of the walls, where the vault goes away when the cave is seen from above.
@@ -44,8 +46,8 @@ const TINTS: [Tints; 4] = [
     Tints {
         rock: [[0.30, 0.262, 0.21], [0.235, 0.21, 0.18]],
         second: Surface::Gravel,
-        floor: [0.72, 0.62, 0.5],
-        gloss: 0.92,
+        floor: [0.42, 0.36, 0.29],
+        gloss: 0.72,
         glow: [0.32, 0.74, 1.0],
     },
     Tints {
@@ -567,7 +569,7 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
     // had nothing between half a metre and the texel, and read as wax.
     // The clusters' level of detail is what makes this affordable to draw.)
     let mesh = if open as f32 * g.cell * g.cell < 3000.0 {
-        0.13
+        0.10
     } else {
         0.16
     };
@@ -1136,7 +1138,7 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
                 place: fire + Vec3::Y * 0.28 + outward * 0.7,
                 colour: super::of_fire(5.6),
                 radius: 0.16,
-                reach: 18.0,
+                reach: 13.0,
                 room: None,
             });
         } else {
@@ -1344,7 +1346,7 @@ fn daylight(r: &Rock, p: [f32; 2], h: &mut Dressing, free: &dyn Fn(f32, f32, f32
     h.beams.push(Beam {
         place: source,
         toward,
-        colour: [260.0, 253.0, 275.0],
+        colour: [110.0, 104.0, 118.0],
         reach: high - low + 14.0,
         // (An overcast sky shines from all sides: its light has no edge but that of the hole, and that is soft.)
         edge: 0.84,
