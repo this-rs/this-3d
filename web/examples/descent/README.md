@@ -49,6 +49,7 @@ the full 5120 × 2880 WebGL buffer with no adaptive reconstruction. Set
 `THIS_3D_SOFTWARE=1` for SwiftShader. Check the recorded driver before
 interpreting performance. In a browser the equivalent route is
 `?meteo=0&heure=14&jour=345&natif=1&foule=96&mesure=24&definition=5k#foule`.
+The diagnostic awaits all embedded pedestrian atlases before warm-up.
 One warm-up frame is excluded. Simulation advances 1/24 s per sample
 regardless of measured throughput. Synchronous readback after each
 draw includes GPU completion and prevents pipelining. The total also

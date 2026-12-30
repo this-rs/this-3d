@@ -12,6 +12,7 @@ export async function measureCrowd(view,gl,start,count,driver){
   label.style.cssText='position:fixed;bottom:1rem;left:1rem;background:#111e;color:white;font:14px system-ui;padding:.8rem;z-index:100';
   document.body.append(label);
   label.textContent='Préparation de la promenade…';
+  const packs=await view.loadPedestrianDetails();
   while(view.waiting(1,1,look))await tick();
   let first;
   for(let i=-1;i<count;i++){
@@ -28,15 +29,16 @@ export async function measureCrowd(view,gl,start,count,driver){
        gl.drawingBufferHeight!==height)throw Error('Crowd frame invalidated');
     const d=canvas.dataset;
     const row={frame:i,seconds:look.time,population:+d.population,visible:+d.passants,
-      detailed:+d.detailed,ready:+d.details,triangles:+d.triangles,travel:+d.travel,
+      detailed:+d.detailed,ready:Number(d.details??0),triangles:+d.triangles,travel:+d.travel,
       peopleMs:+d.peopleMs,submitMs:submitted-begin,completeMs:end-begin};
     if(!row.visible||!row.population)throw Error('Aucun passant visible dans la vue de mesure');
+    if(row.ready!==packs)throw Error('Chargement incomplet des textures des passants');
     rows.push(row);
     console.info('Nadir crowd',JSON.stringify(row));
     label.textContent=width+' × '+height+' · '+row.visible+' passants dans le champ · '+(i+1)+' / '+count;
   }
   const elapsedMs=performance.now()-first;
-  const report={width,height,driver,elapsedMs,fps:1000*count/elapsedMs,warmup:rows.shift(),frames:rows};
+  const report={width,height,driver,packs,elapsedMs,fps:1000*count/elapsedMs,warmup:rows.shift(),frames:rows};
   label.textContent+=' · '+report.fps.toFixed(3)+' i/s';
   canvas.dataset.benchmark=JSON.stringify(report);
 }

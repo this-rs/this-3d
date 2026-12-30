@@ -1,11 +1,12 @@
 import {test} from 'node:test';
-import {ok,equal,deepEqual,throws} from 'node:assert/strict';
+import {ok,equal,deepEqual,throws,rejects} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {PerspectiveCamera,Scene,Vector3} from 'three';
 import {createDaylight} from '@this-rs/3d/three';
 import {districtPeople} from '../examples/descent/district-people.js';
+import {measureCrowd} from '../examples/descent/crowd-measure.js';
 import {crowdPlan,crowdPose} from '../examples/descent/sidewalk.js';
 
 const site={x:14,z:124,seed:42,streets:[{from:[0,-94],to:[0,94],width:11,sidewalk:3.5},
@@ -33,6 +34,31 @@ test('crowd follows both sides of clear sidewalks, including continuous turns at
 });
 
 const dir=process.env.THIS_3D_ANATOMY_DIR;
+test('benchmark excludes decoding and warmup and rejects incomplete or scaled frames',async t=>{
+  const old={requestAnimationFrame:globalThis.requestAnimationFrame,document:globalThis.document};
+  t.after(()=>Object.assign(globalThis,old));
+  globalThis.requestAnimationFrame=queueMicrotask;
+  globalThis.document={createElement:()=>({style:{}}),body:{append(){}}};
+  const dataset={population:'96',detailed:'2',passants:'75',details:'0',triangles:'1000',peopleMs:'0'};
+  let draws=0,reads=0,ready=false;
+  const gl={drawingBufferWidth:5120,drawingBufferHeight:2880,readPixels(){reads++;},
+    getError:()=>0,NO_ERROR:0,isContextLost:()=>false};
+  const view={canvas:{width:5120,height:2880,dataset},waiting:()=>false,
+    async loadPedestrianDetails(){await Promise.resolve();ready=true;dataset.details='2';return 2;},
+    draw(progress,look){ok(ready&&look.crowded&&progress===1);dataset.travel=String(++draws);}};
+  await measureCrowd(view,gl,{yaw:0},2,'test');
+  const report=JSON.parse(dataset.benchmark);
+  equal(draws,3);
+  equal(reads,3);
+  equal(report.warmup.frame,-1);
+  equal(report.packs,2);
+  deepEqual(report.frames.map(r=>r.seconds),[1/24,2/24]);
+  view.loadPedestrianDetails=async()=>3;
+  await rejects(measureCrowd(view,gl,{yaw:0},1,'test'),/incomplet/);
+  gl.drawingBufferHeight=1080;
+  await rejects(measureCrowd(view,gl,{yaw:0},1,'test'),/drawing buffer/);
+});
+
 test('the world batches distinct People poses, culls and releases the active population',{skip:!dir},async t=>{
   const old={self:globalThis.self,createImageBitmap:globalThis.createImageBitmap};
   Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,height:8,close(){}})});

@@ -1759,7 +1759,14 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
   const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  // Only the explicit benchmark waits for the full atlases. During play
+  // the compact actor keeps walking while the first close-up decodes.
+  async function loadPedestrianDetails(){
+    const packs=shared.people?.detail.filter(Boolean)??[];
+    await Promise.all(packs.map(d=>d.request()));
+    return packs.length;
+  }
+  return {canvas,context,gpuState,waiting,draw,loadPedestrianDetails,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     stopCuts?.();
