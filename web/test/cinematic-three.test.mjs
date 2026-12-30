@@ -65,6 +65,15 @@ test('a sample moves the built objects, the lights in document order, then the c
   equal(point.intensity, 2);
 });
 
+test('a water effect before the light rig preserves cinematic light indices', t => {
+  const view = buildSceneV2({...scene(), effects: [{kind: 'water', id: 'lake'}]});
+  t.after(() => view.dispose());
+  const doc = validateCinematic(cinematic());
+  const binding = createCinematicBinding(doc, view);
+  binding.apply(sampleCinematic(doc, 3));
+  equal(view.scene.getObjectByProperty('isPointLight', true).intensity, 6);
+});
+
 test('capture and restore return the scene to the game exactly', t => {
   const view = buildSceneV2(scene());
   t.after(() => view.dispose());

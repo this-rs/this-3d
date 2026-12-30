@@ -402,24 +402,73 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
 #weather-controls{padding:0;gap:0;border-radius:24px}
 #sun-control{width:41px;border-radius:0 22px 22px 0;border-left:1px solid #fff3;color:var(--accent);padding:0}
 #sun-control svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round}
-#solar-panel{width:min(330px,94vw);max-height:92dvh;background:#0a1a29f5;color:#f5fbff;
-  padding:22px;border:1px solid #ffffff36;border-radius:22px;box-shadow:0 14px 40px #0005}
-#solar-panel::backdrop{background:#04131e29}
-#solar-panel h2{font-size:18px;margin:0}
-#solar-panel p{font-size:13px;color:#c3d6e5;margin:6px 0 16px}
-#solar-panel label{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-#solar-panel input,#solar-panel select{flex:none;appearance:auto;width:149px;min-height:40px;padding:5px 10px;
-  background:#162f42;border:1px solid #ffffff26;border-radius:12px}
-#solar-panel .solar-actions{display:flex;justify-content:space-between;margin-top:8px}
-#solar-panel button[type=submit]{background:var(--accent);color:#082521;border-radius:24px;padding:0 20px}
+#solar-panel{width:min(420px,95vw);max-height:94dvh;background:#0a1a29fa;color:#f5fbff;
+  padding:clamp(14px,4vw,22px);border:1px solid #ffffff36;border-radius:22px;box-shadow:0 14px 40px #0005;font-variant-numeric:tabular-nums}
+#solar-panel::backdrop{background:#04131e40}
+#solar-panel h2{font-size:19px;margin:0}
+#solar-panel p{font-size:12px;color:#b5cada;margin:5px 0 0}
+#solar-panel fieldset{margin:0;padding:0;min-width:0;border:none}
+.solar-heading,.solar-date,.solar-actions,.solar-jumps,.solar-hours{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.solar-date{margin-top:16px}
+.solar-date label,.solar-heading label{display:flex;align-items:center;gap:8px;font-size:13px;color:#b5cada}
+.solar-heading label{flex-direction:column;align-items:start;gap:3px}
+#solar-panel input,#solar-panel select{appearance:auto;flex:none;min-width:0;min-height:38px;padding:4px 8px;
+  color:#f5fbff;background:#162f42;border:1px solid #ffffff26;border-radius:10px;font-size:14px}
+#solar-panel #solar-hour{font-size:16px;color:var(--accent);width:116px}
+#solar-number{width:85px}
+#solar-panel #solar-day{width:137px}
+#solar-panel .solar-actions{margin-top:14px;padding-top:12px;border-top:1px solid #fff2}
+#solar-panel button[type=submit]{background:var(--accent);color:#082521;border-radius:24px;padding:0 22px}
+#solar-panel button:disabled{opacity:.5;cursor:default}
+#solar-panel [aria-hidden=true]:is(#lunar-readout,#lunar-forecast){visibility:hidden}
 #solar-panel [role=status]{font-size:13px;color:var(--accent)}
-#lunar-readout{display:flex;align-items:center;gap:14px;padding:13px 0;margin-top:12px;border-top:1px solid #fff2}
-#lunar-readout svg{width:46px;height:46px;stroke:none}
-#lunar-readout strong{font-size:14px}
-#lunar-readout small{display:block;color:#c3d6e5;line-height:1.55;font-size:12px;font-variant-numeric:tabular-nums}
-#solar-panel #moon-aim{width:auto;min-height:auto;accent-color:var(--accent)}
-#solar-panel label:has(#moon-aim){justify-content:start;gap:8px;font-size:14px}
-#solar-panel label[hidden]{display:none}
+#solar-panel [role=status]:not(:empty){margin-top:12px}
+#lunar-readout{display:flex;align-items:center;gap:14px;padding:12px 0 10px;margin-top:14px;border-top:1px solid #fff2}
+#lunar-readout svg{width:68px;height:68px;stroke:none}
+#lunar-readout strong{font-size:15px}
+#lunar-readout small{display:block;color:#c3d6e5;line-height:1.55;font-size:12px}
+#lunar-forecast{background:#05121e;border-radius:14px;padding:10px 13px 8px;font-size:12px;line-height:1.55}
+#lunar-events{color:#f8d490}
+#lunar-tide{color:#65dcd4}
+#lunar-timeline{position:relative;margin:7px 0 3px}
+#lunar-timeline svg{width:100%;height:78px;display:block;overflow:visible}
+#solar-panel #lunar-minute{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:ew-resize}
+#lunar-timeline:focus-within{outline:2px solid var(--accent);outline-offset:3px}
+.solar-hours{color:#95acbf;font-size:11px}
+.solar-jumps{margin-top:12px}
+.solar-jumps button{flex:auto;min-height:36px;font-size:13px;border:1px solid #fff3;color:var(--accent);padding-inline:7px}
+#solar-panel #moon-aim{width:17px;height:17px;min-height:0;margin:0;accent-color:var(--accent)}
+#solar-panel label:has(#moon-aim){display:flex;align-items:center;gap:9px;font-size:13px;margin:15px 0 3px}
+#solar-panel label:has(#moon-aim)[hidden]{display:none}
+@media(max-width:440px){
+ .solar-date label{flex-direction:column;align-items:start;gap:4px}
+ .solar-date label:last-child{flex:1}
+ #solar-panel #solar-day{width:100%}
+ #lunar-readout{gap:7px}
+ #lunar-readout svg{width:54px;height:54px}
+ #solar-panel #solar-hour{width:105px;font-size:14px}
+}
+@media(max-height:650px){
+ .solar-date,.solar-jumps,#solar-panel label:has(#moon-aim){margin-top:8px}
+ #lunar-readout{margin-top:8px;padding:7px 0}
+ #lunar-timeline svg{height:60px}
+ #solar-panel .solar-actions{margin-top:9px;padding-top:8px}
+}
+@media(max-height:520px) and (min-width:680px){
+ #solar-panel{width:min(680px,95vw);padding:14px 18px}
+ #solar-panel fieldset{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin-top:12px}
+ #lunar-forecast{grid-column:2;grid-row:1/4}
+ .solar-date,.solar-jumps,#lunar-readout,#solar-panel label:has(#moon-aim){margin:0}
+ #lunar-readout{padding:3px 0;border:none}
+ #lunar-readout svg{width:54px;height:54px}
+ .solar-heading label{flex-direction:row;align-items:center;gap:10px}
+ .solar-date{gap:4px}
+ .solar-date label{gap:4px}
+ #solar-panel #solar-day{width:128px}
+ #solar-panel #solar-number{width:68px;padding-inline:4px}
+ #lunar-timeline svg{height:78px}
+ #solar-panel .solar-actions{padding-top:6px;margin-top:8px}
+}
 @media(max-width:390px){#weather-controls{left:6px}#sun-control{width:36px}#through-cloud{padding:0 6px}}
 #weather-controls .perception{border:0;background:transparent}
 #weather-rate{width:87px}
@@ -654,24 +703,60 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
  </div>
  <dialog id="solar-panel" aria-labelledby="solar-title">
   <form>
-   <h2 id="solar-title">Soleil et Lune</h2>
-   <p id="solar-site"></p>
-   <label>Heure locale<input id="solar-hour" type="time" required></label>
-   <label>Date<select id="solar-day">
-    <option value="80">21 mars</option><option value="172">21 juin</option>
-    <option value="266">23 septembre</option><option value="355">21 décembre</option>
-   </select></label>
-   <label>Jour de l’année<input id="solar-number" type="number" min="1" max="365" step="any" required></label>
-   <div id="lunar-readout" aria-live="polite">
-    <svg viewBox="-21 -21 42 42" aria-hidden="true">
-     <circle r="20" fill="#192d41" stroke="#7996ae" stroke-width=".6"/>
-     <path id="lunar-disc" fill="#fff5dc"/>
-    </svg>
-    <div><strong id="lunar-phase"></strong><small id="lunar-position"></small><small id="lunar-tide"></small></div>
+   <div class="solar-heading">
+    <div><h2 id="solar-title">Soleil et Lune</h2><p id="solar-site"></p></div>
+    <label>Heure locale<input id="solar-hour" type="time" aria-label="Heure solaire locale" required></label>
    </div>
-   <label hidden><input id="moon-aim" type="checkbox">Observer la Lune à la lunette (16×)</label>
+   <fieldset id="solar-fields">
+    <div class="solar-date">
+     <label>Jour local<input id="solar-number" type="number" min="0" max="10001" step="1" required></label>
+     <label>Date<select id="solar-day">
+      <option value="80">21 mars</option><option value="172">21 juin</option>
+      <option value="266">23 septembre</option><option value="355">21 décembre</option>
+     </select></label>
+    </div>
+    <div id="lunar-readout" aria-live="polite">
+     <svg viewBox="-25 -25 50 50" aria-hidden="true">
+      <defs>
+       <clipPath id="disc-clip"><circle r="20"/></clipPath>
+       <radialGradient id="moon-stone" cx=".35" cy=".32">
+        <stop stop-color="#fff9eb"/><stop offset="1" stop-color="#ece3ce"/>
+       </radialGradient>
+      </defs>
+      <circle id="lunar-rim" r="20" fill="#192d41" stroke="#7996ae" stroke-width=".6"/>
+      <g clip-path="url(#disc-clip)">
+       <path id="lunar-disc" fill="url(#moon-stone)"/>
+       <circle id="earth-shadow" r="0" fill="#a34129"/>
+       <circle id="solar-mask" r="0" fill="#0b1827"/>
+      </g>
+     </svg>
+     <div><strong id="lunar-phase"></strong><small id="lunar-position"></small><small id="lunar-distance"></small></div>
+    </div>
+    <div id="lunar-forecast">
+     <div id="lunar-events"></div>
+     <div id="lunar-tide" title="Hauteur théorique en mer. Sur le lac, seule la pente agit sur les courants."></div>
+     <div id="lunar-timeline" title="Hauteur de la Lune en jaune et marée d’équilibre en turquoise. La ligne centrale marque l’horizon et la hauteur nulle.">
+      <svg viewBox="0 0 360 80" preserveAspectRatio="none" aria-hidden="true">
+       <path d="M90 0V80 M180 0V80 M270 0V80" stroke="#c3d6e526" stroke-dasharray="2 4"/>
+       <path d="M0 40H360" stroke="#c3d6e54d"/>
+       <path id="tide-curve" stroke="#65dcd4"/>
+       <path id="height-curve" stroke="#f8d490"/>
+       <path id="lunar-marker" d="M0 0V80" stroke="#fff9" stroke-width="1"/>
+       <circle id="tide-point" r="3.5" fill="#65dcd4" stroke="#0a1a29"/>
+       <circle id="moon-point" r="3.5" fill="#f8d490" stroke="#0a1a29"/>
+      </svg>
+      <input type="range" min="0" max="1439" step="1" id="lunar-minute" aria-label="Parcourir la journée en heure locale">
+     </div>
+     <div class="solar-hours" aria-hidden="true"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>24 h</span></div>
+    </div>
+    <div class="solar-jumps">
+     <button type="button" id="next-full" title="Chercher la prochaine nuit de pleine lune ici">Pleine lune</button>
+     <button type="button" id="next-eclipse" title="Chercher une éclipse visible ici dans les 365 prochains jours">Prochaine éclipse</button>
+    </div>
+    <label hidden><input id="moon-aim" type="checkbox">Observer la Lune à la lunette (16×)</label>
+   </fieldset>
    <div id="solar-state" role="status"></div>
-   <div class="solar-actions"><button type="button" id="solar-cancel">Annuler</button><button type="submit">Appliquer</button></div>
+   <div class="solar-actions"><button type="button" id="solar-cancel">Annuler</button><button id="solar-apply" type="submit">Appliquer</button></div>
   </form>
  </dialog>
  <div id="snow-controls" hidden role="group" aria-label="Marche dans la neige">

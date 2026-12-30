@@ -1,3 +1,6 @@
+import {solarVisibility} from '../../src/lunar-shadow.js';
+import {noise} from './site.js';
+
 // Display-referred shoulder. Apply one scale to all three channels
 // before quantisation, retaining the colour and slope of sunlit snow.
 // Unit slope up to 174, continuous derivative, asymptote at 254.
@@ -14,22 +17,54 @@ export const initialSun=[.748,.36,-.567];
 // for sky pixels before the premultiplied weather layer. Directions use
 // the walker's local axes on the ground, the rotated chart in orbit.
 export function drawDiscs(rgb,k,sky,x,y,z,focal,space=false){
-  const {sun,moon,sunRadius,moonRadius,lunarEclipse}=sky;
+  const {sun,moon,sunRadius,moonRadius,positionKm}=sky;
   const dx=x-moon[0],dy=y-moon[1],dz=z-moon[2];
   const r2=dx*dx+dy*dy+dz*dz;
   const s2=(x-sun[0])**2+(y-sun[1])**2+(z-sun[2])**2;
   const pixel=Math.min(.004,.65/focal);
-  if(r2>(moonRadius+pixel)**2&&s2>(sunRadius+pixel)**2)return;
+  const corona=!space&&sky.solarEclipse>.97&&sunRadius>0;
+  if(r2>(moonRadius+pixel)**2&&s2>((corona?4:1)*sunRadius+pixel)**2)return;
   const limb=Math.min(1,Math.max(0,.5+.5*(moonRadius-Math.sqrt(r2))/pixel));
   const solar=Math.min(1,Math.max(0,.5+.5*(sunRadius-Math.sqrt(s2))/pixel));
   const beam=Math.max(0,solar-limb)*(space?1:Math.min(1,Math.max(0,sun[1]*50)));
-  const facing=Math.sqrt(Math.max(0,1-r2/(moonRadius*moonRadius)));
-  const light=Math.max(0,(dx*sun[0]+dy*sun[1]+dz*sun[2])/moonRadius-
-    (facing+.5*r2/moonRadius)*(x*sun[0]+y*sun[1]+z*sun[2]));
-  const reflected=Math.sqrt(Math.min(1,2.12*light/(.12+light+facing)));
+  if(corona&&limb<1){
+    const height=Math.max(0,Math.sqrt(s2)/sunRadius-1);
+    const t=(sky.solarEclipse-.97)/.03;
+    const glow=Math.sqrt((1-limb)*t*t*(3-2*t)*(.72*Math.exp(-16*height)+.28*Math.exp(-3.8*height)));
+    rgb[k]+=187*glow;
+    rgb[k+1]+=201*glow;
+    rgb[k+2]+=221*glow;
+  }
+  const facing=Math.sqrt(Math.max(0,1-r2*(1-.25*r2)/(moonRadius*moonRadius)));
+  const scale=facing+.5*r2/moonRadius;
+  const nx=dx/moonRadius-scale*x,ny=dy/moonRadius-scale*y,nz=dz/moonRadius-scale*z;
+  const light=Math.max(0,nx*sun[0]+ny*sun[1]+nz*sun[2]);
+  // Fade in dark plains on the sphere when a telescope resolves at
+  // least 32 pixels across its diameter. Ordinary sky rays skip noise.
+  let albedo=1;
+  const diameter=2*focal*moonRadius;
+  if(limb>0&&light>0&&diameter>32){
+    const u=3.8*nx+17.3,v=3.8*ny+17.3,w=3.8*nz;
+    const plains=.56*noise(u+w,v-w)+.3*noise(2.7*u,2.7*(v+w))+.14*noise(7.1*(u-w),7.1*v);
+    albedo-=Math.min(1,(diameter-32)/24)*Math.min(.6,Math.max(0,.19+.61*plains));
+  }
+  const reflected=Math.sqrt(Math.min(1,2.12*light*albedo/(.12+light+facing)));
   const moonGlow=limb*reflected*(space?1:Math.min(1,Math.max(0,moon[1]*12)));
+  // Measure each sunlit point's distance to Earth's shadow axis. Use
+  // the planet-centred position even when the eye is out in orbit.
+  let shadow=sky.lunarEclipse;
+  if(moonGlow>0&&positionKm&&sunRadius>0){
+    const a=positionKm[0]+1737.4*nx,b=positionKm[1]+1737.4*ny,c=positionKm[2]+1737.4*nz;
+    const depth=-(a*sun[0]+b*sun[1]+c*sun[2]);
+    shadow=0;
+    if(depth>0){
+      const offset=Math.hypot(a+depth*sun[0],b+depth*sun[1],c+depth*sun[2]);
+      const r=depth*Math.sin(sunRadius);
+      shadow=1-solarVisibility(offset,6371*(1+r/695700),r);
+    }
+  }
   const keep=space?1-limb:1;
-  rgb[k]=keep*rgb[k]+255*beam+242*moonGlow*(1-.64*lunarEclipse);
-  rgb[k+1]=keep*rgb[k+1]+251*beam+238*moonGlow*(1-.86*lunarEclipse);
-  rgb[k+2]=keep*rgb[k+2]+240*beam+228*moonGlow*(1-.94*lunarEclipse);
+  rgb[k]=keep*rgb[k]+255*beam+242*moonGlow*Math.sqrt(1-.89*shadow);
+  rgb[k+1]=keep*rgb[k+1]+251*beam+238*moonGlow*Math.sqrt(1-.977*shadow);
+  rgb[k+2]=keep*rgb[k+2]+240*beam+228*moonGlow*Math.sqrt(1-.991*shadow);
 }

@@ -3,6 +3,8 @@
 // Add its result to diffuse skylight *before* compositing clouds. Supply
 // unobscured, horizon-attenuated disc radiances: the geometry below
 // already accounts for the Moon's phase and occultation of the Sun.
+// The optional final argument is the geocentric position of the Moon
+// in km in the same frame. It resolves Earth's shadow across the disc.
 export const lunarGLSL=/* glsl */`
 // A faint annulus becomes visible when the photosphere is hidden.
 // Keep it outside the lunar limb, independent of direct irradiance.
@@ -25,8 +27,24 @@ float lunarNoise(vec2 p){
   return mix(mix(lunarGrain(i),lunarGrain(i+vec2(1.,0.)),f.x),
              mix(lunarGrain(i+vec2(0.,1.)),lunarGrain(i+1.),f.x),f.y);
 }
+// Fraction of the solar disc hidden by Earth, as seen from a point on
+// the Moon. Project the two discs along the Earth–Sun axis and compute
+// their overlap in the penumbra. All lengths are in km.
+float lunarShadow(vec3 pointKm,vec3 toSun,float sunAngle){
+  float z=-dot(pointKm,toSun);
+  if(z<=0.)return 0.;
+  float r=z*sin(sunAngle);
+  float earth=6371.*(1.+r/695700.);
+  float d=length(pointKm+z*toSun);
+  if(d>=earth+r)return 0.;
+  if(d<=earth-r)return 1.;
+  float x=(d*d+r*r-earth*earth)/(2.*d);
+  float y=sqrt(max(0.,r*r-x*x));
+  float area=r*r*atan(y,x)+earth*earth*atan(y,d-x)-d*y;
+  return clamp(area/(3.14159265*r*r),0.,1.);
+}
 vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,
-                float shadow,vec3 solarRadiance,float lunarRadiance){
+                float shadow,vec3 solarRadiance,float lunarRadiance,vec3 moonKm){
   // Distances between unit vectors retain precision for a half-degree
   // disc. One pixel softens the limb, including a subpixel crescent.
   float width=clamp(.65*max(length(dFdx(ray)),length(dFdy(ray))),.000001,.004);
@@ -51,8 +69,17 @@ vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,
     float albedo=.45+.50*smoothstep(.31,.59,plains)+.13*lunarNoise(uv*13.7);
     reflected*=mix(albedo,1.,smoothstep(.05,.12,width/moonAngle));
   }
-  // In the Earth's shadow a little red light crosses the atmosphere.
+  // The geocentric position keeps the shadow fixed on the lunar surface
+  // when parallax shifts the apparent disc. In the umbra only a little
+  // red light filtered through Earth's atmosphere reaches the surface.
+  if(dot(moonKm,moonKm)>0.&&sunAngle>0.)
+    shadow=lunarShadow(moonKm+1737.4*normal,toSun,sunAngle);
   vec3 tint=mix(vec3(1.,.97,.91),vec3(.11,.022,.008),shadow);
   return direct+tint*(2.12*reflected*lunarRadiance*limb);
+}
+// Older consumers only provide an integrated umbral fraction.
+vec3 lunarDiscs(vec3 ray,vec3 toSun,vec3 toMoon,float moonAngle,float sunAngle,
+                float shadow,vec3 solarRadiance,float lunarRadiance){
+  return lunarDiscs(ray,toSun,toMoon,moonAngle,sunAngle,shadow,solarRadiance,lunarRadiance,vec3(0.));
 }
 `;

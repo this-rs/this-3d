@@ -23,8 +23,14 @@ export function solarDirection(hour,day=equinox){
   return solarVector(hour,day);
 }
 
-// Continuous seasonal angle for simulations spanning multiple years.
-export function solarVector(hour,day){
+// Nadir and games share an unwrapped day. Keep the fractional day when
+// calculating declination, even immediately before midnight.
+export function solarAtTime(hour,day){
+  if(!Number.isFinite(day)||day<1||day>Number.MAX_SAFE_INTEGER||
+     !Number.isFinite(hour)||hour<0||hour>24)throw new RangeError('Invalid solar day or hour');
+  return solarVector(hour,1+(day-1+hour/24));
+}
+function solarVector(hour,day){
   const longitude=solarLongitude(day);
   const north=tilt*Math.sin(longitude),horizontal=Math.sqrt(1-north*north);
   const angle=(12-hour%24)*hourly;

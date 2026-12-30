@@ -7,7 +7,9 @@ export type LunarSky={
   positionKm:[number,number,number]; distanceKm:number; moonRadius:number; sunRadius:number;
   /** Fractions of the local Sun and the global Moon in shadow. */
   solarEclipse:number; lunarEclipse:number;
-  /** Relative to an unobscured overhead full Moon at mean distance. */
+  /** Mean fraction of sunlight reaching the Moon, including the penumbra. */
+  lunarTransmission:number;
+  /** Relative to an unobscured overhead full Moon at mean lunar and solar distances. */
   moonlight:number;
   /** Equilibrium height in metres and horizontal forcing in m/s². */
   tide:{height:number;east:number;south:number};

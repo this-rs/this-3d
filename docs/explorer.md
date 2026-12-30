@@ -103,22 +103,28 @@ a saved game to any civil date.
   Moon 0.5 and the last quarter 0.75. `fraction` measures the visible
   sunlit area, even during an eclipse.
 - `moonlight` models reflected sunlight with a Lambert sphere phase law,
-  inverse square falloff, local extinction and the fraction outside
-  the umbra. A full Moon overhead at mean range gives 1. The renderers
+  inverse square falloff for both distances, local extinction and
+  `lunarTransmission`. A full Moon overhead at mean lunar and solar
+  distances in unobstructed sunlight gives 1. The renderers
   amplify this at night for visibility. Clouds and local shadows are
   presentation effects. The Sun's terrain shadow map does not model
   directional shadows cast by the Moon.
 - `solarEclipse` measures local solar disc coverage. The cone of Earth's
   shadow determines `lunarEclipse` for every observer. Both range from
-  0 to 1. The shader uses a uniform red tint in proportion to the
-  eclipsed area. A stylised corona appears near solar totality. The
-  magnified lunar surface uses procedural shading. The globe uses a
-  smooth approximation to the penumbra.
+  0 to 1. The latter counts only the umbra. `lunarTransmission` is the
+  mean fraction of direct sunlight reaching the Moon across its disc.
+  It falls below 1 as soon as the penumbra arrives and reaches 0 in
+  totality. WebGL and Canvas resolve the moving shadow on the Moon.
+  The residual red glow from Earth's atmosphere, the lunar surface and
+  the solar corona are stylised. The globe uses a smooth approximation
+  to the penumbra.
 - `tide.height` is the potential of the lunar and solar tides divided by
   gravity, expressed as equilibrium sea level in metres. The horizontal
   acceleration is its surface gradient times gravity. The two forces
   reinforce at new and full Moon regardless of sunlight or eclipse.
   The lake and shore solvers use the acceleration and conserve volume.
+  In a closed basin the free surface approaches the equilibrium slope.
+  The lake solver can rest there until a disturbance or forcing change.
   Tidal forcing scales as mass divided by distance cubed. Even at close
   approach Venus contributes less than 0.01% of the mean lunar forcing
   and Jupiter less than 0.001%. Other planets are omitted.

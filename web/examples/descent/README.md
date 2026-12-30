@@ -680,26 +680,37 @@ At altitude, two oblique material projections break the square repeat
 without changing the geographical climate samples used to site trees.
 
 The sun button opens **Soleil et Lune**, with a local clock, seasonal
-shortcuts and a day-of-year field. These
-are apparent solar hours, not civil time zones. For example,
+shortcuts and a day counter. The clock uses apparent solar time.
+For example,
 `?heure=17.45&jour=80#sentier` starts at the lake at 17:27 on the
 March equinox. The reference hour at longitude zero (default 07:36)
-and day of the year (default 172) remain fixed during travel. The local
-clock advances an hour per 15° east. Direct links to named snow and
+and day (1 to 10,000, default 172) remain fixed during travel. The local
+clock advances an hour per 15° east and the local day changes at midnight.
+Only the seasonal date repeats every 365 days. Direct links to named snow and
 remote forest close-ups start at 09:30 local on day 80 unless overridden. Switching hours rebuilds directional
 lighting asynchronously and keeps the current camera, canvas and tracks.
 
-Changing the day or time previews the lunar phase, altitude, azimuth
-and equilibrium tide. On the ground, **Observer la Lune à la lunette (16×)**
+Drag the marker across a local day to preview lunar altitude (gold) and
+equilibrium sea level (turquoise). The centre line marks zero on each
+scale. The lake responds to the slope of that potential. **Pleine lune**
+looks for a bright night around the next opposition. **Prochaine éclipse**
+searches the next 365 days for an umbral lunar or solar eclipse above the
+local geometric horizon, selecting its peak to the nearest minute. It
+skips the current eclipse. The search ignores terrain and weather.
+**Appliquer** commits the selected instant.
+
+On the ground, **Observer la Lune à la lunette (16×)**
 aims the first-person camera when the Moon is above the horizon. Turn,
 walk or choose **16× ✕** to restore the usual field of view.
 Terrain, clouds or trees can still block the view. Try these links by
-appending the query and fragment to the WebGL player's URL.
+appending the query and fragment to the player's URL. The software
+renderer also accepts these links and offers **Lune** at ground level.
 
 | Observation | URL suffix |
 | --- | --- |
 | Evening crescent | `?heure=19&jour=19&meteo=0&viser=lune#horizon` |
 | Near full Moon | `?heure=21&jour=30&meteo=1800&viser=lune#horizon` |
+| Partial lunar eclipse | `?heure=4.9&jour=89&meteo=0&viser=lune#sol=-4,-89` |
 | Total lunar eclipse | `?heure=5.9&jour=89&meteo=0&viser=lune#sol=-4,-89` |
 | Total solar eclipse | `?heure=13.7&jour=251&meteo=0&viser=lune#sol=61,34` |
 
@@ -724,8 +735,10 @@ on WebGL and checks the illuminated side at both quarters, total and
 partial solar occultation and the red tint of the eclipsed full Moon.
 The fragment helper `lunarGLSL` from `@this-rs/3d/lunar-shader` intersects
 the view ray with a sphere to place the terminator. It takes the angular
-radii in radians and the radiances before occultation. A lunar eclipse
-tints the entire disc according to the fraction in shadow.
+radii in radians and the radiances before occultation. Pass the
+geocentric Moon position in km as the ninth argument to `lunarDiscs`
+to resolve umbra and penumbra per fragment. The eight-argument form
+retains the uniform tint for compatibility.
 
 The inlet keeps its original ground, including all four corners of the
 former 4.6 km half-width. A continuous watershed now blends surrounding

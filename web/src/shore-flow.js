@@ -8,7 +8,10 @@ export function createShoreFlow(size,dx,fixed=null){
   if(!Number.isInteger(size)||size<2||!Number.isFinite(dx)||dx<=0)
     throw new RangeError('Expected a positive grid spacing and at least two cells');
   const field=()=>new Float32Array(size*size);
-  const bed=field(),water=field(),u=field(),v=field(),stage=field();
+  // A tidal step moves less than a nanometre of a centimetre-deep
+  // column. Rounding each update to Float32 loses that transport and
+  // can leave a persistent current against a closed bank.
+  const bed=field(),water=new Float64Array(size*size),u=field(),v=field(),stage=new Float64Array(size*size);
   const prevV=new Float32Array(size);
   const g=9.81;
   // This solver resolves swash, not the deep lake. Below the coupling

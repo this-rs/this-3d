@@ -33,7 +33,7 @@ import {createRebuild} from './rebuild.js';
 import {flightPreparation} from './flight-preparation.js';
 import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
 import {reliefMap} from './relief.js';
-import {globalSun,projectSun,solarDirection,solarTime} from '../../src/solar-position.js';
+import {globalSun,projectSun,solarAtTime,solarTime} from '../../src/solar-position.js';
 import {lunarSky} from '../../src/lunar-sky.js';
 import {sunMask} from './sun.js';
 import {createForest,moundsOf} from './forest.js';
@@ -424,7 +424,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
 }
 
 export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
-  const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
+  const solar=solarHour==null?globalSun(origin.basis):solarAtTime(solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
   try{
@@ -653,7 +653,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
     treadChart:{value:new THREE.Vector3()},
     ...depositChart(origin),...snowChart(origin),...reliefChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,...storms.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
-    moonPositionKm:{value:new THREE.Vector3()},planetBasis:{value:basis.clone()},planetMap:{value:null},
+    planetBasis:{value:basis.clone()},planetMap:{value:null},
     ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:eyeClearance,
     facet:{value:relief.map},facetScale:{value:relief.scale},rockFace:{value:rockFace},
     minerals:{value:minerals},pathMask:{value:path},field:{value:field},
@@ -1636,7 +1636,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,instant,trackS
   let disposed=false;
   async function travel(next,{signal,solarHour,solarDay=80}={}){
     if(disposed)throw new Error('View disposed');
-    const nextSolar=solarHour==null?solar:solarDirection(solarHour,solarDay);
+    const nextSolar=solarHour==null?solar:solarAtTime(solarHour,solarDay);
     const nextInstant=solarHour==null?instant:{hour:solarHour,day:solarDay};
     const site=await prepareSite(next,sunlight(next,nextSolar),signal);
     signal?.throwIfAborted();

@@ -2,6 +2,7 @@ import {Matrix3,Matrix4,PerspectiveCamera} from 'three';
 import {createOrbit} from './orbit.js';
 import {worldFrame,globalHeight} from './world.js';
 import {landing} from './software-walk.js';
+import {sceneStart} from './scene-start.js';
 import {smooth} from '../../presentation/planet-rings.js';
 import {fov,radius,orbitHeight,cloudFloor,eyeHeight,route as flightRoute} from './site.js';
 import {planetKernel} from './planet-kernel.js';
@@ -9,8 +10,9 @@ import {explanation} from './render-support.js';
 import {weatherClock} from './weather-clock.js';
 import {installPlanet} from './software-surface.js';
 import {softwareRenderer} from './software-renderer.js';
-import {solarDirection} from '../../src/solar-position.js';
+import {solarAtTime} from '../../src/solar-position.js';
 import {lunarSky} from '../../src/lunar-sky.js';
+import {updateMoonLink} from './lunar-panel.js';
 
 // Four independent views meet at the optical axis. Keep the last complete
 // image visible until all its replacements are ready, including on resize.
@@ -126,7 +128,7 @@ export function resumeFlight(orbit,site,pose){
 // Keep orbit, inertial drag and the atmospheric clock independent of
 // rasterisation. Only this reduced renderer uses adaptive sampling.
 export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}={}){
-  const solar=solarDirection(solarHour,solarDay);
+  const solar=solarAtTime(solarHour,solarDay);
   const main=document.querySelector('main');
   const root=document.querySelector('#software-flight').content.firstElementChild.cloneNode(true);
   const $=selector=>root.querySelector(selector);
@@ -156,10 +158,13 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
   const home=worldFrame(),orbit=createOrbit(home),camera=new PerspectiveCamera();
   const axes=new Matrix3(),rotation=new Matrix4();
   const slider=$('#ff-zoom'),travel=$('#ff-travel'),weather=$('#ff-weather');
+  const groundButton=$('#ff-ground'),options=new URLSearchParams(location.search);
+  const startTime=Number(options.get('meteo'));
+  const epoch=startTime>=0&&startTime<=604800?startTime:0;
   const clock=weatherClock(performance.now());
   const keys=new Set(),stick=$('#ff-stick'),help=$('.ff-help'),flightHelp=help.textContent;
   let visit,lastStep,walking=false,stickId,forward=0,right=0;
-  let zoom=0,flight,aspect,lastChange=0,previous,lastDraw=-Infinity;
+  let zoom=0,flight,aspect,lastChange=0,previous,lastDraw=-Infinity,lens=false;
   let frames=0,since,raf,wake,ended=false;
   const renderer=compositor(context,view=>{
     const now=performance.now();
@@ -168,6 +173,9 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     $('#ff-coords').textContent=coordinate(lat,'N','S',digits)+'  ·  '+coordinate(lon,'E','O',digits);
     $('#ff-height').textContent=heightLabel(view.floor);
     root.dataset.view=view.landed?'ground':view.ground?'approach':'flight';
+    const visible=view.landed&&view.sky.moon[1]>=0;
+    groundButton.textContent=visible?(view.lens?'16× ✕':'Lune'):'Sol';
+    groundButton.title=visible?(view.lens?'Quitter la lunette':'Observer la Lune à la lunette (16×)'):'Explorer à pied au centre de la vue';
     $('#ff-busy').hidden=true;
     if(!view.moving&&(!clock.running||!animated(view))){
       $('#ff-fps').textContent='Fixe';
@@ -187,6 +195,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
   function project(){
     aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight)||1;
     camera.aspect=aspect;
+    camera.zoom=lens?16:1;
     camera.fov=aspect>=.85?fov:360/Math.PI*Math.atan(Math.tan(fov*Math.PI/360)*.85/aspect);
     camera.updateProjectionMatrix();
     const altitude=altitudeAt(zoom);
@@ -275,12 +284,12 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     }
     const label=flight?'Pause':landed?'Remonter':'Descendre';
     if(travel.textContent!==label)travel.textContent=label;
-    const changed=!previous||previous.version!==orbit.version||previous.floor!==view.floor||
+    const changed=!previous||previous.lens!==lens||previous.version!==orbit.version||previous.floor!==view.floor||
       previous.aspect!==aspect||previous.landed!==landed||previous.altitude!==altitude||
       (ground&&['x','z','yaw','pitch'].some(k=>previous.ground?.[k]!==view.ground[k]));
     if(changed)lastChange=now;
     const moving=!!flight||orbit.active||now-lastChange<215;
-    const time=clock.at(now);
+    const time=epoch+clock.at(now);
     if(!renderer.busy&&(changed||previous.moving!==moving||
         (animated(view)&&time!==previous.time&&(!clock.running||now-lastDraw>=185)))){
       // Rotation and release share the same orbital pixel grid. Only
@@ -300,7 +309,8 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
       // they rotate with the camera, including the roll of the globe.
       const basis=ground?worldFrame(ground.lat,ground.lon).basis:view.basis;
       const sky=lunarSky(solarDay,solarHour,basis,solar);
-      previous={...view,solar,sky,width,height,focal,reference,time,version:orbit.version,aspect,moving};
+      if(previous&&previous.lens!==lens)updateMoonLink(lens);
+      previous={...view,solar,sky,lens,width,height,focal,reference,time,version:orbit.version,aspect,moving};
       lastDraw=now;
       renderer.draw(previous);
     }
@@ -311,12 +321,14 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     }
   }
   function seek(t){
+    lens=false;
     flight=undefined;
     orbit.stop();
     zoom=clamp(t);
     schedule();
   }
   function fly(){
+    lens=false;
     orbit.stop();
     if(flight)flight=undefined;
     else{
@@ -334,7 +346,13 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
   $('#ff-home').onclick=reset;
   $('#ff-orbit').onclick=()=>seek(0);
   $('#ff-clouds').onclick=()=>seek(level(13200));
-  $('#ff-ground').onclick=()=>seek(1);
+  groundButton.onclick=()=>{
+    if(zoom!==1||!visit||lens||flight){seek(1);return;}
+    clearMotion();
+    const {lat,lon}=visit.view(eyeHeight);
+    lens=visit.aimMoon(lunarSky(solarDay,solarHour,worldFrame(lat,lon).basis,solar).moon);
+    schedule();
+  };
   travel.onclick=fly;
   for(const button of root.querySelectorAll('.ff-bar button,#ff-home'))
     button.addEventListener('click',()=>canvas.focus({preventScroll:true}));
@@ -382,6 +400,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     else{
       if(tap&&Math.hypot(tap.x-e.clientX,tap.y-e.clientY)>5)tap=undefined;
       if(visit){
+        lens=false;
         const scale=2.3/Math.max(260,canvas.clientHeight);
         visit.turn(scale*(e.clientX-last.x),scale*(e.clientY-last.y));
       }else drag('move',point(e));
@@ -403,6 +422,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
   };
   stick.onpointerdown=e=>{
     if(stickId!==undefined)return;
+    lens=false;
     stick.setPointerCapture(stickId=e.pointerId);
     stick.onpointermove(e);
   };
@@ -429,6 +449,7 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     const key=e.key.toLowerCase();
     if(walking&&(['z','w','s','a','q','d','shift','e'].includes(key)||
       key.startsWith('arrow')&&!e.target.matches('input,select'))){
+      lens=false;
       keys.add(key);
       e.preventDefault();
       schedule();
@@ -469,7 +490,15 @@ export function startSoftwareFlight(error,site,pose,{solarHour=7.6,solarDay=172}
     clearMotion();
     visit=undefined;
     orbit.focus(frame);
-    seek(route?.[1]==='sol'||hash==='#neige'?1:0);
+    seek(route?.[1]==='sol'||hash==='#sol'||hash==='#horizon'||hash==='#neige'?1:0);
+    if(hash==='#horizon'){
+      const start=sceneStart(hash);
+      visit=landing(frame,frame.basis,{...start,pitch:flightRoute(1).pitch+start.pitch});
+    }
+    if(zoom===1&&new URLSearchParams(location.search).get('viser')==='lune'){
+      visit??=landing(frame,frame.basis);
+      lens=visit.aimMoon(lunarSky(solarDay,solarHour,frame.basis,solar).moon);
+    }
     if(hash==='#meteo'){
       seek(level(13200));
       weather.value='30';weather.onchange();

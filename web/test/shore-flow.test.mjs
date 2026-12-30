@@ -43,6 +43,20 @@ test('a changing tidal force respects dry sills and closed faces on every subste
   }
 });
 
+test('nanometre-scale transfers tilt a shallow closed pool then come to rest',()=>{
+  const n=6,{bed,water,u,v,step}=createShoreFlow(n,dx);
+  const tide={east:6e-7,south:-3e-7};
+  bed.fill(-.04);
+  for(let k=0;k<water.length;k++)water[k]=-bed[k];
+  const initial=volume(water);
+  for(let i=0;i<1200;i++)step(dt,null,tide);
+  const rise=(a,b)=>(water[b]-water[a])*9.81/((n-1)*dx);
+  ok(Math.abs(rise(0,n-1)-tide.east)<1e-13);
+  ok(Math.abs(rise(0,n*(n-1))-tide.south)<1e-13);
+  ok(u.every(q=>Math.abs(q)<1e-13)&&v.every(q=>Math.abs(q)<1e-13));
+  ok(Math.abs(volume(water)-initial)<1e-15);
+});
+
 test('two basins remain separate until the upstream level overtops a sill',()=>{
   const n=25,ridge=12,{bed,water,step}=createShoreFlow(n,dx);
   for(let k=0;k<water.length;k++){
@@ -151,5 +165,5 @@ test('only the accepted face discharge changes the free volume beside a fixed re
   });
   ok(calls>30&&accepted>.003);
   ok(Math.abs(volume(water)-initial-accepted)<1e-7);
-  for(let k=0;k<water.length;k++)if(fixed[k])equal(water[k],Math.fround(.085));
+  for(let k=0;k<water.length;k++)if(fixed[k])equal(water[k],.085);
 });

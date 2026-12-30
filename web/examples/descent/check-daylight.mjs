@@ -81,24 +81,33 @@ const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   // Resolve the lunar disc across 24 pixels. A quarter reverses sides
   // with the Sun. A perfectly aligned equal-sized Sun leaves no seam.
   const discs=new THREE.ShaderMaterial({
-    uniforms:{solar:{value:new THREE.Vector3()},shade:{value:0}},
+    uniforms:{solar:{value:new THREE.Vector3()},shade:{value:0},centre:{value:new THREE.Vector3()}},
     vertexShader:probe.vertexShader,
     fragmentShader:lunarGLSL+\`
-      uniform vec3 solar;
+      uniform vec3 solar,centre;
       uniform float shade;
       void main(){
         vec3 ray=normalize(vec3((gl_FragCoord.xy-16.)*.0004,1.));
-        gl_FragColor=vec4(lunarDiscs(ray,solar,vec3(0.,0.,1.),.0048,.0048,shade,vec3(1.),.7),1.);
+        vec3 moon=vec3(0.,0.,1.);
+        vec3 c=centre.z==0.?lunarDiscs(ray,solar,moon,.0048,.0048,shade,vec3(1.),.7):
+          lunarDiscs(ray,solar,moon,.0048,.0048,shade,vec3(1.),.7,centre);
+        gl_FragColor=vec4(c,1.);
       }
     \`
   });
-  window.lunar=[[0,1,0],[1,0,0],[-1,0,0],[0,-1,0],[0,-1,1],[.0048,1,0]].map(([x,z,shade])=>{
+  function lunarRow([x,z,shade,offset]){
     discs.uniforms.solar.value.set(x,0,z).normalize();
+    discs.uniforms.centre.value.set(offset??0,0,offset===undefined?0:380000);
     discs.uniforms.shade.value=shade;
     sample(discs);
     gl.readPixels(0,16,32,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
     return [...row].filter((v,i)=>i%4!==3);
-  });
+  }
+  window.lunar=[[0,1,0],[1,0,0],[-1,0,0],[0,-1,0],[0,-1,1],[.0048,1,0]].map(lunarRow);
+  // Keep the apparent Moon centred. Move the planet's shadow across
+  // it in km. At this distance the projected umbra radius is 4560 km.
+  window.shadowRows=[[0,-1,0,11000],[0,-1,0,6500],[0,-1,.46,4560],
+                     [0,-1,1,0],[0,-1,.46,-4560]].map(lunarRow);
   discs.dispose();renderer.dispose();
 `},write:false,bundle:true,platform:'browser',format:'iife'}).outputFiles[0].text;
 
@@ -152,5 +161,12 @@ try {
   assert.ok(full[3*9]>150&&full[3*22]>150&&full[3]===0);
   assert.ok(red[3*9]>red[3*9+1]&&red[3*9]<full[3*9]/5);
   assert.ok(partial[3*22]===0&&partial[3*30]>245);
+  const [outside,penumbra,enter,dark,leave]=await page.evaluate(()=>window.shadowRows);
+  assert.deepEqual(outside,full);
+  assert.deepEqual(dark,red);
+  const left=3*9+1,right=3*22+1;
+  assert.ok(penumbra[left]<full[left]*.4&&penumbra[right]>full[right]*.65);
+  assert.ok(enter[left]===dark[left]&&enter[right]>dark[right]+20);
+  assert.ok(leave[right]===dark[right]&&leave[left]>dark[left]+20);
   console.log(JSON.stringify(s));
 } finally {await browser.close();}

@@ -3,11 +3,11 @@ import {cinematicTargets, resolveCinematicCamera, validateCinematic} from './cin
 
 const DEG = Math.PI / 180;
 
-// buildSceneV2 keeps its lights, in document order, in the one top-level group
-// that is not a scene node.
+// The effects group can precede the document lights, including when
+// the only effect is a lake reflecting the animated sky.
 function builtLights(built) {
   const nodes = new Set(built.objects.values());
-  const group = built.scene.children.find(child => child.isGroup && !nodes.has(child));
+  const group = built.scene.children.find(child => child.isGroup && child !== built.effects?.object && !nodes.has(child));
   return group ? group.children.filter(child => child.isLight) : [];
 }
 

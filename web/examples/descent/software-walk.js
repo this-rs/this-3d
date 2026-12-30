@@ -33,6 +33,15 @@ export function landing({lat,lon},basis,initial){
     get recovering(){return pose.exertion?.ventilation>.01;},
     get coasting(){return !!pose.coasting;},
     stop(){resetMotion(pose);},
+    aimMoon([x,y,z]){
+      if(y<0)return false;
+      this.dirty=true;
+      pose.yaw=Math.atan2(-x,-z);
+      // The Moon may pass almost exactly overhead, above the ordinary
+      // drag limit. Keep the centre of the disc on the optical axis.
+      pitch=Math.asin(Math.min(1,y));
+      return true;
+    },
     turn(dx,dy){
       this.dirty=true;
       pose.yaw-=dx;

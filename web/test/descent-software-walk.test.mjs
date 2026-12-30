@@ -6,6 +6,7 @@ import {landing} from '../examples/descent/software-walk.js';
 import {resumeFlight} from '../examples/descent/software-flight.js';
 import {createOrbit} from '../examples/descent/orbit.js';
 import {worldFrame} from '../examples/descent/world.js';
+import {lunarSky} from '../src/lunar-sky.js';
 
 test('a roll in orbit keeps its bearing through touchdown and walking',()=>{
   const frame=worldFrame(),v=landing(frame,[0,0,1,0,1,0,-1,0,0]);
@@ -82,4 +83,21 @@ test('a relay dive resumes at the same place on the local water surface',()=>{
   equal(view.z,-61);
   equal(view.yaw,.55);
   ok(Math.abs(view.y-.38)<1e-8);
+});
+
+test('the software telescope centres the Moon even at the zenith, without moving the observer',()=>{
+  for(const [lat,lon,day,hour] of [[0,0,30,21],[-4,-89,89,5.9],[61,34,251,13.7]]){
+    const frame=worldFrame(lat,lon),visit=landing(frame,frame.basis,{z:-61});
+    const before=visit.location();
+    const {moon}=lunarSky(day,hour,frame.basis);
+    ok(visit.aimMoon(moon));
+    const {pitch,yaw}=visit.view(eyeHeight);
+    const along=Math.cos(pitch);
+    ok(Math.abs(Math.sin(yaw)*along-moon[0])<1e-10);
+    ok(Math.abs(Math.sin(pitch)-moon[1])<1e-10);
+    ok(Math.abs(-Math.cos(yaw)*along-moon[2])<1e-10);
+    deepEqual(visit.location(),before);
+    equal(visit.aimMoon([0,-1,0]),false);
+    equal(visit.view(eyeHeight).pitch,pitch);
+  }
 });

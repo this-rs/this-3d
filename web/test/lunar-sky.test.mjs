@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {lunarSky} from '@this-rs/3d/lunar-sky';
-import {solarDirection} from '../src/solar-position.js';
+import {solarAtTime,solarDirection} from '../src/solar-position.js';
 import {worldFrame} from '../examples/descent/world.js';
 
 const at=(day,hour,lat=0,lon=0)=>lunarSky(day,hour,worldFrame(lat,lon).basis,solarDirection(hour,day));
@@ -83,4 +83,23 @@ test('reject invalid instants and frames before passing light to a renderer',()=
   for(const args of [[0,12],[Infinity,0],[1,-1],[1,24.1],[1,'12'],[1,0,[]],
     [1,0,Array(9).fill(NaN)],[1,0,Array(9).fill(0)],[1,0,[1,0,0,1,0,0,0,0,1]],
     [1,0,undefined,['1',0,0]],[1,0,undefined,[0,0,0]]])throws(()=>lunarSky(...args),RangeError);
+});
+
+test('the penumbra dims the Moon before first umbral contact without changing tides',()=>{
+  const site=worldFrame(-4,-89);
+  let previous=1;
+  for(const hour of [3.5,4,4.5,5,6]){
+    const sky=lunarSky(89,hour,site.basis);
+    deepEqual(sky,lunarSky(89,hour,site.basis,solarAtTime(hour,89)));
+    ok(sky.lunarTransmission<previous&&sky.lunarTransmission>=0);
+    ok(sky.lunarTransmission<=1-sky.lunarEclipse);
+    if(hour<=4)equal(sky.lunarEclipse,0);
+    if(hour===4)ok(sky.lunarTransmission>.75&&sky.lunarTransmission<.85);
+    if(hour===6){
+      equal(sky.moonlight,0);
+      ok(sky.tide.height>.4);
+    }
+    previous=sky.lunarTransmission;
+  }
+  equal(lunarSky(89,9,site.basis).lunarTransmission,1);
 });

@@ -11,12 +11,14 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
   const count=size*size,half=size/2,step=1/60;
   const fixed=new Uint8Array(count);
   const {bed,water,u,v,step:advance}=createShoreFlow(size,dx,fixed);
-  const prior=new Float32Array(count);
+  const prior=new Float64Array(count);
   const currentX=exchange&&new Float32Array(count),currentZ=exchange&&new Float32Array(count);
   const sand=new Float32Array(count),damp=new Float32Array(count);
   let air=new Float32Array(count),nextAir=new Float32Array(count);
-  const scratch=new Float32Array(count),edge=new Int32Array(count);
+  // Keep the solver's column precision while recycling the chart.
+  const scratch=new Float64Array(count),edge=new Int32Array(count);
   const pixels=new Uint8Array(count*4),map=new T.DataTexture(pixels,size,size);
+  const rgba=new Uint32Array(pixels.buffer);
   map.minFilter=map.magFilter=T.LinearFilter;
   map.needsUpdate=true;
   const chart=new T.Vector3(),uniforms={shoreChart:{value:chart},shoreWater:{value:map}};
@@ -232,13 +234,18 @@ export function createShore({groundAt,lake,exchange,size=128,dx=1/16,deferPresen
   function publish(){
     if(!pending)return;
     pending=false;
+    let changed=false;
     for(let k=0;k<count;k++){
+      const before=rgba[k];
       pixels[4*k]=Math.min(255,Math.round(52+shoreDepth(k)*1200));
       pixels[4*k+1]=Math.min(255,Math.round(128+bed[k]*600));
       pixels[4*k+2]=Math.round(255*damp[k]);
       pixels[4*k+3]=Math.round(255*air[k]);
+      if(rgba[k]!==before)changed=true;
     }
-    map.needsUpdate=true;
+    // Keep solving below the display precision without uploading
+    // identical textures for tidal motion alone.
+    if(changed)map.needsUpdate=true;
   }
   function update(x,z,time,near,points=[],soles){
     if(!near){chart.z=0;last=undefined;pending=false;return;}

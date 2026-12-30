@@ -22,7 +22,6 @@ uniform sampler2D cloudPass;
 uniform float cloudScale;
 uniform bool projectedClouds;
 uniform sampler2D field;
-uniform vec3 moonPositionKm;
 const float R=6371000.;
 float sat(float v){return clamp(v,0.,1.);}
 #if defined(LITTORAL) || defined(LAKE) || defined(FOOT) || defined(RIDGE) || defined(MIRROR)
@@ -114,7 +113,7 @@ void main() {
       float cover=length(ray-lunar)-radius;
       space*=smoothstep(-.0005,.0005,cover);
       space+=dayDisplay(lunarDiscs(ray,sun,lunar,radius,sunRadius,
-                                  lunarEclipse,vec3(32.),1.75));
+                                  lunarEclipse,vec3(32.),1.75,moonPositionKm));
     }
     space+=rim*mix(vec3(.024,.09,.19),vec3(.25,.65,1.),light);
     // The day sky has zero weight in orbit. Empty space also has no

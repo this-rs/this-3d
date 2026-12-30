@@ -76,6 +76,18 @@ test('a moving sky updates reflections without changing the waves or authored co
   dispose();
 });
 
+test('an initially uniform sky can acquire a different horizon at dusk', t => {
+  const doc = JSON.parse(readFileSync(new URL('../examples/scene-water/scene.json', import.meta.url), 'utf8'));
+  doc.environment.sky.mode = 'color';
+  const {effects, camera, dispose} = buildSceneV2(doc);
+  t.after(dispose);
+  effects.update(2, camera);
+  effects.setWaterSky([.01, .02, .06], [.22, .08, .03]);
+  const {sky, horizon} = waterData(effects);
+  deepEqual(sky, [.01, .02, .06]);
+  deepEqual(horizon, [.22, .08, .03]);
+});
+
 test('water follows the scene sky and takes independent overrides in linear light', () => {
   const doc = JSON.parse(readFileSync(new URL('../examples/scene-water/scene.json', import.meta.url), 'utf8'));
   const read = () => {

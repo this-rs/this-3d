@@ -262,7 +262,7 @@ function reflectedSky(source) {
   const sky = skyOf(source);
   if (!sky) {
     const color = new Vector3().fromArray(sceneColor(source.zenith ?? '#101827').toArray());
-    return {zenith: color, horizon: color};
+    return {zenith: color, horizon: color.clone()};
   }
   if (!sky.day) return {zenith: new Vector3().fromArray(sky.zenith.toArray()), horizon: new Vector3().fromArray(sky.horizon.toArray())};
   const zenith = new Vector3().fromArray(skyLight(sky, [0, 1, 0], 0)), horizon = new Vector3();

@@ -30,6 +30,6 @@ export function forestSun(hash,params){
   }
   return {
     solarHour:setting('heure',0,24,preset.hour??((9.5-preset.lon/15+24)%24)),
-    solarDay:setting('jour',1,365,preset.day??80),
+    solarDay:setting('jour',1,10000,preset.day??80),
   };
 }

@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {worldFrame} from '../examples/descent/world.js';
 import {groundRenderer,groundHeight} from '../examples/descent/software-ground.js';
+import {drawDiscs} from '../examples/descent/software-light.js';
 
 function eye(x,z,clearance,pitch,yaw=0){
   const y=Math.max(0,worldFrame().height(x,z))+clearance;
@@ -73,7 +74,28 @@ test('the software sky resolves the Moon across quadrants, behind clouds, on the
   ok(pixel(1,down)[0]>200);
   const red=pixel(1,down,{lunarEclipse:1});
   ok(red[0]>red[2]&&red[0]<100);
+  // The planet-centred position sets the side in shadow even for the
+  // same apparent Moon direction and the same total area in shadow.
+  const eclipse=(id,offset,coverage)=>pixel(id,down,{positionKm:[offset,380000,0],lunarEclipse:coverage});
+  deepEqual(eclipse(0,4560,.46),red);
+  deepEqual(eclipse(1,-4560,.46),red);
+  ok(eclipse(1,4560,.46)[1]>red[1]+50);
+  deepEqual(eclipse(0,-4560,.46),eclipse(1,4560,.46));
+  // Penumbral dimming precedes first contact with the umbra.
+  ok(eclipse(0,6500,0)[1]<eclipse(1,6500,0)[1]-50);
   ok(pixel(1,up,{solarEclipse:1})[0]<65);
   transmission=0;
   ok(pixel(1,down).every(v=>v===0));
+});
+
+test('the software corona surrounds the limb during totality and leaves the centre dark',()=>{
+  const sky={sun:[0,1,0],moon:[0,1,0],sunRadius:.0046,moonRadius:.0048,lunarEclipse:0};
+  function red(angle,solarEclipse){
+    const rgb=[0,0,0];
+    drawDiscs(rgb,0,{...sky,solarEclipse},Math.sin(angle),Math.cos(angle),0,10000);
+    return rgb[0];
+  }
+  equal(red(0,1),0);
+  equal(red(.005,.9),0);
+  ok(red(.005,1)>60&&red(.005,1)>red(.01,1));
 });

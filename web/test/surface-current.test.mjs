@@ -50,6 +50,36 @@ test('tidal tilt balances gravity separately on each side of a dry divide',()=>{
   }
 });
 
+test('dispersion preserves a tidal slope up to the bank, then a different tide or a drop restarts the motion',()=>{
+  const n=24,span=2,spacing=span/n,depth=.5;
+  const tide={east:6e-7,south:-3e-7};
+  const w=createSurfaceWake({size:n,span,groundAt:()=>-depth,tide});
+  let step=0;
+  const tick=()=>w.update({elapsed:step++/60,x:0,z:0,depth,reactions:[],contacts:[]});
+  function settle(){
+    for(let i=0;i<1200;i++)tick();
+    equal(w.active,false);
+    const h=w.snapshot(),a=n+1;
+    const force=(p,q)=>(h[q]-h[p])*9.81/spacing;
+    for(const k of [a,a+(n-4)*n+n-4]){
+      ok(Math.abs(force(k,k+1)-tide.east)<1e-10);
+      ok(Math.abs(force(k,k+n)-tide.south)<1e-10);
+    }
+    ok(Math.abs(h.reduce((sum,z)=>sum+z,0)*spacing**2)<1e-12);
+    for(let i=0;i<60;i++)equal(tick(),false);
+    deepEqual(w.snapshot(),h);
+    equal(w.sample(0,0).currentX,0);
+  }
+  settle();
+  tide.east*=-1;
+  tick();
+  ok(w.sample(0,0).currentX<0);
+  settle();
+  w.impact(0,0,step/60,.12);
+  tick();
+  ok(w.snapshot().some(h=>Math.abs(h)>.0001));
+});
+
 test('a horizontal load drives a current and raises a bow opposite the trough',()=>{
   function push(x,z){
     const {w,tick,source}=basin();

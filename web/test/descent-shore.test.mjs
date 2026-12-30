@@ -205,12 +205,30 @@ test('tidal acceleration drives lake and shore at rest without imposing ocean he
       shore.update(0,0,elapsed,true);
     }
     for(const water of [wake.sample(-1,0),shore.sample(.25,0)]){
-      equal(water.wave,0);
-      // One second/60 of impulse, reduced only by the two bed drags.
+      // The dispersive solver already feels the closed ends. The
+      // elevation response here is below one picometre on this tick.
+      if(sign)ok(Math.abs(water.wave)<1e-12);
+      else equal(water.wave,0);
+      // One second/60 of impulse, attenuated by bed drag and dispersion.
       ok(Math.abs((water.currentX??0)-tide.east/60)<1e-9);
       ok(Math.abs((water.currentZ??0)-tide.south/60)<5e-10);
     }
   }
+});
+
+test('a tidal current below texture resolution avoids redundant shore uploads',t=>{
+  const lake={height:()=>0},tide={east:6e-7,south:0};
+  const shore=createShore({groundAt:x=>x<0?-.15:-.04,lake,size,dx,tide});
+  t.after(()=>shore.dispose());
+  const map=shore.uniforms.shoreWater.value;
+  shore.update(0,0,0,true);
+  const version=map.version;
+  for(let i=1;i<=20;i++)shore.update(0,0,i/60,true);
+  ok(shore.sample(.25,0).currentX>0);
+  equal(map.version,version);
+  lake.height=()=>.02;
+  shore.update(0,0,21/60,true);
+  equal(map.version,version+1);
 });
 
 test('the shore requests only the missing normal inflow and carries tangential momentum',t=>{

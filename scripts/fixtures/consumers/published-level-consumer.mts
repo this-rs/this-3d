@@ -46,6 +46,7 @@ assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'}
 // Nadir's sky and water are available to a headless host.
 {
   const sky: LunarSky = lunarSky(1, 0);
+  assert.equal(sky.lunarTransmission, 1);
   assert.ok(sky.fraction > .99 && sky.moonlight > 0 && sky.tide.height > 0);
   assert.equal(lunarSky(1, 12).moonlight, 0);
   assert.match(lunarGLSL, /vec3 lunarDiscs\(/);

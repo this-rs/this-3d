@@ -86,6 +86,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
   }
 
   let cx=0,cz=0,carry=0,gait=0,active=false,dirty=false,visible=false;
+  let settled=false,check=0,restEast,restSouth;
   let time=NaN,lastX,lastZ,lastYaw,lastDistance,lastSpeed,lastSwim,lastDepth;
   const previous=new Float64Array(14*3);
   const links=[[7,8,.21],[8,11,.105],[8,12,.105],[11,2,.079],[12,3,.079],
@@ -111,6 +112,8 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     attached=false;
     dirty=dirty||active;
     active=false;
+    settled=false;
+    check=0;
     visible=false;
     uploadedAt=-Infinity;
   }
@@ -134,6 +137,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     const ix=Math.round(x/dx),iz=Math.round(z/dx),sx=ix-cx,sz=iz-cz;
     if(groundAt&&(wet||active))bank(ix,iz);
     if(active&&(sx||sz)) {
+      settled=false;
       height=shift(height,sx,sz);
       velocity=shift(velocity,sx,sz);
       bubbles=shift(bubbles,sx,sz);
@@ -178,6 +182,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       }
     }
     active=true;
+    settled=false;
   }
 
   // Keep the station indices stable across a runup boundary. Cells
@@ -351,6 +356,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     // the last drop from a now-dry walker needs another integration.
     visible=true;
     active=true;
+    settled=false;
   }
 
   // Open boundary with a finer runup grid. Positive cubic metres and
@@ -412,6 +418,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       remaining=pending;used=next;sum=total;
     }
     active=dirty=true;
+    settled=false;
     return accepted;
   }
 
@@ -764,12 +771,41 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     }
   }
 
+  // A fixed astronomical instant can leave a microscopic tilt after
+  // all transient motion stops. Check every wet face once a second.
+  // Stillness alone would falsely stop a wave at its turning point.
+  function balanced(){
+    const east=tide.east??0,south=tide.south??0;
+    const tx=east*dx/9.81,tz=south*dx/9.81;
+    // One ten-thousandth of a second of tidal acceleration. Use
+    // the same relative tolerance for the hydrostatic head gradient.
+    const speed=Math.max(Math.abs(east),Math.abs(south))*1e-4;
+    const error=speed*dx/9.81;
+    for(let k=size+1;k<count-size-1;k++){
+      if(!current.depth[k])continue;
+      if(bubbles[k]||Math.abs(flowX[k])>speed||Math.abs(flowZ[k])>speed||
+        Math.abs(velocity[k])>speed)return false;
+      if(current.depth[k+1]&&Math.abs(height[k+1]-height[k]-tx)>error)return false;
+      if(current.depth[k+size]&&Math.abs(height[k+size]-height[k]-tz)>error)return false;
+    }
+    return true;
+  }
+
   function propagate() {
     if(current){
       current.step(height,flowX,flowZ,velocity,bubbles,advected,decay,tide);
       const oldAir=bubbles;
       bubbles=advected;
       advected=oldAir;
+      if(tide&&++check===hz){
+        check=0;
+        if(wetCells&&!forcing&&!ripples?.active&&!drops?.active&&balanced()){
+          // Keep the entire height field, including displaced volume.
+          settled=dirty=true;
+          restEast=tide.east;restSouth=tide.south;
+          flowX.fill(0);flowZ.fill(0);velocity.fill(0);
+        }
+      }
       return;
     }
     for(let j=1;j<size-1;j++)for(let k=j*size+1;k<(j+1)*size-1;k++) {
@@ -872,10 +908,11 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
         }
         ripples?.step(flowX,flowZ);
         drops?.step();
-        if(ripples?.active||drops?.active)active=true;
-        if(active)propagate();
+        if(ripples?.active||drops?.active){active=true;settled=false;}
+        if(settled&&(forcing||tide.east!==restEast||tide.south!==restSouth))settled=false;
+        if(active&&!settled)propagate();
         displace(t);
-        if(active)dirty=true;
+        if(active&&!settled)dirty=true;
       }
       carry=Math.max(0,carry+duration-steps*dt);
     }
@@ -892,7 +929,7 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
         dirty=changedPixels||uploadedAt===-Infinity;
         if(dirty)uploadedAt=elapsed;
         if(!forcing&&depth<=.02&&elapsed-uploadedAt>.5)visible=false;
-        if(!visible&&!forcing&&!current.depth.some(Boolean))active=false;
+        if(!visible&&!forcing&&!wetCells)active=false;
       }else if(!visible&&!forcing){
         height.fill(0);
         velocity.fill(0);

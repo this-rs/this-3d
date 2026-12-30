@@ -74,6 +74,7 @@ vec3 dayVisibility(vec2 p) {
 `;
 export const daylightGLSL=daylightFieldGLSL+lunarGLSL+/* glsl */`
 uniform float dayExposure;
+uniform vec3 moonPositionKm;
 uniform float moonRadius,sunRadius,lunarEclipse;
 vec3 daySky(vec3 ray,float resolvedDisc) {
   float a=clamp(dot(ray,sun),0.,1.);
@@ -90,7 +91,7 @@ vec3 daySky(vec3 ray,float resolvedDisc) {
   vec3 direct=daySolar(sun.y)*(16.*resolvedDisc*(1.-dayObscuration));
   float moon=mix(1.75,.48,sky)*smoothstep(-.004,.095,moonDirection.y);
   c+=resolvedDisc*solarCorona(ray,sun,moonDirection,sunRadius,moonRadius,solarEclipse);
-  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon);
+  return c+lunarDiscs(ray,sun,moonDirection,moonRadius,sunRadius,lunarEclipse,direct,moon,moonPositionKm);
 }
 vec3 daySky(vec3 ray) {return daySky(ray,1.);}
 float dayFresnel(float cosine,float normal) {
@@ -219,7 +220,7 @@ export function createDaylight({height,sun={x:.748,y:.36,z:-.567},centerX=0,cent
     map.needsUpdate=true;
   }
   const uniforms={sun:{value:direction},axis:{value:axis},dayCenter:{value:new Vector2(centerX,centerZ)},
-    moonDirection:{value:new Vector3()},moonRadius:{value:0},sunRadius:{value:0},
+    moonDirection:{value:new Vector3()},moonPositionKm:{value:new Vector3()},moonRadius:{value:0},sunRadius:{value:0},
     moonlight:{value:0},solarEclipse:{value:0},lunarEclipse:{value:0},
     lightMap:{value:map},dayExposure:{value:exposure},albedo:{value:new Color(albedo)},roughness:{value:roughness}};
   const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,name:'Terrain daylight',toneMapped:false});

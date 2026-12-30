@@ -1,6 +1,7 @@
 // Nadir's calendar has no civil epoch. Day 1 starts at perigee near
 // full Moon. Lengths are km for the orbit and SI for surface dynamics.
-import {projectSun,solarLongitude,solarTilt,solarVector} from './solar-position.js';
+import {projectSun,solarLongitude,solarTilt,solarAtTime} from './solar-position.js';
+import {overlap,solarVisibility} from './lunar-shadow.js';
 
 const tau=2*Math.PI,month=29.530588853,anomalistic=27.55455;
 const inclination=5.145*Math.PI/180,eccentricity=.0549;
@@ -18,14 +19,24 @@ function validFrame(basis){
   return true;
 }
 
-// Fraction of the target disc behind the foreground disc. Handle total,
-// annular and disjoint discs before dividing by their separation.
-function overlap(r,R,d){
-  if(d>=r+R)return 0;
-  if(d<=Math.abs(R-r))return Math.min(1,(R/r)**2);
-  const x=(d*d+r*r-R*R)/(2*d),y=Math.sqrt(Math.max(0,r*r-x*x));
-  const area=r*r*Math.atan2(y,x)+R*R*Math.atan2(y,d-x)-d*y;
-  return Math.max(0,Math.min(1,area/(Math.PI*r*r)));
+// Mean incident sunlight over the Moon's projected disc. Group points
+// at the same distance from the shadow axis: each sees the same fraction
+// of the Sun. Only a disc actually crossing the penumbra needs quadrature.
+function transmission(offset,earth,sun,umbraFraction){
+  if(umbraFraction===1)return 0;
+  const outer=earth+sun;
+  if(offset>=outer+lunarRadius)return 1;
+  const start=Math.max(offset-lunarRadius,earth-sun);
+  const end=Math.min(offset+lunarRadius,outer);
+  const step=(end-start)/16;
+  let total=0,covered=umbraFraction;
+  for(let i=1;i<=16;i++){
+    const r=start+step*i;
+    const next=overlap(lunarRadius,r,offset);
+    total+=(next-covered)*solarVisibility(r-step/2,earth,sun);
+    covered=next;
+  }
+  return Math.max(0,Math.min(1-umbraFraction,1-covered+total));
 }
 
 // Gradient and potential of the degree-two tide. Use geocentric
@@ -52,7 +63,7 @@ export function lunarSky(day,hour,basis=reference,solar){
   if(basis!==reference&&!validFrame(basis))
     throw new RangeError('Expected an orthonormal east, up, south basis');
   const t=day-1+hour/24,longitude=solarLongitude(1+t);
-  solar??=solarVector(hour,1+t);
+  solar??=solarAtTime(hour,day);
   if(solar.length!==3||!Array.from(solar).every(Number.isFinite)||Math.abs(Math.hypot(...solar)-1)>1e-6)
     throw new RangeError('Expected a unit solar direction');
 
@@ -82,9 +93,12 @@ export function lunarSky(day,hour,basis=reference,solar){
   const sun=projectSun(basis,solar),geocentric=projectSun(basis,global);
   const solarKm=149597870.7*(1-.0167*Math.cos(tau*(t-2)/365));
   const sunRadius=Math.asin(695700/solarKm);
-  // A finite solar disc narrows Earth's umbra with distance.
-  const umbra=earthRadius-distanceKm*(695700-earthRadius)/solarKm;
-  const lunarEclipse=overlap(Math.asin(lunarRadius/distanceKm),Math.asin(umbra/distanceKm),Math.acos(clamp(-along)));
+  // Project the Earth's shadow cone and the solar disc to the Moon's
+  // distance. A new Moon is in front of the Earth and never in its shadow.
+  const projectedSun=distanceKm*695700/solarKm,projectedEarth=earthRadius*(1+distanceKm/solarKm);
+  const offset=along<0?distanceKm*Math.sqrt(Math.max(0,1-along*along)):Infinity;
+  const lunarEclipse=overlap(lunarRadius,projectedEarth-projectedSun,offset);
+  const lunarTransmission=transmission(offset,projectedEarth,projectedSun,lunarEclipse);
 
   // Parallax is larger than a lunar diameter. An eclipse at one site
   // can leave the entire solar disc visible at another.
@@ -98,7 +112,7 @@ export function lunarSky(day,hour,basis=reference,solar){
   const alpha=Math.acos(2*fraction-1);
   const reflected=Math.max(0,(Math.sin(alpha)+(Math.PI-alpha)*Math.cos(alpha))/Math.PI);
   const air=moon[1]>0?Math.exp(-.14*(1/moon[1]-1)):0;
-  const moonlight=reflected*air*(meanDistance/range)**2*(1-lunarEclipse);
+  const moonlight=reflected*air*(meanDistance/range)**2*(149597870.7/solarKm)**2*lunarTransmission;
   return {sun,moon,positionKm:geocentric.map(v=>v*distanceKm),phase,fraction,waxing:phase<.5,distanceKm,moonRadius,sunRadius,
-    solarEclipse,lunarEclipse,moonlight,tide:tideAt(sun,solarKm,geocentric,distanceKm)};
+    solarEclipse,lunarEclipse,lunarTransmission,moonlight,tide:tideAt(sun,solarKm,geocentric,distanceKm)};
 }
