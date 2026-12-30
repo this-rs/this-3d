@@ -19,7 +19,9 @@ export function createBrush({data,width,height,rand,model}){
   }
   // Rasterise transverse sections along the dominant axis. A fascicle
   // is two curved, tapered blades sharing a sheath and a growth age.
-  function shaft(x,y,a,l,w,end,curve,tissue,roll=0){
+  // `foot`: how much of its tissue there is where it starts. `facing`: what
+  // it leans to as part of something round, in the plane of the drawing.
+  function shaft(x,y,a,l,w,end,curve,tissue,roll=0,foot=.86,facing=null){
     const c=Math.cos(a),s=Math.sin(a);
     const vertical=Math.abs(s)>Math.abs(c);
     const axis=vertical?s:c,cross=vertical?c:s;
@@ -33,7 +35,12 @@ export function createBrush({data,width,height,rand,model}){
         const d=(j-centre)*axis*(vertical?-1:1);
         const f=clamp(radius+.5-Math.abs(d));
         const ridge=.68*d/(radius+.4)+roll*(t-.35);
-        paint(vertical?j:p,vertical?p:j,f,-s*ridge,c*ridge,tissue*(.86+.14*t));
+        const m=tissue*(foot+(1-foot)*t);
+        if(facing){
+          const nx=facing[0]-.35*s*ridge,ny=facing[1]+.35*c*ridge,k=1/Math.max(1,Math.hypot(nx,ny));
+          paint(vertical?j:p,vertical?p:j,f,k*nx,k*ny,m);
+        }
+        else paint(vertical?j:p,vertical?p:j,f,-s*ridge,c*ridge,m);
       }
     }
   }

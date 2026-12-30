@@ -30515,6 +30515,294 @@
    ]
   },
   {
+   "id": "joints-that-balance-nothing",
+   "issue": 434,
+   "why": "A limb goes straight on past the branch that it bears, however thick that is, and all branches leave at one angle.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "left += self.species.joints * *by;",
+   "replace": "left += 0.0 * *by;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "joint"
+   ],
+   "fails": [
+    "a_joint_is_in_balance"
+   ]
+  },
+  {
+   "id": "needles-that-are-blades",
+   "issue": 432,
+   "why": "A shoot of a spruce has four broad needles on a centimetre, and looks like a fern.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "crowd: 1.5,",
+   "replace": "crowd: 0.36,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "as_they_were_measured"
+   ],
+   "fails": [
+    "as_they_were_measured"
+   ]
+  },
+  {
+   "id": "leaves-beside-their-twig",
+   "issue": 432,
+   "why": "The blade of a beech starts a little off its stalk, and hangs in the air beside it.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "let at = foot + to * stalk - Vec3::Z * 0.2;",
+   "replace": "let at = foot + to * stalk - Vec3::Z * 0.2;\n        let foot = foot + Vec3::X * 6.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "nothing_floats"
+   ],
+   "fails": [
+    "nothing_floats"
+   ]
+  },
+  {
+   "id": "roots-that-end-in-the-air",
+   "issue": 432,
+   "why": "A root that is thin enough stops where it is, and on a slope one looks into its open end.",
+   "file": "crates/flora/src/root.rs",
+   "find": "y - 0.12 * k * stem",
+   "replace": "y + 0.12 * k * stem",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "roots_hold_the_stem"
+   ],
+   "fails": [
+    "roots_hold_the_stem_and_go_under"
+   ]
+  },
+  {
+   "id": "a-ridge-that-bears-nothing-more",
+   "issue": 432,
+   "why": "The foot of a tree is as high all the way out as at the stem: a wall and not a root.",
+   "file": "crates/flora/src/root.rs",
+   "find": "let asked = m.abs().sqrt().max(1.0 / 12.0);",
+   "replace": "let asked = m.abs().max(1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_ridge_bears"
+   ],
+   "fails": [
+    "a_ridge_bears_the_same_everywhere"
+   ]
+  },
+  {
+   "id": "cracks-that-ease-nothing",
+   "issue": 432,
+   "why": "A crack in the bark leaves what is beside it as tight as before, and the next one runs along its lip.",
+   "file": "crates/flora/src/bark.rs",
+   "find": "*eased = eased.max(part);",
+   "replace": "*eased = eased.max(0.0 * part);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "cracks_keep"
+   ],
+   "fails": [
+    "cracks_keep_their_distance"
+   ]
+  },
+  {
+   "id": "veins-as-thick-as-they-like",
+   "issue": 432,
+   "why": "The veins of a leaf go by their flow and not by its square root of the cube: a fork has more wood than what feeds it.",
+   "file": "crates/flora/src/leaf.rs",
+   "find": "0.5 * q.powf(2.0 / 3.0).max(1e-7)",
+   "replace": "0.5 * q.powf(1.0).max(1e-7)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_beech_leaf"
+   ],
+   "fails": [
+    "a_beech_leaf"
+   ]
+  },
+  {
+   "id": "a-crown-that-thins-with-distance",
+   "issue": 432,
+   "why": "A tree further away has fewer leaves, and they are no larger: it is bare before it is far.",
+   "file": "crates/flora/src/model.rs",
+   "find": "let grown = kept.sqrt().recip();",
+   "replace": "let grown = 1.0f32;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_tree_that_goes"
+   ],
+   "fails": [
+    "a_tree_that_goes_away"
+   ]
+  },
+  {"id": "a-portrait-of-whole-cards", "issue": 432, "why": "A portrait shows the cards that the twigs are on, and not the leaves on them: a tree far away has no gaps.", "file": "crates/flora/src/far.rs", "find": "if cover < 110.0 || z < deep[k] {", "replace": "if cover < 1.0 || z < deep[k] {", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_tree_that_goes"], "fails": ["a_tree_that_goes_away"]},
+  {"id": "a-crown-beside-its-stem", "issue": 432, "why": "The cards of a portrait stand upright where the stem leans: from the side its crown is beside it.", "file": "crates/flora/src/far.rs", "find": "let deep = view.up * middle.dot(view.up);", "replace": "let deep = 0.0 * view.up * middle.dot(view.up);", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "cards_that_bend"], "fails": ["cards_that_bend_with_the_stem"]},
+  {"id": "sprays-by-chance", "issue": 432, "why": "Each spray stays or goes on its own: there may be more of them than what was asked for allows.", "file": "crates/flora/src/model.rs", "find": "if dice.draw() * (sprays.len() - i) as f32 >= wanted as f32 {", "replace": "if dice.draw() >= kept || wanted == usize::MAX - i {", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "as_many_sprays"], "fails": ["as_many_sprays_as_asked_for"]},
+  {"id": "a-stem-of-loose-rings", "issue": 432, "why": "Where a stem goes over to fewer sides, the ring over that is not joined to the one under it: one looks through the bark.", "file": "web/examples/descent/trunk.js", "find": "    if(!sides||many<.7*sides)sides=many;", "replace": "    if(!sides||many<.7*sides){if(sides)below=null;sides=many;}", "tests": ["test/descent-trunk.test.mjs"], "fails": ["a stem is one skin from its roots to its top: each side of a triangle has another one beside it"]},
+  {"id": "roots-that-are-near-only-when-one-is-on-them", "issue": 432, "why": "How far the bark is counts a root only within a hand of it: what asks for a metre of room is told that there is one, and grows through the root.", "file": "crates/flora/src/root.rs", "find": "            if off < near {\n                sum =", "replace": "            if off > 6.0 * soft {\n                continue;\n            }\n            if off < near {\n                sum =", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_distance_that_can"], "fails": ["a_distance_that_can_be_walked"]},
+  {
+   "id": "flowers-out-of-the-bark",
+   "issue": 432,
+   "why": "A flower asks nobody whether its place is free: it comes up in the foot of a tree, and its leaves go through the bark.",
+   "file": "web/examples/descent/habitat.js",
+   "find": "if(!(fits>.35))continue;\n      const fitted=grown*Math.min(1,fits);",
+   "replace": "const fitted=grown;",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "two-trees-in-one-place",
+   "issue": 432,
+   "why": "The far stand is planted without a look at the forest around the landing, so that two trunks come out of one foot.",
+   "file": "web/examples/descent/treeline.js",
+   "find": "  return standing(trees,before);",
+   "replace": "  return trees;",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "a-refusal-that-nobody-hears",
+   "issue": 432,
+   "why": "There is no room for a bush, and it is planted all the same, in the middle of what takes the place.",
+   "file": "web/examples/descent/copse.js",
+   "find": "    if(!settled)return;\n    const {x,z}=settled;",
+   "replace": "    const {x,z}=settled??at;",
+   "tests": [
+    "test/descent-ground-refusal.test.mjs"
+   ],
+   "fails": [
+    "the actual copse consumer emits no leaf, limb, shade or trunk after exhaustion"
+   ]
+  },
+  {
+   "id": "two-stems-as-tall-and-as-far-east",
+   "issue": 432,
+   "why": "Of two stems of one height on one meridian neither gives way, and one trunk is in the other.",
+   "file": "web/examples/descent/ground-plan.js",
+   "find": "(b.x>a.x||b.x===a.x&&b.z>=a.z)",
+   "replace": "b.x>a.x",
+   "tests": [
+    "test/descent-ground-refusal.test.mjs"
+   ],
+   "fails": [
+    "equal height and x use z, identical candidates are ambiguous"
+   ]
+  },
+  {
+   "id": "roots-that-nobody-knows-of",
+   "issue": 432,
+   "why": "The ground plan knows the trunk and not its roots: rocks, turf and dead leaves lie in them.",
+   "file": "web/examples/descent/ground-plan.js",
+   "find": "off:(x,z)=>k*plan.off((c*x+s*z)/k,(c*z-s*x)/k),",
+   "replace": "off:(x,z)=>Math.hypot(x,z)-k*plan.thick,",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "the foot that keeps its place is that of the bark that is drawn, roots and all"
+   ]
+  },
+  {
+   "id": "leaves-behind-their-own-picture",
+   "issue": 432,
+   "why": "From inside the crown of a tree whose stem is far, one sees every leaf twice: itself, and the picture of its twig.",
+   "file": "web/examples/descent/timber.js",
+   "find": "...(cast?{CAST:1}:level>1?{}:{NEAR:1})",
+   "replace": "...(cast?{CAST:1}:level?{}:{NEAR:1})",
+   "tests": [
+    "test/descent-grown-trees.test.mjs"
+   ],
+   "fails": [
+    "whoever stands within reach of a leaf does not see its picture too"
+   ]
+  },
+  {"id": "bark-drawn-out-along-a-root", "issue": 432, "why": "A root takes its bark from the stem beside it, and the picture of it is drawn out all along.", "file": "crates/flora/src/root.rs", "find": "let share = |d: f32| (-d / soft).clamp(-40.0, 40.0).exp();", "replace": "let share = |d: f32| if of == 0 { 1.0 } else { 0.0 * d };", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "its_bark_fits"], "fails": ["its_bark_fits_everywhere"]},
+  {"id": "leaves-that-lie-in-each-other", "issue": 432, "why": "A leaf comes to rest at the mean height of what is under it, with half of itself in the others.", "file": "crates/flora/src/litter.rs", "find": "            .fold(f32::MIN, f32::max)\n    };", "replace": "            .sum::<f32>()\n            / on.len() as f32\n    };", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "what_comes_down"], "fails": ["what_comes_down_lies_on_three_points"]},
+  {"id": "bark-that-is-long-where-a-stem-is-thin", "issue": 432, "why": "As many metres of a stem as at its foot have one picture of bark further up, where it is half as thick: every plate is drawn out.", "file": "web/examples/descent/trunk.js", "find": "rows.push(rows.at(-1).map((v,j)=>v+every*pieces[j]*tile[0]/(Math.PI*(r+next)*tile[1])));", "replace": "rows.push(rows.at(-1).map(v=>v+every/tile[1]));", "tests": ["test/descent-trunk.test.mjs"], "fails": ["bark fits every stem and every root: nowhere is a picture of it drawn out"]},
+  {"id": "light-from-another-height", "issue": 432, "why": "The light on a bark comes from a relief half as deep as the one that moves it out.", "file": "web/examples/descent/wood.js", "find": "const x=.5*most*(rise[j*wide+(i+1)%wide]", "replace": "const x=.25*most*(rise[j*wide+(i+1)%wide]", "tests": ["test/descent-trunk.test.mjs"], "fails": ["light and shape take a bark from the same heights, and so they do on the ground"]},
+  {"id": "a-sheet-around-the-trunks", "issue": 432, "why": "Roots go into ground that is as flat as before they grew.", "file": "web/examples/descent/ground-plan.js", "find": "      most=Math.max(most,own);sum+=own;", "replace": "      most=sum=0*own;", "tests": ["test/descent-ground-plan.test.mjs"], "fails": ["the ground comes up against the roots, is uneven around a stem, and is left alone away from it"]},
+  {
+   "id": "a-wide-screen-of-540-lines",
+   "issue": 432,
+   "why": "The width alone is held to 1920 pixels: a screen of 5120 by 1440 gets 540 lines, enlarged almost three times.",
+   "file": "web/examples/descent/render-scale.js",
+   "find": "const wide=9*w>16*h?Math.sqrt(budget/(w*h)):usual;",
+   "replace": "const wide=usual;",
+   "tests": [
+    "test/descent-render-scale.test.mjs"
+   ],
+   "fails": [
+    "a wide screen gets as many pixels as another, and is shown in full"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",

@@ -26,16 +26,20 @@ import {createWaterContact} from './water-contact.js';
 import {createSnowfall} from './snowfall.js';
 import {createRunoffMap} from './runoff-map.js';
 import {createTread} from './tread.js';
-import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
+import {bakeFloor} from './forest-floor.js';
+import {grid,radius,route,flightClearance,fov,fieldOfView,eyeHeight,selectTerrain} from './site.js';
+import {pixelShare} from './pixel.js';
+import {createRebuild} from './rebuild.js';
 import {flightPreparation} from './flight-preparation.js';
 import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
 import {reliefMap} from './relief.js';
 import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
-import {createForest,barkRelief} from './forest.js';
-import {createGrove} from './grove.js';
+import {createForest,moundsOf} from './forest.js';
+import {barkTexture,leafTexture} from './wood.js';
+import {around,createGrove} from './grove.js';
 import {parcelPlantingMask} from './parcel-planting.js';
-import {createTreeline} from './treeline.js';
+import {createTreeline,slopesAround} from './treeline.js';
 import {lightPeople} from './people-light.js';
 import {districtSite} from './district-site.js';
 import {streetDeck,streetObstacles} from './district-walk.js';
@@ -474,8 +478,9 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const shared={lead,walkerMass,parcelPreview,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
-  const foliar=twigAtlas(shared.library,initial?.twigs);
-  const bark=shared.library.atlas=barkRelief();
+  const foliar=twigAtlas(shared.library,trees.wood);
+  const bark=shared.library.atlas=barkTexture(trees.wood);
+  shared.library.blade=leafTexture(trees.wood);
   // The pictures of the trees are taken once, whatever the site and hour.
   const shapes=[];
   shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=treeShape(trees,form,1),{foliar,bark},
@@ -514,7 +519,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const heightAt=createFooting(grid,data);
   const reference={level:0,blend:1};
   const rootHeight=(x,z,normal)=>heightAt(x,z,reference,normal);
-  const tread=createTread(rootHeight,seed,{origin});
+  // The ground is not flat where trees stand in it: see ground-plan.js.
+  let mounds=prepared?.slopes&&moundsOf(prepared.forest.packed,prepared.slopes);
+  const tread=createTread(rootHeight,seed,{origin,mounds:(x,z)=>mounds?.(x,z)??0});
   // A change of hour rebuilds directional lighting, not the footprint
   // history. Keep one owner per live view through async swaps/aborts.
   if(!trackSet){
@@ -566,6 +573,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const sunMap=createSunMap(sun,renderer);
   const town=site?createTown(site,sun,treeLight,sunMap,district):null;
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
+  const slopes=prepared?.slopes??(origin?slopesAround(sun,origin,rootHeight,forest.roots,around):null);
+  mounds??=moundsOf(forest.roots,slopes);
   if(district){
     shadeBanks(forest.shadow.image,parcelView?.renderBuildings??district.buildings,sun);
     Object.assign(district.mesh.material.uniforms,sunMap.uniforms);
@@ -579,7 +588,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // the same arrangement at each new landing.
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
-  const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
+  const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots,slopes},
     scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}},
     plantingMask);
   const {pebbles,trampling}=grove;
@@ -593,7 +602,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
   const rockFace=textures?tile(textures.rockFace,512):bedding(origin.generation);
-  const minerals=mineralLayers(grains,shared.minerals);
+  const minerals=mineralLayers(grains,shared.minerals,shared.trees.wood.floors);
   grains.dispose();
   // RGBA16F keeps the sun and snow above diffuse white until Fresnel
   // composition. WebGL2's sRGB attachment still filters in linear light
@@ -609,8 +618,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
   const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
+  grove.room.also(treeline.gap);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
-  const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
+  const path=groundLayers(trail,shared.powder,canopies,forest.aerial,prepared?.floor??bakeFloor(forest.roots,slopes,grove.stand));
   forest.aerial=undefined; // The array texture now owns the restoration copy.
   trail.dispose();
   const onAir=(x,z,area,vx,vz,radius)=>froth.emit(x,z,area,vx,vz,radius);
@@ -654,7 +664,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
     fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
   };
-  const habitat=createHabitat({origin,groundAt:tread.height,uniforms,plantingMask});
+  const habitat=createHabitat({origin,groundAt:tread.height,uniforms,room:grove.room,plantingMask});
   const flakes=createSnowfall({sun,seed,dayObscuration});
   const materialAt=impactTerrain(origin,uniforms,flow.iceAt);
   const strikes=createWaterContact({sun,seed,groundAt,materialAt,onIndent:tracks.onIndent,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
@@ -808,9 +818,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
   for(const item of forest.mesh.children)roles.set(item.material,'forêt distante');
-  const [nearTree,farTree,treeShade]=forest.timber.samples;
+  const [nearTree,,treeShade,stem,farTree]=forest.timber.samples;
   observe(nearTree.material,'arbres');
   observe(farTree.material,'arbres au loin');
+  observe(stem.material,'troncs');
   observe(treeShade.material,'ombre des arbres');
   observe(forest.shoots.sample.material,'rameaux');
   observe(forest.leaves.sample.material,'feuilles des arbres');
@@ -844,15 +855,21 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     canvas.addEventListener('webglcontextrestored',tracks.restore);
     canvas.addEventListener('webglcontextrestored',flow.restore);
   }
-  function resize(w,h){
+  let screen;
+  // `shown` is the size on the screen, where that is larger than what is
+  // drawn: see rebuild.js.
+  function resize(w,h,shown){
     if(!Number.isInteger(w)||!Number.isInteger(h)||Math.min(w,h)<1)throw new RangeError('Invalid viewport');
     invalidate();
-    if(canvas.width!==w||canvas.height!==h)renderer.setSize(w,h,false);
+    const W=Math.max(w,shown?.width??w),H=Math.max(h,shown?.height??h);
+    screen=W>w||H>h?{width:W,height:H}:undefined;
+    if(!screen&&shared.rebuild){shared.rebuild.dispose();shared.rebuild=undefined;}
+    if(canvas.width!==W||canvas.height!==H)renderer.setSize(W,H,false);
+    renderer.setViewport(0,0,w,h);
     camera.aspect=w/h;
     // Keep the entire planet in frame in portrait as well. Focal length
     // stays constant for the whole flight at a given viewport size.
-    camera.fov=camera.aspect>=.85 ? fov :
-      360/Math.PI*Math.atan(Math.tan(fov*Math.PI/360)*.85/camera.aspect);
+    camera.fov=fieldOfView(camera.aspect);
     size.set(w,h);
     line.resize(w,h);
     camera.updateProjectionMatrix();
@@ -958,6 +975,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // shoot program first so the two links don't land on the same tick.
     shader('arbres',nearTree);
     shader('arbres au loin',farTree);
+    shader('troncs',stem);
     shader('ombre des arbres',treeShade,null,sunMap.target);
     shader('rameaux',forest.shoots.sample);
     shader('feuilles des arbres',forest.leaves.sample);
@@ -1093,7 +1111,22 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     return pickLocation(origin,eye,ray.applyQuaternion(attitude));
   }
 
-  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
+  function draw(...args){
+    pixelShare.value=screen?size.y/screen.height:1;
+    if(!screen)return drawFrame(...args);
+    const rebuild=shared.rebuild??=createRebuild(renderer);
+    rebuild.resize(size.x,size.y,screen.width,screen.height);
+    if(rebuild.owner!==scene)rebuild.forget();
+    rebuild.owner=scene;
+    rebuild.begin(camera);
+    try{
+      const report=drawFrame(...args);
+      rebuild.end(camera);
+      report.settling=rebuild.settling;
+      return report;
+    }finally{camera.clearViewOffset();}
+  }
+  function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
     thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
@@ -1629,6 +1662,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     if(--shared.refs===0){
       shared.lead?.dispose();
       shared.impostors.dispose();
+      shared.rebuild?.dispose();
       forgetSharedGpu();
       renderer.dispose();
     }
@@ -1674,7 +1708,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     bathymetry.dispose();
     grove.dispose();
     forest.dispose();
-    sunMap.dispose();
+    sunMap.release();
     field.dispose();
     relief.map.dispose();
     rockFace.dispose();
@@ -1715,6 +1749,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     parcelView?.dispose();
     district?.dispose();
     releaseGpu();
+    sunMap.dispose();
     release();
   }};
 }

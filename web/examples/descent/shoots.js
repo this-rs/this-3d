@@ -4,11 +4,13 @@ import {sunMapGLSL} from './sun-map.js';
 import * as THREE from 'three';
 import {barkGLSL} from './bough.js';
 import {shootModels} from './foliage.js';
-import {hang,spread} from './twigs.js';
+import {hang} from './twigs.js';
 
 // One set of geometry per growth habit, never a mesh per leaf. Limit
 // the number of submitted branches independently of forest density.
-const budget=137000;
+const thicketBudget=137000;
+// A needle is two triangles, and a twig of a spruce has ten thousand.
+export const needleBudget=420000;
 const stride=16;
 // The CPU submits only shoots below the current budget cut. Leave some
 // distance for both sides of the handover before a shoot leaves the lot.
@@ -42,6 +44,10 @@ const vertexShader=plantWindGLSL+/* glsl */`
     uniform float kind;
     varying float family;
   #endif
+  #ifdef BLADE
+    attribute vec3 face;
+    varying vec3 facing;
+  #endif
   uniform vec3 light;
   uniform vec4 plantDay;
   varying vec4 part;
@@ -58,13 +64,14 @@ const vertexShader=plantWindGLSL+/* glsl */`
       weight=foot.w;
       const float unfold=1.;
     #endif
-    open=pigment.w;
     #ifdef GROWN
+      open=2.*fract(pigment.w);
       family=kind;
       const float twist=0.;
       // Only what stands on this stretch of the twig: metres from its end.
-      if(-node>axis.w||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
+      if(-node>axis.w-.002*floor(pigment.w)||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
     #else
+      open=pigment.w;
       float twist=width.w;
     #endif
     vec3 n=cross(width.xyz,axis.xyz);
@@ -75,11 +82,14 @@ const vertexShader=plantWindGLSL+/* glsl */`
       // Meet that crease as the needles recede into its filtered drawing.
       float droop=kind<.5?${hang[0]}:kind<1.5?${hang[1]}:0.;
       float depth=mix(-abs(position.x)*droop,position.z,unfold);
-      float breadth=kind<.5?${spread[0]}:kind<1.5?1.:${spread[2]};
-      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+(side*position.x+n*length(axis.xyz)*depth)*breadth;
+      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+side*position.x+n*length(axis.xyz)*depth;
     #else
       vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
       p.xz+=.12*length(axis.xyz)*position.y*position.y*gustLoad(foot.xz);
+    #endif
+    #ifdef BLADE
+      facing=width.xyz*inversesqrt(max(1e-14,dot(width.xyz,width.xyz)))*face.x*unfold
+        +axis.xyz*inversesqrt(max(1e-14,dot(axis.xyz,axis.xyz)))*face.y*unfold+n*max(.02,mix(1.,face.z,unfold));
     #endif
     #ifdef GROWN
       base=pigment.rgb;
@@ -90,6 +100,10 @@ const vertexShader=plantWindGLSL+/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
 const fragmentShader=/* glsl */`
+  #ifdef BLADE
+    uniform highp sampler2DArray leaf;
+    varying vec3 facing;
+  #endif
   #ifdef GROWN
     varying float family;
     ${sunMapGLSL}
@@ -110,9 +124,28 @@ const fragmentShader=/* glsl */`
     vec3 eye=-ray*inversesqrt(max(1.e-7,dot(ray,ray)));
     float a=weight;
     float x=part.y,t=part.z;
-    bool broad=part.x>1.;
+    bool broad=part.x>.5;
     float tissue=part.w;
-    float wax=1.;
+    float wax=1.,rib=0.;
+    #ifdef BLADE
+    if(broad){
+      // As crates/flora has solved it: where the blade ends, its veins, and
+      // how it bulges between them.
+      vec4 field=texture(leaf,vec3(.5+.5*x,t,floor(part.x-.5)));
+      a*=clamp((field.a-.5)/max(.02,fwidth(field.a))+.5,0.,1.);
+      if(a<.055)discard;
+      vec2 du=vec2(dFdx(x),dFdy(x)),dv=vec2(dFdx(t),dFdy(t)),tilt=field.xy*2.-1.;
+      float turn=du.x*dv.y-du.y*dv.x<0.?-1.:1.;
+      // The side of it that is seen, and not that of each bulge.
+      vec3 up=normalize(facing)*(dot(facing,n)*dot(n,eye)<0.?-1.:1.),across=(dx*dv.y-dy*dv.x)*turn,along=(dy*du.x-dx*du.y)*turn;
+      across*=inversesqrt(max(1e-20,dot(across,across)));along*=inversesqrt(max(1e-20,dot(along,along)));
+      n=normalize(up*sqrt(max(.04,1.-dot(tilt,tilt)))+(across*tilt.x+along*tilt.y)*(dot(facing,up)<0.?-1.:1.));
+      n=normalize(n+eye*max(0.,.04-dot(n,eye)));
+      rib=field.b;
+      tissue=max(.20,(tissue+.10*t)*(1.-.5*rib));
+      wax=1.-.6*rib;
+    }
+    #else
     if(broad){
       // Fine teeth, lateral veins and the midrib live on the bent blade.
       // Widen a subpixel vein only by its actual projected footprint.
@@ -132,13 +165,16 @@ const fragmentShader=/* glsl */`
       tangent*=inversesqrt(max(1e-20,dot(tangent,tangent)));
       n=normalize(n+tangent*(.085*sin(6.283*phase)*wax*(1.-smoothstep(.19,.62,fw))));
     }
+    #endif
     if(a<.055)discard;
     #ifdef GROWN
-      if(dot(n,eye)<0.)n=-n;
+      #ifndef BLADE
+        if(dot(n,eye)<0.)n=-n;
+      #endif
       // The same leaf as on the card, with its own place under the sun.
       vec2 spots=throughTrees(ray+cameraPosition,.22,0.);
-      vec3 seen=shown(leafShade(family,smoothstep(.40,.92,tissue),part.x<0.?1.:1.-smoothstep(.10,.18,tissue),base,n,eye,light,plantDay.w,
-        mix(.7*open,spots.x,.82*spots.y),vec2(.7*open,open),wax));
+      vec3 seen=shown(leafShade(family,smoothstep(.40,.92,tissue),part.x<0.?1.:max(.42*rib,1.-smoothstep(.10,.18,tissue)),base,n,eye,light,plantDay.w,
+        mix(.7*open,spots.x,.82*spots.y),vec2(.7*open,open),wax)*(part.x==0.?needleDepth(family,tissue,0.):1.));
       gl_FragColor=vec4(plantDay.rgb*seen,a);
       return;
     #endif
@@ -167,24 +203,29 @@ const fragmentShader=/* glsl */`
 // Score is squared distance to the shoot centre divided by its span.
 // Peripheral shoots lose priority smoothly. Fade before the budget cut so
 // crossing a boundary never drops a fully visible shoot.
-export function shootBatches(parent,sun,models=shootModels(),{grown=null}={}){
+export function shootBatches(parent,sun,models=shootModels(),{grown=null,blade=null}={}){
+  const budget=grown?needleBudget:thicketBudget;
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
     uniforms:{plantWind:{value:new THREE.Vector4()},light:{value:sun},plantDay:plantLight(sun),...grown,...(grown?{kind:{value:0}}:{})},
     defines:grown?{GROWN:1}:{},alphaToCoverage:true});
-  const buckets=models.map(({position,organ,index,node},kind)=>{
+  const buckets=models.map(({position,organ,index,node,normal},kind)=>{
     const cost=index.length/3,capacity=Math.floor(budget/cost);
     const geometry=new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(position,3));
     geometry.setAttribute('organ',new THREE.BufferAttribute(organ,4));
     if(grown)geometry.setAttribute('node',new THREE.BufferAttribute(node,1));
+    // The leaves of a beech have their picture, and look where they do.
+    const leafy=blade&&kind===1;
+    if(leafy)geometry.setAttribute('face',new THREE.BufferAttribute(normal,3,true));
     geometry.setIndex(new THREE.BufferAttribute(index,1));
     const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*capacity),stride);
     buffer.setUsage(THREE.DynamicDrawUsage);
     for(const [i,name] of ['foot','axis','width','pigment'].entries())
       geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4));
     const own=grown&&kind?material.clone():material;
-    if(own!==material)own.uniforms={...material.uniforms,kind:{value:kind}};
+    if(own!==material)own.uniforms={...material.uniforms,kind:{value:kind},...(leafy?{leaf:{value:blade}}:{})};
+    if(leafy)own.defines={...material.defines,BLADE:1};
     const mesh=new THREE.Mesh(geometry,own);
     mesh.frustumCulled=mesh.visible=false;
     geometry.instanceCount=0;
