@@ -885,6 +885,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
  "miniz_oxide 0.8.9",
+ "this-inert-generator",
 ]
 
 [[package]]

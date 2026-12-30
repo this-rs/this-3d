@@ -111,6 +111,26 @@ be decided — proven, not guessed. Each system exposes its local rules to
 the CDCL solver the way `bond.rs` does; global coherence is proven, detail
 is lazy.
 
+The descent itself (`this_inert_generator::descent`, this-rs/this#679) is
+wired for the ground of a wood, in `crates/flora/src/ground.rs`: a piece of
+land asks which stems stand and turned which way (sampled root clearance,
+space between crowns, the stand worth the most), and the foot
+of each stem that stands asks which stones, ferns, moss and sticks lie there
+(none in wood or in another, moss on what holds it). The descent reports how
+many settled parts have a proved optimum at each scale. If any are unproved,
+new decisions at that scale remain provisional and the next pass can improve
+them with more work. Otherwise each new decision keeps a receipt as in
+this-rs/this#680. It records the inputs, question, selected ranks, scores
+and result. Reuse checks the inputs and geometry again and keeps the original
+scores. The optional receipt proof records the origin of the result.
+Optimality is local to the question asked at that point in the descent.
+
+Root clearance is checked in both directions. Each chart sample is mapped
+into the other tree's bilinear distance field. The pair is rejected if the
+sample lies more than 15 mm inside both roots in world coordinates. Two thin
+roots can still intersect between samples. A receipt certifies the decision
+under this sampling rule and gives no guarantee of continuous separation.
+
 ## What makes whole worlds possible, and what blocks them today
 
 Possible, already in tree: virtual geometry and LOD for scale, a proven
@@ -119,7 +139,7 @@ of unresolved designs, a physical skin model to generalise, vegetation and
 landscape morphology as the best-defined domains.
 
 Blocking today: no shared surface/material, noise, ageing or export layer
-(people and places duplicate them); solver wired to masonry only; flora is
+(people and places duplicate them); solver wired to masonry and the ground of a wood only; flora is
 an enum and fauna absent in `main`; rules hard-coded per domain, so nothing
 composes across domains; millions of inhabitants need the agents system on
 the flow/structure foundations plus lazy scale activation — none of which

@@ -30874,6 +30874,138 @@
    "fails": [
     "rock_that_is_cut_finer_has_no_hole"
    ]
-  }
+  },
+ {
+  "id": "roots-through-roots",
+  "issue": 432,
+  "why": "Two stems whose wood would be in each other may both stand: a root goes through a root, as when the lower only gives way to the taller.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "if offer[a].0 == offer[b].0 || self.clash(offer[a], offer[b]) {",
+  "replace": "if offer[a].0 == offer[b].0 {",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "a-stone-half-in-bark",
+  "issue": 432,
+  "why": "What lies at a foot is kept out of the wood by its middle only: a stone comes up half in a root.",
+  "file": "crates/flora/src/ground.rs",
+  "find": ".all(|p| self.wood_off(near, *p) >= t.base()))",
+  "replace": ".all(|p| self.wood_off(near, *p) >= 0.0))",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "moss-on-a-stone-that-is-not-there",
+  "issue": 432,
+  "why": "A patch of moss that only a stone would hold is taken without the stone.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "q.needs.push((m as u32, under));",
+  "replace": "let _ = under;",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "a-receipt-that-forgets-its-neighbours",
+  "issue": 432,
+  "why": "A foot does not keep in its receipt what lies at the feet beside it: it is given back after they have changed.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "lying.extend(self.read_things(n));",
+  "replace": "lying.extend(self.things[n as usize].clone());",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::each_receipt"
+  ],
+  "fails": [
+   "each_receipt_names_what_its_answer_rests_on"
+  ]
+ },
+ {
+  "id": "a-stand-that-does-not-read-its-turns",
+  "issue": 432,
+  "why": "A piece of land does not keep in its receipt how many ways a stem may be turned: it is given back when that changes.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "        self.read(Key::Ways);\n",
+  "replace": "",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::roots_between"
+  ],
+  "fails": [
+   "roots_between_roots"
+  ]
+ },
+ {
+  "id": "a-fern-with-its-fronds-in-a-stem",
+  "issue": 432,
+  "why": "A fern is kept out of the wood by its clump only: its fronds arch into the stem beside it, a plant that grows in a tree.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "(t.kind != Kind::Fern || self.fronds_free(near, t))",
+  "replace": "(t.kind != Kind::Fern || true)",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ }
  ]
 }
