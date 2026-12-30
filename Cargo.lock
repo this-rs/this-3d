@@ -969,7 +969,9 @@ dependencies = [
  "glam 0.33.12",
  "jpeg-encoder",
  "serde_json",
+ "this-3d",
  "this-3d-clusters",
+ "this-3d-world",
  "this-inert-generator",
 ]
 
@@ -1001,7 +1003,7 @@ dependencies = [
 [[package]]
 name = "this-inert-generator"
 version = "0.1.0"
-source = "git+https://github.com/this-rs/this.git?rev=a7a0e5181034e0a3126ffcedf893c021c57caf5d#a7a0e5181034e0a3126ffcedf893c021c57caf5d"
+source = "git+https://github.com/this-rs/this.git?rev=46551c3c7768ef4cabefac72b1bc27a21f130500#46551c3c7768ef4cabefac72b1bc27a21f130500"
 dependencies = [
  "serde",
  "serde_json",

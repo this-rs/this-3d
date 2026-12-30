@@ -33,13 +33,29 @@ impl Dice {
     pub fn new(seed: u64) -> Self {
         Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
     }
-    /// From 0 to 1.
-    pub fn draw(&mut self) -> f32 {
+    fn bits(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((z ^ (z >> 31)) >> 40) as f32 / 16_777_216.0
+        z ^ (z >> 31)
+    }
+    /// From 0 to 1 (exclusive), with the original 24-bit precision.
+    pub fn draw(&mut self) -> f32 {
+        (self.bits() >> 40) as f32 / 16_777_216.0
+    }
+    /// An integer in [0, bound), with no floating-point comparison or modulo
+    /// bias. Multiply-high maps the full 64-bit draw; reject the short tail.
+    pub(crate) fn below(&mut self, bound: usize) -> usize {
+        assert!(bound > 0);
+        let bound = bound as u64;
+        loop {
+            let product = u128::from(self.bits()) * u128::from(bound);
+            let low = product as u64;
+            if low >= bound || low >= bound.wrapping_neg() % bound {
+                return (product >> 64) as usize;
+            }
+        }
     }
     /// From −1 to 1.
     pub fn sign(&mut self) -> f32 {
@@ -48,4 +64,12 @@ impl Dice {
     pub fn between(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.draw()
     }
+}
+
+#[test]
+fn bounded_draw_rejects_the_short_tail() {
+    // For a bound of three, the low product zero must be redrawn.
+    let mut dice = Dice(0_u64.wrapping_sub(0x9E37_79B9_7F4A_7C15));
+    assert_eq!(dice.clone().bits(), 0);
+    assert_eq!(dice.below(3), 2);
 }

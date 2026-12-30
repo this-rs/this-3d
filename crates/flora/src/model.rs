@@ -106,6 +106,37 @@ pub(crate) fn sky(sprays: &[Spray]) -> impl Fn(Vec3) -> f32 {
     }
 }
 
+/// Invariant: 0 <= wanted <= remaining. Each call consumes one candidate,
+/// and selecting consumes exactly one unit of budget. No draw when the
+/// decision is forced; at remaining == 0, wanted must be 0.
+struct SpraySelection {
+    remaining: usize,
+    wanted: usize,
+    dice: crate::Dice,
+}
+impl SpraySelection {
+    fn new(total: usize, cap: usize, seed: u64) -> Self {
+        Self {
+            remaining: total,
+            wanted: cap.min(total),
+            dice: crate::Dice::new(seed),
+        }
+    }
+
+    fn next(&mut self) -> bool {
+        if self.remaining == 0 {
+            return false;
+        }
+        let take = self.wanted != 0
+            && (self.wanted == self.remaining || self.dice.below(self.remaining) < self.wanted);
+        self.remaining -= 1;
+        if take {
+            self.wanted -= 1;
+        }
+        take
+    }
+}
+
 impl Tree {
     /// `family`: that of its twig ([`crate::twig::twig`]). `seed`: that of its roots.
     pub fn model(&self, family: usize, seed: u64, detail: &Detail) -> Model {
@@ -116,19 +147,25 @@ impl Tree {
 
         // The middle of the crown, that its leaves look away from: lit, it is one thing and not ten thousand cards.
         let core = sprays.iter().map(|s| s.centre()).sum::<Vec3>() / sprays.len().max(1) as f32;
-        let kept = (detail.sprays as f32 / sprays.len().max(1) as f32).min(1.0);
-        let grown = kept.sqrt().recip();
-        let mut dice = crate::Dice::new(seed ^ 0x5147);
-        // So many of them and no more, each as likely as any other (Knuth, algorithm S).
-        let mut wanted = detail.sprays.min(sprays.len());
-        for (i, s) in sprays.iter().enumerate() {
-            if dice.draw() * (sprays.len() - i) as f32 >= wanted as f32 {
+        let count = detail.sprays.min(sprays.len());
+        if count == 0 {
+            return out;
+        }
+        let grown = (count as f32 / sprays.len() as f32).sqrt().recip();
+        let mut chosen = SpraySelection::new(sprays.len(), count, seed ^ 0x5147);
+        // Algorithm S, without replacement. Forced decisions are integer
+        // invariants, not probabilistic endpoints rounded to f32.
+        for s in &sprays {
+            if !chosen.next() {
+                if chosen.wanted == 0 {
+                    break;
+                }
                 continue;
             }
-            wanted -= 1;
             let open = sky(s.centre());
             card(&mut out.leaves, s, family, grown, detail.folded, core, open);
         }
+        debug_assert_eq!(chosen.wanted, 0);
         out
     }
 
@@ -446,21 +483,73 @@ mod tests {
         }
     }
 
-    /// There are never more sprays than was asked for, nor fewer.
+    /// Exhaust the selector independently of meshes and floating-point sizes.
+    #[test]
+    fn selection_is_exact_and_deterministic() {
+        for total in [0usize, 1, 7, 100, 20_000] {
+            for cap in [
+                0,
+                1,
+                7,
+                10,
+                12_000,
+                total / 3,
+                total.saturating_sub(1),
+                total,
+                total + 5,
+            ] {
+                for seed in 0..12 {
+                    let trace = || {
+                        let mut selection = SpraySelection::new(total, cap, seed ^ 0x5147);
+                        (0..total).filter(|_| selection.next()).collect::<Vec<_>>()
+                    };
+                    let selected = trace();
+                    assert_eq!(selected.len(), total.min(cap), "{total}/{cap}/{seed}");
+                    assert_eq!(selected, trace());
+                }
+            }
+        }
+        // A prefix-only implementation would pass the cardinality checks.
+        let mut sample = SpraySelection::new(100, 10, 0x5147);
+        let picked: Vec<_> = (0..100).filter(|_| sample.next()).collect();
+        assert!(picked[9] > 9);
+        // Forced decisions must also hold beyond f32's integer precision.
+        let total = (1usize << 24) + 3;
+        let mut all = SpraySelection::new(total, total, 0);
+        assert!(all.next());
+        assert_eq!(all.wanted, total - 1);
+        let mut none = SpraySelection::new(total, 0, 0);
+        assert!(!none.next());
+        assert_eq!(none.wanted, 0);
+    }
+
+    /// Check the real cards, including their different per-spray topology.
     #[test]
     fn as_many_sprays_as_asked_for() {
-        let one = &stand()[12];
-        let tree = one.grown();
-        let all = tree.sprays().len();
-        for asked in [0, 1, 7, all / 3, all - 1, all, all + 5] {
-            for seed in 0..12 {
-                let detail = Detail {
-                    sprays: asked,
-                    ..DETAILS[1]
-                };
-                // A spray of a pine is two cuts of two triangles.
-                let leaves = tree.model(2, seed, &detail).leaves.index.len() / 12;
-                assert_eq!(leaves, asked.min(all), "seed {seed}");
+        for which in [0, 6, 12] {
+            let one = &stand()[which];
+            let tree = one.grown();
+            let all = tree.sprays().len();
+            for asked in [0, 1, 7, all / 3, all.saturating_sub(1), all, all + 5] {
+                for seed in 0..12 {
+                    let folded = seed % 2 == 1;
+                    // Needles have two cuts. The spruce's flank is always flat.
+                    let indices = if folded { [18, 12, 24] } else { [12, 6, 12] }[one.family];
+                    let detail = Detail {
+                        sprays: asked,
+                        folded,
+                        foot: None,
+                        ..DETAILS[1]
+                    };
+                    let leaves = tree.model(one.family, seed, &detail).leaves;
+                    assert_eq!(
+                        leaves.index.len(),
+                        indices * asked.min(all),
+                        "{which}/{seed}"
+                    );
+                    assert!(leaves.at.iter().all(|p| p.is_finite()));
+                    assert!(leaves.uv.iter().all(|p| p.is_finite()));
+                }
             }
         }
     }

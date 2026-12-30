@@ -658,15 +658,15 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
     let of = |n: &str| m.joints[joint(n)];
     let (shoulder, elbow, wrist, hips) = (of("l_uparm"), of("l_lowarm"), of("l_wrist"), of("hips"));
     // The neck is measured where its line meets the shoulders.
-    let line = -0.130;
+    let line = -0.130 + (shoulder.y + 0.222).clamp(-0.02, 0.02);
     let neck = m.level(Limb::Trunk, line)?;
     let wide = neck
         .at
         .iter()
         .map(|q| q.x)
         .fold(0.0f32, f32::max)
-        .min(0.068)
-        + 0.020;
+        .min(0.076)
+        + 0.019;
     let out = shoulder.x + 0.016 + 0.08 * (cut.ease - 0.10).max(0.0);
     // (Shoulders slope, more than they seem to when the arms are held out: a tailor cuts for arms that hang.)
     let drop = 0.040 * ((line - hips.y) / 0.52).clamp(0.85, 1.2);
@@ -691,7 +691,8 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
         (hip.max(chest * 0.92) + cut.ease * 0.7) * 0.25,
     );
     let y = |v: f32| line + v;
-    let front = 0.046 + 0.30 * wide;
+    // (A crew neck: nine or ten centimetres deep in front, on the notch of the breastbone.)
+    let front = 0.058 + 0.34 * wide;
     let body = |low: f32| -> Vec<Vec<Vec2>> {
         let p = |x: f32, y: f32| Vec2::new(x, y);
         let hole = bend(
@@ -762,7 +763,9 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
             + r.at.iter().map(|q| q.y).fold(f32::MIN, f32::max))
             * 0.5;
         let c = Vec2::new(c.x.abs(), c.y)
-            + (Vec2::new(c.x.abs(), c.y) - Vec2::new(0.0, mid)).normalize_or(Vec2::Y) * 0.012;
+            + (Vec2::new(c.x.abs(), c.y) - Vec2::new(0.0, mid)).normalize_or(Vec2::Y)
+                // (Low, it goes over the trousers, and what is put on under them stays there.)
+                * (0.012 + 0.030 * lisse(under, 0.5 * (under + hem), at));
         if q.y <= under {
             return Vec3::new(c.x * q.x.signum(), y(q.y), c.y);
         }
@@ -900,7 +903,7 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
         b.sew(&x, &y);
         b.free.push(e[0].clone());
     }
-    // The band: a tenth shorter than what it is sewn to, it draws the neck in.
+    // The band: a seventh shorter than what it is sewn to, it draws the neck in, and its upper edge, that goes around less, does not wave.
     let all: Vec<u32> = f[4]
         .iter()
         .copied()
@@ -914,7 +917,7 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
                 .sum::<f32>()
         })
         .sum();
-    let (l, tall, n) = (around * 0.94, 0.019, all.len() - 1);
+    let (l, tall, n) = (around * 0.86, 0.019, all.len() - 1);
     let band = piece(&[
         even(&[Vec2::ZERO, Vec2::new(l, 0.0)], n),
         even(&[Vec2::new(l, 0.0), Vec2::new(l, tall)], 2),
@@ -1281,13 +1284,7 @@ fn lived(t: f32, legs: f32) -> Vec<(usize, Quat)> {
 }
 
 /// Puts a garment on: it is drawn to the body, falls on it, and the arms come down in it. `under`: what is worn below it.
-pub fn wear(
-    mut g: Garment,
-    s: &Stand,
-    head: (&[Vec3], &[[u32; 3]]),
-    shoes: &Shoes,
-    under: &[&Garment],
-) -> Garment {
+pub fn wear(mut g: Garment, s: &Stand, shoes: &Shoes, under: &[&Garment]) -> Garment {
     let ground = shoes.solid.0.iter().map(|p| p.y).fold(s.ground, f32::min);
     // (What hangs from the shoulders is not sat in.)
     let legs = if g.name == "top" { 0.2 } else { 1.0 };
@@ -1309,8 +1306,37 @@ pub fn wear(
             })
         })
         .collect();
+    let hands = ["l_", "r_"].map(|side| {
+        let of = |j: usize| {
+            let n = JOINTS[j].0;
+            n.starts_with(side)
+                && ["wrist", "thumb", "index", "middle", "ring", "pinky"]
+                    .iter()
+                    .any(|h| n[2..].starts_with(h))
+        };
+        let mine: Vec<usize> = (0..s.places.len())
+            .filter(|i| {
+                s.follows[*i]
+                    .iter()
+                    .filter(|(j, _)| of(*j))
+                    .map(|(_, m)| m)
+                    .sum::<f32>()
+                    > 0.4
+            })
+            .collect();
+        (joint(&format!("{side}wrist")), mine)
+    });
+    // (Not the skin of the head: the neck of the body goes on under it, whole, where that one is cut and would leave a side of the neck open.)
     let field = |t: f32, bent: f32, near: (Vec3, Vec3)| {
-        let body = s.moved(t, &lived(bent, legs));
+        let mut body = s.moved(t, &lived(bent, legs));
+        // (Hands are held out of the way of what is put on: a finger would catch a hem and carry it off. What is left of each is a stump.)
+        let to = s.moves(t, &lived(bent, legs));
+        for (j, mine) in &hands {
+            let wrist = to[*j].turn * s.joints[*j] + to[*j].at;
+            for i in mine {
+                body[*i] = wrist + (body[*i] - wrist).clamp_length_max(0.045);
+            }
+        }
         let low = body.iter().fold(Vec3::MAX, |a, b| a.min(*b)) - 0.05;
         let high = body
             .iter()
@@ -1336,7 +1362,7 @@ pub fn wear(
             .collect();
         let low = low.min(shod.iter().fold(Vec3::MAX, |a, b| a.min(*b)) - 0.02);
         let mut all: Vec<(&[Vec3], &[[u32; 3]])> =
-            vec![(&body, &s.triangles), head, (&shod, &shoes.solid.1)];
+            vec![(&body, &s.triangles), (&shod, &shoes.solid.1)];
         all.extend(more.iter().map(|(p, t)| (&p[..], &t[..])));
         Field::new(&all, 0.009, 0.05, low.max(near.0), high.min(near.1)).above(if bent == 0.0 {
             ground
