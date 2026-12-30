@@ -309,7 +309,20 @@ pub fn quarry(stone: usize, face: Face, seed: u32, side: usize, metres: f32) -> 
             };
             *h = match face {
                 Face::Broken => {
-                    hole + 0.02 * of(&bumps, i, j, 0) - 0.009 * shell(0.35) + 2.0 * grit
+                    // Broken rock keeps going below the mesh: dissolution
+                    // cups with sharp crests, a crack network water has
+                    // widened, grains standing out of their matrix. At the
+                    // old strength the picture was a marbling on a smooth
+                    // wall, however fine its texels.
+                    let (_, crack_edge) = grain_at(place(i, j), 24, seed ^ 0x33);
+                    let crack = (-crack_edge / 0.05).exp();
+                    let cup = of(&bumps, i, j, 9).abs().sqrt();
+                    hole + 0.034 * of(&bumps, i, j, 0)
+                        + 0.012 * of(&bumps, i * 3, j * 3, 10)
+                        + 0.01 * cup
+                        - 0.006 * crack
+                        - 0.009 * shell(0.35)
+                        + 3.0 * grit
                 }
                 Face::Dressed => {
                     // Strokes lie side by side in bands, each band with its own slant; the hand is never twice the same.

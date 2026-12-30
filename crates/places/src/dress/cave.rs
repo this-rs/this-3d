@@ -5,6 +5,8 @@
 //! What stands where one walks is in the rock (its columns, its slope); all the rest is at the foot of the
 //! walls, above heads, or low enough to be stepped over.
 
+mod speleothem;
+
 use super::{
     Beam, Dressing, Green, Kind, Lamp, Levels, Matter, Part, Plant, Seen, Spot, Surface, Water,
 };
@@ -14,6 +16,7 @@ use crate::everywhere;
 use crate::noise::{Dice, hash, unit, value3};
 use crate::shapes::{Mesh, STRIDE, icosphere, tube};
 use glam::Vec3;
+use speleothem::{Drip, grow_all};
 use std::f32::consts::TAU;
 
 /// The side of the pieces of rock.
@@ -68,46 +71,6 @@ const TINTS: [Tints; 4] = [
     },
 ];
 
-/// A hanging dripstone (its tip below, its foot at y = 0): rolls, a tip a little askew.
-fn dripstone(seed: u32) -> Mesh {
-    let mut a = Dice::new(u64::from(seed) * 71 + 5);
-    let (dx, dz, ph) = (a.sign() * 0.07, a.sign() * 0.07, a.between(0.0, TAU));
-    // (Rings enough for the growth rolls to be geometry, sides enough for
-    // the flutes: at twelve rings and nine sides a dripstone was a smooth
-    // cone, the one shape in the cave with no fractal in it.)
-    let line: Vec<(Vec3, f32)> = (0..=40)
-        .map(|k| {
-            let t = k as f32 / 40.0;
-            let r = 0.2 * (1.0 - t).powf(1.35)
-                + 0.012
-                + 0.014 * (1.0 - t) * (t * 61.0 + ph).sin()
-                + 0.006 * (1.0 - t) * (t * 149.0 + ph * 2.0).sin();
-            (
-                Vec3::new(dx * t * t, 0.08 - 1.08 * t, dz * t * t),
-                if k == 40 {
-                    0.003
-                } else {
-                    r * if k == 0 { 1.7 } else { 1.0 }
-                },
-            )
-        })
-        .collect();
-    let mut m = Mesh::default();
-    tube(&mut m, &line, 20, &|t, j| {
-        0.72 + 0.3 * t + 0.1 * ((j * 7 % 5) as f32 / 4.0 - 0.5)
-    });
-    // Flutes at two sizes: the water has not run as much everywhere.
-    for i in 0..m.count() {
-        let p = m.place(i);
-        let b = 1.0
-            + 0.42 * (value3([p.x * 9.0, p.y * 2.2, p.z * 9.0], seed) - 0.5)
-            + 0.22 * (value3([p.x * 23.0, p.y * 5.0, p.z * 23.0], seed ^ 0x51) - 0.5);
-        m.vertices[i as usize * STRIDE] = p.x * b;
-        m.vertices[i as usize * STRIDE + 2] = p.z * b;
-    }
-    m.smooth((0, 0));
-    m
-}
 /// A fallen block: plain faces, cut by a few planes.
 pub(crate) fn block(seed: u32, level: u32) -> Mesh {
     let mut a = Dice::new(u64::from(seed) * 313 + 11);
@@ -135,7 +98,7 @@ pub(crate) fn block(seed: u32, level: u32) -> Mesh {
         m.vertex(
             *v * r * Vec3::new(1.0, 0.78, 0.92),
             *v,
-            Vec3::splat(0.8 + 0.25 * v.y + 0.2 * (value3((*v * 2.0).to_array(), seed ^ 9) - 0.5)),
+            Vec3::splat(0.38 + 0.14 * v.y + 0.16 * (value3((*v * 2.0).to_array(), seed ^ 9) - 0.5)),
             0.0,
         );
     }
@@ -378,6 +341,20 @@ fn clothe(r: &Rock, shell: &Shell, keep: impl Fn(&[Vec3; 3]) -> bool) -> Mesh {
                         * Vec3::from(TINTS[r.cave.rock].floor),
                     floor,
                 );
+                // Water has run here: dark wet streaks down the wall, and
+                // where it carried calcite, pale flowstone over the rock.
+                let streak = value3([p.x * 2.6, p.y * 0.22, p.z * 2.6], g ^ 0x61);
+                let wet =
+                    ((streak - 0.58) * 3.2).clamp(0.0, 1.0) * (1.0 - n.y.abs()).clamp(0.0, 1.0);
+                c *= 1.0 - 0.2 * wet;
+                let flow = ((value3([p.x * 0.55 + 31.0, p.y * 0.3, p.z * 0.55], g ^ 0x62) - 0.62)
+                    * 3.4)
+                    .clamp(0.0, 1.0)
+                    * (1.0 - floor);
+                c = c.lerp(Vec3::new(0.98, 0.9, 0.74), 0.35 * flow);
+                // Thin beds tell in the tint as well as in the ledge.
+                let thin = 0.5 + 0.5 * (p.y * 16.0 + 3.0 * at(0.4, 63)).sin();
+                c *= 0.94 + 0.1 * thin;
                 rank[i] = m.vertex(p, n, c, floor);
             }
             m.indices.push(rank[i]);
@@ -584,13 +561,13 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
     // had nothing between half a metre and the texel, and read as wax.
     // The clusters' level of detail is what makes this affordable to draw.)
     let mesh = if open as f32 * g.cell * g.cell < 3000.0 {
-        0.15
+        0.13
     } else {
-        0.19
+        0.16
     };
     let cut = (CUT / mesh).round() * mesh;
     let facing = Matter {
-        roughness: tints.gloss,
+        roughness: tints.gloss * 0.9,
         second: Some(tints.second),
         tighter: if tints.second == Surface::Gravel {
             4.4
@@ -598,7 +575,7 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             2.6
         },
         ..Matter::plain(tints.rock[0], tints.rock[1])
-            .of(Surface::Rock, 3.6)
+            .of(Surface::Rock, 1.7)
             // (Its rocks are in another order than the stones of a hall, and ice is none.)
             .from([1, 3, 2, 4][g.rock])
     };
@@ -686,8 +663,7 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
     });
     // ——— What hangs from the vault ———
     let mut a = Dice::new(u64::from(g.seed) * 6151 + 17);
-    let mut hung: [Vec<Spot>; 4] = Default::default();
-    let mut upright: [Vec<Spot>; 4] = Default::default();
+    let mut drips: Vec<Drip> = Vec::new();
     let mut blocks: [Vec<Spot>; 5] = Default::default();
     let mut stones: [Vec<Spot>; 3] = Default::default();
     // (A built doorway stays clear, on one side as on the other.)
@@ -723,11 +699,25 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
                 Some(Ground::Pit(_))
             );
             let q = [c0[0] + i as f32 * g.cell, c0[1] + j as f32 * g.cell];
-            // In clusters: many where the water seeps, none elsewhere.
             let seeps = value3([q[0] * 0.11 + 9.0, 0.5, q[1] * 0.11 + 9.0], g.seed ^ 91);
-            for _ in 0..((seeps - 0.3) * 1.5 * g.cell * g.cell).max(0.0) as u32 {
-                let (x, z) = (q[0] + a.draw() * g.cell, q[1] + a.draw() * g.cell);
-                let (v, t, e) = ((a.draw() * 4.0) as usize % 4, a.draw(), a.draw());
+            // Water comes through fissures, in clusters where it seeps:
+            // the place is chosen on a fracture line, not uniformly, or the
+            // ceiling is sown like a field.
+            for _ in 0..((seeps - 0.24) * 2.1 * g.cell * g.cell).max(0.0) as u32 {
+                let (mut x, mut z, mut best) = (0.0, 0.0, -1.0f32);
+                for _ in 0..7 {
+                    let (cx, cz) = (q[0] + a.draw() * g.cell, q[1] + a.draw() * g.cell);
+                    let fissure = 1.0
+                        - (2.0 * value3([cx * 0.34 + 7.0, 0.5, cz * 0.34 - 3.0], g.seed ^ 0x71)
+                            - 1.0)
+                            .abs();
+                    let score =
+                        fissure * fissure + 0.5 * value3([cx * 0.9, 0.5, cz * 0.9], g.seed ^ 0x72);
+                    if score > best {
+                        (x, z, best) = (cx, cz, score);
+                    }
+                }
+                let (t, e) = (a.draw(), a.draw());
                 if r.wide(x, z) < 0.3
                     || r.shaft
                         .is_some_and(|p| (p[0] - x).hypot(p[1] - z) < SHAFT.0 + 0.8)
@@ -742,19 +732,29 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
                 let Some((p, n)) = hit(&r, Vec3::new(x, foot + 1.6, z), Vec3::Y, 20.0) else {
                     continue;
                 };
-                if n.y > -0.55 {
+                if n.y > -0.42 {
                     continue;
                 }
-                let long = ((p.y - foot - 2.35).max(0.0) * (0.12 + 0.75 * t * t * t)).min(2.6);
-                if long < 0.12 {
+                let room = (p.y - foot - 2.2).clamp(0.0, 3.2);
+                if room < 0.1 {
                     continue;
                 }
-                let bulk = (0.35 + 0.65 * long.sqrt()) * (0.7 + 0.6 * e);
-                hung[v].push(Spot {
-                    p: p + Vec3::Y * 0.05,
-                    turn: e * TAU,
-                    scale: Vec3::new(bulk, long, bulk),
-                    tone: t,
+                drips.push(Drip {
+                    root: p,
+                    normal: n,
+                    // Nothing rises out of the lake or the pit: the drop
+                    // falls into water, its other half is not built.
+                    floor: if r.water(x, z).is_some() || pit {
+                        -1.0e4
+                    } else {
+                        foot
+                    },
+                    room,
+                    flow: (seeps * 0.7 + 0.5 * t).clamp(0.0, 1.0),
+                    age: e,
+                    seed: g.seed
+                        ^ ((x * 131.0) as i32 as u32).wrapping_mul(2654435761)
+                        ^ ((z * 197.0) as i32 as u32),
                 });
             }
             for _ in 0..(4.5 * g.cell * g.cell) as u32 {
@@ -790,16 +790,8 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
                         scale: Vec3::new(k, k * (0.7 + 0.5 * t), k),
                         tone: t * 16.0,
                     });
-                } else if d < 0.42 && t < 0.06 + 0.07 * seeps {
-                    let k = 0.16 + 0.85 * e * e;
-                    upright[v % 4].push(Spot {
-                        p: Vec3::new(x, y - 0.02, z),
-                        turn: e * 40.0,
-                        scale: Vec3::new(0.25 + 0.75 * k, k, 0.25 + 0.75 * k),
-                        tone: e,
-                    });
                 } else if t > 0.2 + 0.62 * (d / 1.6).min(1.0) {
-                    let k = 0.016 + 0.1 * e * e * e * e;
+                    let k = 0.015 + 0.09 * e * e * e;
                     stones[v % 3].push(Spot {
                         p: Vec3::new(x, y + 0.3 * k, z),
                         turn: e * 40.0,
@@ -815,18 +807,60 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
         metres: 1.6,
         ..facing
     };
-    h.seen(under, |h| {
-        for (v, l) in hung.iter().enumerate() {
-            h.sow(
-                vec![Part {
-                    mesh: dripstone(v as u32),
-                    matter: bare,
-                }],
-                l,
-                true,
-                70.0,
-            );
+    // A dominant drip captures its fissure: straws cluster around it along
+    // the line the water follows, each rooted where it meets the rock.
+    let parents = drips.clone();
+    for d in &parents {
+        let mut b = Dice::new(u64::from(d.seed) * 97 + 3);
+        let along = Vec3::new(b.sign(), 0.0, b.sign()).normalize_or(Vec3::X);
+        for k in 0..(b.between(0.0, 5.0) as usize) {
+            let off = along * b.sign() * (0.12 + 0.16 * k as f32)
+                + Vec3::new(b.sign(), 0.0, b.sign()) * 0.09;
+            let (x, z) = (d.root.x + off.x, d.root.z + off.z);
+            if r.wide(x, z) < 0.25 {
+                continue;
+            }
+            let Some((p, n)) = hit(&r, Vec3::new(x, d.root.y - 2.4, z), Vec3::Y, 6.0) else {
+                continue;
+            };
+            if n.y > -0.42 || (p.y - d.root.y).abs() > 1.2 {
+                continue;
+            }
+            drips.push(Drip {
+                root: p,
+                normal: n,
+                floor: d.floor,
+                room: if d.floor < -100.0 {
+                    0.9
+                } else {
+                    (p.y - d.floor - 2.2).clamp(0.05, 1.6)
+                },
+                flow: d.flow * b.between(0.15, 0.55),
+                age: d.age * b.between(0.2, 0.8),
+                seed: d.seed ^ (0x5A17 + k as u32 * 7919),
+            });
         }
+    }
+    // Calcite is wet, banded and a little translucent where it is thin;
+    // ice is the same growth with another matter. Neither is bare rock.
+    let grown_matter = if g.rock == 3 {
+        Matter {
+            roughness: 0.16,
+            varnish: 1.0,
+            ..Matter::plain([0.62, 0.78, 0.9], [0.8, 0.9, 0.97])
+        }
+    } else {
+        Matter {
+            roughness: 0.38,
+            varnish: 0.85,
+            ..Matter::plain([0.66, 0.58, 0.44], [0.5, 0.43, 0.34])
+                .of(Surface::Rock, 0.5)
+                .from(1)
+        }
+    };
+    let grown = grow_all(&drips, g.rock == 3);
+    h.seen(under, |h| {
+        h.once(grown.mesh, grown_matter, true);
     });
     h.seen(Seen::FromAbove(threshold), |h| {
         for m in caps {
@@ -840,28 +874,6 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             );
         }
     });
-    for (v, l) in upright.iter().enumerate() {
-        // (A stalagmite is a stalactite upside down: its faces too.)
-        let mut m = dripstone(20 + v as u32);
-        // Stocky, and its foot in the ground.
-        for s in m.vertices.as_chunks_mut::<STRIDE>().0 {
-            let y = -s[1];
-            let k = 1.0 - 0.28 * (1.0 - y).clamp(0.0, 1.0).powi(6);
-            (s[0], s[1], s[2], s[4]) = (s[0] * k, y - 0.06, s[2] * k, -s[4]);
-        }
-        for t in m.indices.as_chunks_mut::<3>().0 {
-            t.swap(1, 2);
-        }
-        h.sow(
-            vec![Part {
-                mesh: m,
-                matter: bare,
-            }],
-            l,
-            true,
-            70.0,
-        );
-    }
     for (v, l) in blocks.iter().enumerate() {
         h.sow(
             vec![Part {
@@ -1341,9 +1353,10 @@ mod tests {
             let h = dress(std::slice::from_ref(&g), &[kept_clear]);
             let n = h.triangles();
             // (Source triangles, of which the clusters draw a level-of-detail
-            // fraction: the bound rose when the rock's mesh went from 0.24
-            // to 0.15, so its smallest octave is carried by geometry.)
-            assert!((25_000..1_600_000).contains(&n), "{light}: {n} triangles");
+            // fraction — measured 168,788 drawn of 4.7M source on cave.json:
+            // the bound rose with the rock's mesh at 0.13 and with every
+            // speleothem grown singular instead of four cones instanced.)
+            assert!((25_000..4_200_000).contains(&n), "{light}: {n} triangles");
             assert_eq!(h.lamps.is_empty(), light == "none");
             assert!(h.lamps.len() <= FIRES && h.beams.len() == 1 && !h.greens.is_empty());
             assert!(

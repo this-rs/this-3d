@@ -251,7 +251,10 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                     .unzip()
             });
             let sheets = if raw {
-                vec![cover(&part.mesh, QUARRY.0)]
+                // (The matter says over how many metres its picture is
+                // spread: a wall and a dripstone do not show the quarry at
+                // the same size, or the small thing is marbled smooth.)
+                vec![cover(&part.mesh, m.metres)]
             } else {
                 cut(&part.mesh, &pictures[0], &pictures[1]).to_vec()
             };
@@ -287,7 +290,7 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                 materials.push(json!({
                     "pbrMetallicRoughness": {"baseColorTexture": {"index": first}, "metallicRoughnessTexture": {"index": first + 2}, "metallicFactor": 0.0},
                     "normalTexture": {"index": first + 1}, "occlusionTexture": {"index": first + 2},
-                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": QUARRY.0, "alpha": "roughness"},
+                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": if raw { m.metres } else { QUARRY.0 }, "alpha": "roughness"},
                 }));
             }
             meshes.push(json!({"primitives": primitives}));

@@ -911,16 +911,30 @@ impl Rock {
         );
         // (Fractures again, a size down: blocks within blocks.)
         let (finer, fine_crack) = breaks(q0 * Vec3::new(2.6, 3.4, 2.6), g ^ 0x2D);
+        // Beds do not melt into one another: each keeps a ledge where the
+        // softer layer under it was taken away, a step of a few centimetres
+        // that runs, wavers and breaks off. Without the step the strata are
+        // only a tint on a smooth wall.
+        let layer = q.y * 2.6
+            + 0.9 * noise(q * Vec3::new(0.16, 0.0, 0.16), g ^ 0x30)
+            + 0.25 * noise(q * Vec3::new(0.7, 0.0, 0.7), g ^ 0x31);
+        let bed = layer - layer.floor();
+        let ledge = 0.045 * smoothstep(0.62, 0.86, bed) + 0.03 * (1.0 - smoothstep(0.0, 0.16, bed));
+        // A fracture is a groove, not a change of tint: water has widened
+        // the crack itself, at two sizes.
+        let groove = 0.035 * (-crack / 0.045).exp() + 0.02 * (-fine_crack / 0.03).exp();
         v + high
             * (0.16 * (0.5 + face * (0.35 + 0.65 * smoothstep(0.0, 0.15, crack)))
                 + 0.06 * (0.5 + small)
                 + 0.035 * (0.5 + finer * (0.35 + 0.65 * smoothstep(0.0, 0.12, fine_crack)))
-                + 0.012 * (1.0 - smoothstep(0.0, 0.3, crack))
+                + groove
+                + ledge
                 // (Every size at once, down to what the mesh can carry, and the
-                // cups dissolution leaves: this is the part that was missing,
-                // and the walls read as wax without it.)
-                + 0.24 * cascade(q, g ^ 0x2E, mesh)
-                + 0.1 * cups(q, g ^ 0x2F)
+                // cups dissolution leaves, at two sizes: this is the part that
+                // was missing, and the walls read as wax without it.)
+                + 0.3 * cascade(q, g ^ 0x2E, mesh)
+                + 0.12 * cups(q, g ^ 0x2F)
+                + 0.05 * cups(q * 2.7, g ^ 0x32)
                 + 0.03 * (1.0 + noise(q * 2.1, g ^ 0x22)))
             + 0.012 * (1.0 + noise(q * 1.3, g ^ 0x23))
     }
