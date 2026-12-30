@@ -1,0 +1,744 @@
+// The atlas also contains a painted nail. Reconstruct the plate against
+// the actual distal pad of each export, including the reduced street mesh.
+import {BufferAttribute,BufferGeometry,Color,DynamicDrawUsage,Mesh,
+  Matrix4,Vector3} from 'three';
+import {plateMaterial} from './people-keratin.js';
+const v=(x=0,y=0,z=0)=>new Vector3(x,y,z);
+const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
+const names=['Thumb','Index','Middle','Ring','Pinky'];
+const dot=(p,a)=>p.dot(a);
+const NX=12,NY=14;
+
+const mix=(a,b,t)=>a+(b-a)*t;
+const fraction=x=>Number.isFinite(x)?clamp(x,0,1):0;
+const rimCount=8,wallCount=4,arcSteps=3;
+const lipWidth=[-.00034,-.00019,-.000074,.000039,.000204,.000436,.000803,.00123];
+
+// Keep the two hands related, with smaller differences between homologous
+// digits. The fallback uses the actual exported phalanx dimensions.
+function morphology(profile,digit,side,radius,end){
+  const age=fraction(((profile.age??35)-24)/64);
+  const seed=profile.seed??(Math.round(radius*1e5)+65537*Math.round(end*1e5));
+  function noise(key){
+    let h=Math.imul(seed^key,0x9e3779b1);
+    h=Math.imul(h^h>>>16,0x85ebca6b);
+    h=Math.imul(h^h>>>13,0xc2b2ae35);
+    return ((h^h>>>16)>>>0)/2147483648-1;
+  }
+  const trait=k=>.49*noise(k)+.34*noise(k+41*(digit+1))+.17*noise(k+41*(digit+(side==='Left'?6:11)));
+  const fat=clamp(((profile.fatMm??10)-10)/30,-.3,1);
+  const width=radius*[.714,.695,.709,.689,.65][digit]*(1+.079*trait(1)-.047*fat);
+  const length=end*[.55,.536,.542,.527,.475][digit]*(1+.106*trait(2));
+  const tilt=.062*trait(3);
+  const tip=end-radius*([.304,.364,.35,.36,.38][digit]+.042*trait(4));
+  const depth=clamp(.0004*(1+.11*age+.19*trait(5))*(radius/.007)**.38,.0003,.00058);
+  const moon=clamp([.192,.134,.103,.08,.048][digit]+.07*trait(6)-.04*age,.016,.25);
+  const edge=clamp(.061+.061*trait(7)+.023*trait(23)+.21*(tip/end-.89),.016,.138);
+  const hue=clamp(.55*(profile.skin??.44)+.2+.18*trait(8),0,1);
+  const phase=3.14*(1+noise(17+digit+(side==='Left'?0:5)));
+  const roughness=clamp(.282+.1*age+.067*trait(9),.242,.47);
+  const taper=clamp([.53,.443,.47,.42,.49][digit]+.093*trait(10),.36,.63);
+  const arch=.956-taper+.022*trait(11);
+  const fold=clamp(.97+.19*trait(12)+.07*fat,.8,1.22);
+  const sensitivity=clamp(1+.12*trait(13)+.05*((profile.muscle??1)-1)-.13*fat,.76,1.21);
+  // Hydration controls scattering and specular width together. Fluting
+  // is correlated between hands but grows independently on each plate.
+  // These are bounded rendering priors, inferred from the source profile.
+  const hydration=clamp(.57+.32*trait(14)+.13*trait(18)-.21*age,.09,.94);
+  const perfused=clamp(.82+.31*trait(15)+.37*((profile.blood??1)-1)-.13*age,.35,1.22);
+  const fluting=clamp(.62+.62*trait(16)+.54*age,.22,1.64);
+  const fan=clamp(.08+.21*trait(19),-.15,.31);
+  const rake=.036*trait(20);
+  return {hydration,perfused,fluting,fan,rake,age,width,length,tilt,tip,depth,moon,edge,hue,phase,roughness,taper,arch,fold,sensitivity};
+}
+
+// Intersect the actual phalanx with successive transverse planes. A wide
+// strip across the dorsal shell determines the roll of the broad, flatter
+// thumb. The other fingers keep a stronger prior on the hand's dorsal axis.
+function sections(tri,end,thumb){
+  const rings=[];
+  for(const t of [.29,.42,.55,.68,.78]){
+    const y=end*t,points=[];
+    for(const {A,B,C} of tri)for(const [a,b] of [[A,B],[B,C],[C,A]]){
+      if((a.y<y)===(b.y<y))continue;
+      points.push(a.clone().lerp(b,(y-a.y)/(b.y-a.y)));
+    }
+    if(points.length>=6)rings.push({t,points});
+  }
+  if(rings.length<3)return;
+  let best;
+  const max=thumb?17:9;
+  for(let i=-max;i<=max;i++){
+    const angle=i*Math.PI/90,c=Math.cos(angle),s=Math.sin(angle);
+    const slices=[];
+    let cost=angle*angle*(thumb?.012:.12);
+    for(const {t,points} of rings){
+      let left=Infinity,right=-Infinity;
+      for(const p of points){
+        const x=p.x*c-p.z*s;
+        left=Math.min(left,x);
+        right=Math.max(right,x);
+      }
+      const center=.5*(left+right),radius=.5*(right-left);
+      // Support in two oblique directions resists sparse tessellation near
+      // the crown. Compare signed heights on either side of the centre.
+      let a=-Infinity,b=-Infinity;
+      for(const p of points){
+        const x=p.x*c-p.z*s-center,z=p.z*c+p.x*s;
+        a=Math.max(a,z+.68*x);
+        b=Math.max(b,z-.68*x);
+      }
+      cost+=((a-b)/radius)**2/rings.length;
+      slices.push({t,center,radius});
+    }
+    if(!best||cost<best.cost)best={cost,slices,c,s};
+  }
+  const {slices}=best;
+  let t=0,x=0;
+  for(const a of slices){t+=a.t;x+=a.center;}
+  t/=slices.length;x/=slices.length;
+  let num=0,den=0;
+  for(const a of slices){num+=(a.t-t)*(a.center-x);den+=(a.t-t)**2;}
+  const radius=(slices[0].radius+2*slices[1].radius+slices[2].radius)/4;
+  if(radius<.003||radius>.02)return;
+  const slope=clamp(num/den,-.21*radius,.21*radius);
+  return {...best,radius,centerAt:y=>x+slope*(y/end-t)};
+}
+
+function fingertip(body,side,digit,mask,profile){
+  const {skeleton:s,geometry:{index,attributes:{position:p,skinIndex:j,uv}}}=body;
+  const name=side+'Hand'+names[digit];
+  const id=s.bones.findIndex(b=>b.name===name+'3');
+  if(id<2||!uv||!index)return;
+  const at=i=>v().setFromMatrixPosition(s.boneInverses[i].clone().invert());
+  const joint=at(id),forward=joint.clone().sub(at(id-1)).normalize();
+  const ids=[],points=new Map();
+  let end=0;
+  for(let i=0;i<p.count;i++){
+    const bone=j.getX(i);
+    if(bone!==id&&bone!==id-1)continue;
+    const q=v().fromBufferAttribute(p,i).sub(joint);
+    points.set(i,q);
+    if(bone===id){ids.push(i);end=Math.max(end,dot(q,forward));}
+  }
+  if(ids.length<12||end<.009)return;
+  const axis=v();
+  for(const i of ids)if(dot(points.get(i),forward)>end*.84)axis.add(points.get(i));
+  axis.normalize();
+  const sign=side==='Left'?1:-1;
+  const up=digit===0?v(.09*sign,0,.99):v(sign,0,(digit-2)*.049);
+  up.addScaledVector(axis,-up.dot(axis)).normalize();
+  const lateral=v().crossVectors(axis,up);
+  const local=new Map();
+  let donor,score=Infinity;
+  end=0;
+  for(const [i,p] of points){
+    const q=v(dot(p,lateral),dot(p,axis),dot(p,up));
+    local.set(i,q);
+    end=Math.max(end,q.y);
+    // A pigment sample from the same phalanx just behind the cuticle.
+    const d=Math.hypot(q.x,q.y+.005,Math.min(q.z-.005,0));
+    if(d<score){score=d;donor=i;}
+  }
+  const tri=[];
+  for(let i=0;i<index.count;i+=3){
+    const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
+    const A=local.get(a),B=local.get(b),C=local.get(c);
+    if(!A||!B||!C)continue;
+    const det=(B.x-A.x)*(C.y-A.y)-(C.x-A.x)*(B.y-A.y);
+    if(Math.abs(det)>1e-12)tri.push({a,b,c,A,B,C,det});
+  }
+  const section=sections(tri,end,digit===0);
+  if(!section)return;
+  const {c,s:roll,radius,centerAt}=section;
+  const rest=lateral.clone();
+  lateral.multiplyScalar(c).addScaledVector(up,-roll);
+  up.multiplyScalar(c).addScaledVector(rest,roll);
+  for(const q of local.values())q.set(q.x*c-q.z*roll,q.y,q.z*c+q.x*roll);
+  for(const f of tri){
+    const {A,B,C}=f;
+    f.det=(B.x-A.x)*(C.y-A.y)-(C.x-A.x)*(B.y-A.y);
+  }
+  const traits=morphology(profile,digit,side,radius,end);
+  let {width,tip}=traits;
+  const {length}=traits;
+  // Shoot along the local dorsal normal. Choosing the highest hit keeps
+  // the plate on the dorsal shell even near the arched sides of the nail.
+  function sample(x,y){
+    let best;
+    for(const {a,b,c,A,B,C,det} of tri){
+      if(Math.abs(det)<1e-12)continue;
+      const u=((x-A.x)*(C.y-A.y)-(y-A.y)*(C.x-A.x))/det;
+      const w=((B.x-A.x)*(y-A.y)-(B.y-A.y)*(x-A.x))/det;
+      if(u<-.00001||w<-.00001||u+w>1.00001)continue;
+      const z=A.z*(1-u-w)+B.z*u+C.z*w;
+      if(!best||z>best.z)best={a,b,c,u,w,z};
+    }
+    return best;
+  }
+  const grid=[];
+  // A coarser simplification may have shortened one of the lateral edges.
+  // Refit the entire patch symmetrically rather than clipping one sample.
+  for(let pass=0;pass<6;pass++){
+    grid.length=0;
+    rows: for(let row=0;row<=NY;row++){
+      const t=row/NY;
+      for(let col=0;col<=NX;col++){
+        const r=2*col/NX-1;
+        // Map the rectangular lattice to a rounded plate. The variable
+        // root and free-edge curvatures keep a positive area at the corners.
+        const b=2*t-1;
+        // Keep the proximal corners round, but flatten the free edge.
+        // On thumbs and index fingers the side walls run farther out.
+        const wall=b<0?1:[.62,.65,.71,.76,.82][digit];
+        const taper=traits.taper*wall;
+        const curve=b<0?traits.arch:traits.arch*(digit===0?.65:.74);
+        // Share the remaining curvature between the two distal edges.
+        // Quartic roll-off rounds their junction without shortening
+        // the central free edge or changing the width of the bed.
+        const corner=b>0?Math.max(0,(.982-taper-curve)/3.35):0;
+        // The root, bed and tip need not share one axis of symmetry.
+        // Keep the side drift smaller than a quarter of a millimetre.
+        const skew=.022*Math.sin(traits.phase)*b*b+.01*Math.cos(traits.phase)*b;
+        const shape=Math.sqrt(1-(taper+corner*b*b)*b*b)*(1+(.016+traits.rake)*b);
+        const y=tip-length*.5*(1-b*Math.sqrt(1-(curve+corner*r*r)*r*r))
+          +width*r*(traits.tilt*t+.026*(1-t)*Math.cos(traits.phase));
+        const x=centerAt(y)+width*(r*shape+skew);
+        const hit=sample(x,y);
+        if(!hit)break rows;
+        grid.push({...hit,r,t,x:x-centerAt(tip-length*.5),y:y-tip+length*.5});
+      }
+    }
+    if(grid.length===(NX+1)*(NY+1))break;
+    width*=.953;
+    tip-=.041*radius;
+  }
+  if(grid.length!==(NX+1)*(NY+1))return;
+  // Diffuse the scan's small facets in material space. Preserve the broad
+  // transverse arch of this finger and seat the rigid plate as a whole.
+  let surface=grid.map(a=>a.z);
+  for(let pass=0;pass<6;pass++){
+    surface=surface.map((z,i)=>{
+      const x=i%(NX+1),y=Math.floor(i/(NX+1));
+      const smooth=(j,n,d)=>j===0||j===n?0:surface[i-d]+surface[i+d]-2*z;
+      return z+.195*smooth(x,NX,1)+.154*smooth(y,NY,NX+1);
+    });
+  }
+  for(const [i,a] of grid.entries()){
+    const arch=1-a.r*a.r,emerge=1-(1-a.t)**7;
+    const delta=clamp(surface[i]-a.z,-.00022,.00032);
+    // Seat the curved surface close to the skin across the proximal
+    // and lateral rim. The distal margin retains a full keratin return.
+    const tip=a.t**8;
+    // Broad longitudinal changes in the plate belong to geometry.
+    // The finer fibres live in the microfacet normal distribution.
+    const mm=a.x*1000/(1+traits.fan*(a.t-.5)),p=traits.phase;
+    const corrugation=Math.sin(2.87*mm+p)+.51*Math.sin(4.12*mm-1.6*p+.34*a.t);
+    const relief=.000028*tip-.000041*a.t**23+.000009*traits.fluting*corrugation*arch*emerge;
+    const high=traits.depth*(emerge*(.064+.51*arch)+.295*tip);
+    a.height=Math.max(.000109,.000115+high+relief+.72*delta);
+  }
+  // At the four turns the two grid directions run nearly parallel.
+  // Use arc length on the adjoining edges to limit a cusp in the scan.
+  for(const i of [0,NX,NY*(NX+1),grid.length-1]){
+    const a=grid[i],b=grid[i+(i%(NX+1)?-1:1)],c=grid[i+(i>NX?-1:1)*(NX+1)];
+    const ab=Math.hypot(a.x-b.x,a.y-b.y),ac=Math.hypot(a.x-c.x,a.y-c.y);
+    const chord=mix(b.z+b.height,c.z+c.height,ab/(ab+ac));
+    a.height=Math.max(.000109,a.height+clamp(.43*(chord-a.z-a.height),-.00009,.00015));
+  }
+  for(const [i,q] of local){
+    const back=clamp((q.z/radius+.42)*2.5,0,1);
+    const distal=clamp((q.y-tip+length+.004)/.003,0,1);
+    // The old nail can wrap around the apex in the reduced UV atlas.
+    // Blend it out across the rounded cap, retaining the palmar pad.
+    const cap=clamp((q.y/end-.68)*8,0,1);
+    mask.setXYZ(i,uv.getX(donor),uv.getY(donor),Math.max(back*distal,cap));
+  }
+  // Keep the entire nail support plus a margin for skin motion. The
+  // second phalanx and palmar faces never need per-frame depth samples.
+  const floor=Math.min(...grid.map(h=>h.z))-.003;
+  const support=tri.filter(({A,B,C})=>Math.max(A.y,B.y,C.y)>=tip-length-.003&&
+    Math.max(A.z,B.z,C.z)>=floor);
+  return {name,id,digit,traits,pressure:0,grid,tri:support,skinUV:[uv.getX(donor),uv.getY(donor)],up,axis,lateral,widthM:2*width,lengthM:length,tipM:end,side};
+}
+
+// Grip is a normalized effort, not a pressure in pascals. Opposition
+// recruits the thumb and index. Delayed colour return follows release.
+function perfusion(plate,seconds,loads,action){
+  const {side,digit,traits}=plate,left=side==='Left';
+  const selected=action.side!==(left?'right':'left');
+  const grip=loads?.[left?0:1]?.grip??(selected?action.squeeze:0);
+  const pinch=digit<2&&selected?fraction(action.pinch):0;
+  const force=fraction(grip)*[.73,.85,1,.91,.64][digit];
+  const target=fraction(traits.sensitivity*Math.max(force,pinch*(digit===0?.52:.6)));
+  const dt=seconds-plate.last;
+  if(dt===0&&plate.target===target)return;
+  plate.target=target;
+  const tau=target>plate.pressure ? .085 : .46+.29*traits.age;
+  const alpha=dt>0&&dt<=.25?1-Math.exp(-dt/tau):1;
+  plate.pressure=mix(plate.pressure,target,alpha);
+  plate.last=seconds;
+}
+
+// The gap between two affine triangles is linear over their common
+// projection. In addition to vertices, its extrema can occur at edge
+// crossings. Check these too, especially on reduced street geometry.
+function edgeFit(plate,surface,segments){
+  const n=surface.length;
+  const cells=Array.from({length:NX*NY},()=>[]);
+  const col=x=>clamp(Math.floor(NX*(.5+x/plate.widthM)),0,NX-1);
+  const row=y=>clamp(Math.floor(NY*(.5+y/plate.lengthM)),0,NY-1);
+  const spans=new Set(),ridges=[];
+  function span(i,j){
+    const key=Math.min(i,j)*n+Math.max(i,j);
+    if(spans.has(key))return;
+    spans.add(key);
+    const a=surface[i],b=surface[j];
+    const e={a,dx:b.x-a.x,dy:b.y-a.y,dz:b.z-a.z,z:Math.min(a.z,b.z),last:0};
+    for(let y=row(Math.min(a.y,b.y));y<=row(Math.max(a.y,b.y));y++)
+      for(let x=col(Math.min(a.x,b.x));x<=col(Math.max(a.x,b.x));x++)cells[y*NX+x].push(e);
+  }
+  for(let y=0;y<NY;y++)for(let x=0;x<NX;x++){
+    const i=y*(NX+1)+x,j=i+NX+1;
+    span(i,i+1);span(i,j);span(i+1,j);span(j,j+1);span(i+1,j+1);
+  }
+  for(const [a,b,c] of segments){span(a,b);span(b,c);span(c,a);}
+  const seen=new Set(),stride=2**20;
+  for(const t of plate.tri){
+    for(const [a,b,A,B] of [[t.a,t.b,t.A,t.B],[t.b,t.c,t.B,t.C],[t.c,t.a,t.C,t.A]]){
+      const k=Math.min(a,b)*stride+Math.max(a,b);
+      if(!seen.has(k)){seen.add(k);ridges.push({A,B});}
+    }
+  }
+  let visit=0;
+  const w=.56*plate.widthM,h=.58*plate.lengthM;
+  return lift=>{
+    for(const {A,B} of ridges){
+      const lowY=Math.min(A.y,B.y),highY=Math.max(A.y,B.y);
+      if(highY< -h||lowY>h)continue;
+      const lowX=Math.min(A.x,B.x),highX=Math.max(A.x,B.x);
+      if(highX< -w||lowX>w)continue;
+      const dx=B.x-A.x,dy=B.y-A.y,max=Math.max(A.z,B.z)+.00005;
+      visit++;
+      for(let j=row(lowY);j<=row(highY);j++)for(let i=col(lowX);i<=col(highX);i++){
+        const cell=cells[j*NX+i];
+        for(let l=0;l<cell.length;l++){
+          const e=cell[l];
+          if(max<=e.z+lift||e.last===visit)continue;
+          e.last=visit;
+          const det=dx*e.dy-dy*e.dx;
+          if(Math.abs(det)<1e-14)continue;
+          const x=e.a.x-A.x,y=e.a.y-A.y;
+          const f=(x*e.dy-y*e.dx)/det,g=(x*dy-y*dx)/det;
+          if(f>=0&&f<=1&&g>=0&&g<=1)
+            lift=Math.max(lift,A.z+f*(B.z-A.z)-e.a.z-g*e.dz+.00005);
+        }
+      }
+    }
+    return lift;
+  };
+}
+
+// Separate collision samples and render contour. Each cubic is expressed
+// as its chord plus a displacement towards the outside. Its two endpoint
+// slopes bisect the adjacent turns. Limit the ratio to retain convexity.
+function contourOf(plate,mid){
+  const {grid,outline}=plate,n=outline.length;
+  const at=i=>grid[outline[(i+n)%n]];
+  const slope=outline.map((_,i)=>{
+    const a=at(i-1),b=at(i),c=at(i+1);
+    const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;
+    return Math.max(.001,Math.tan(.5*Math.atan2(x*v-y*u,x*u+y*v)));
+  });
+  const result=[];
+  for(let i=0;i<n;i++){
+    const a=at(i),b=at(i+1);
+    const start=slope[i],stop=slope[(i+1)%n];
+    const x=b.x-a.x,y=b.y-a.y;
+    result.push(a);
+    for(let j=1;j<arcSteps;j++){
+      const f=j/arcSteps;
+      const d=f*(1-f)*mix(Math.min(start,1.82*stop),Math.min(stop,1.82*start),f);
+      result.push({x:a.x+x*f+d*y,y:a.y+y*f-d*x,r:mix(a.r,b.r,f),t:mix(a.t,b.t,f),
+        base:mix(a.z+a.height,b.z+b.height,f)-mid,height:0,extra:true});
+    }
+  }
+  return result;
+}
+
+// One draw for all ten plates and proximal/lateral folds.
+export function createNails(root,profile={}){
+  let body;
+  root.traverse(m=>{if(m.isSkinnedMesh&&m.material.name==='body')body=m;});
+  if(!body?.geometry.attributes.digitChart)return;
+  const mask=new BufferAttribute(new Float32Array(body.geometry.attributes.position.count*3),3);
+  const plates=[];
+  for(const side of ['Left','Right'])for(let k=0;k<5;k++){
+    const fit=fingertip(body,side,k,mask,profile);
+    if(fit)plates.push(fit);
+  }
+  if(!plates.length)return;
+  body.geometry.setAttribute('nailSource',mask);
+  body.material.defines.PEOPLE_NAILS=1;
+  const layer=body.material.userData.nailLayer={value:1};
+  const geometry=new BufferGeometry(),uv=[],donor=[],indices=[],rgb=[],shape=[],response=[],metric=[],samples=new Map();
+  const colour=new Color(),n=(NX+1)*(NY+1),blood=clamp((profile.blood??1)-1,-1,1);
+  function point(i){
+    if(!samples.has(i))samples.set(i,v());
+    return samples.get(i);
+  }
+  for(const plate of plates){
+    plate.start=uv.length/2;
+    const projected=new Map();
+    function local(i){
+      if(!projected.has(i))projected.set(i,{source:point(i),pos:v()});
+      return projected.get(i).pos;
+    }
+    for(const f of plate.tri){
+      f.A=local(f.a);f.B=local(f.b);f.C=local(f.c);
+    }
+    plate.projected=[...projected.values()];
+    const off=plate.start;
+    const outline=[];
+    for(const h of plate.grid){
+      h.A=point(h.a);h.B=point(h.b);h.C=point(h.c);
+      uv.push(h.r,h.t);
+      colour.setRGB(.535+.026*h.t+.029*blood,.265+.046*h.t-.037*blood,.229+.038*h.t-.026*blood);
+      rgb.push(...colour.toArray());
+    }
+    const mid=plate.grid[(n-1)/2].z;
+    const surface=plate.grid.map(h=>v(h.x,h.y,h.z-mid+h.height));
+    plate.faces=Array.from({length:NY},()=>[]);
+    function face(A,B,C){
+      const det=(B.x-A.x)*(C.y-A.y)-(C.x-A.x)*(B.y-A.y);
+      const f={A,B,C,det,minX:Math.min(A.x,B.x,C.x),maxX:Math.max(A.x,B.x,C.x),
+        minY:Math.min(A.y,B.y,C.y),maxY:Math.max(A.y,B.y,C.y)};
+      const row=y=>clamp(Math.floor(NY*(.5+y/plate.lengthM)),0,NY-1);
+      for(let j=row(f.minY);j<=row(f.maxY);j++)plate.faces[j].push(f);
+    }
+    for(let y=0;y<NY;y++)for(let x=0;x<NX;x++){
+      const a=off+x+(NX+1)*y,b=a+NX+1;
+      indices.push(a,a+1,b,b,a+1,b+1);
+      const i=a-off,j=b-off;
+      face(surface[i],surface[i+1],surface[j]);
+      face(surface[j],surface[i+1],surface[j+1]);
+    }
+    for(let i=0;i<NX;i++)outline.push(i);
+    for(let i=0;i<NY;i++)outline.push(NX+i*(NX+1));
+    for(let i=0;i<NX;i++)outline.push(n-1-i);
+    for(let i=0;i<NY;i++)outline.push((NY-i)*(NX+1));
+    plate.outline=outline;
+    const contour=plate.contour=contourOf(plate,mid);
+    // Keep the 13 by 15 support grid. The arcs use the same gap
+    // constraints, including skin edges which pierce a chord between
+    // two samples even if both endpoints are clear.
+    const segments=[];
+    const ids=contour.map((h,i)=>h.extra?surface.push(v(h.x,h.y,h.base))-1:outline[i/arcSteps]);
+    for(let i=0;i<contour.length;i++){
+      const h=contour[i];
+      for(let j=0;j<wallCount;j++)uv.push(h.r,h.t);
+      rgb.push(.53,.293,.246,.506,.29,.247,.45,.238,.195,.228,.103,.08);
+      const a=off+n+wallCount*i,b=off+n+wallCount*((i+1)%contour.length);
+      if(i%arcSteps<arcSteps-1){
+        // Fill the narrow circular segment between the chord and arc.
+        const end=(Math.floor(i/arcSteps)+1)%outline.length;
+        const corner=outline[end];
+        indices.push(off+corner,a,b);
+        segments.push([corner,ids[i],ids[i+1]]);
+        face(surface[corner],surface[ids[i]],surface[ids[i+1]]);
+      }
+      for(let j=0;j<wallCount-1;j++)indices.push(a+j,a+j+1,b+j,b+j,a+j+1,b+j+1);
+    }
+    plate.edgeFit=edgeFit(plate,surface,segments);
+    // The proximal and lateral nail folds stop before the free edge.
+    // The thin cuticle overlaps the plate. Its outer lip rejoins skin.
+    plate.fold=uv.length/2;
+    plate.rimCount=rimCount;
+    plate.wallCount=wallCount;
+    plate.lip=[];
+    const {phase,moon,edge,hue,roughness,age}=plate.traits;
+    for(let i=0;i<contour.length;i++){
+      const h=contour[i],next=contour[(i+1)%contour.length];
+      const prev=contour[(i+contour.length-1)%contour.length];
+      const a=plate.fold+i*rimCount,b=plate.fold+((i+1)%contour.length)*rimCount;
+      const dx=next.y-prev.y,dy=prev.x-next.x,len=Math.hypot(dx,dy);
+      const root=1-h.t,free=clamp((.935-h.t)*6.4,0,1);
+      const roll=Math.sin(phase+2.7*h.r+3.4*h.t)+.5*Math.sin(phase-6*h.r+5*h.t);
+      const wave=Math.sin(phase+11*h.r-7*h.t)+.5*Math.sin(phase-21*h.r-23*h.t);
+      const width=plate.traits.fold*(.65+.24*root+.18*root**3)*(1+.097*roll);
+      const mmx=h.x*1000,mmy=h.y*1000;
+      // Scalloping of the *inner* eponychial lip. Vary its extension
+      // along the rim without pinching the order of the cross-section.
+      const scallop=Math.sin(3.9*mmx+5.1*mmy+phase)+.61*Math.sin(8.7*mmx-4.3*mmy-phase);
+      const reach=clamp(.84+.19*roll+.16*wave+.33*root+.18*scallop*root,.42,1.58);
+      // Terminate the lateral roll at the hyponychium. A wide strip
+      // laid across the distal arc can project outside the fingertip.
+      const taper=Math.max(.000425/((.00123+.00034*reach)*width),.44+.56*free);
+      const radii=lipWidth.map(r=>r*width*taper*(r<0?reach:1));
+      const crest=width*(1+.16*wave+.08*scallop)*(1.12-.33*plate.traits.hydration);
+      const film=[];
+      for(let j=0;j<3;j++){
+        const x=h.x+dx/len*radii[j],y=h.y+dy/len*radii[j];
+        const row=clamp(Math.floor(NY*(.5+y/plate.lengthM)),0,NY-1);
+        let rise=0;
+        for(const face of plate.faces[row]){
+          const top=depth(face,x,y);
+          if(top!==undefined){rise=top-(h.extra?h.base:h.z-mid+h.height);break;}
+        }
+        film.push(rise);
+      }
+      plate.lip.push({radii,crest,film,x:dx/len,y:dy/len,strength:free,samples:Array.from({length:rimCount},()=>({}))});
+      for(let j=0;j<rimCount;j++){
+        uv.push(free*(j===0?0:j===1 ? .59 : 1),2+j/(rimCount-1));rgb.push(1,1,1);
+        if(h.t===1&&next.t===1)continue;
+        if(j<rimCount-1)indices.push(a+j,a+j+1,b+j,b+j,a+j+1,b+j+1);
+      }
+    }
+    plate.stop=uv.length/2;
+    const metricPoint=(h,x=0,y=0)=>metric.push(1000*(h.x+x),1000*(h.y+y),1000*plate.traits.depth);
+    for(const h of plate.grid)metricPoint(h);
+    for(const h of contour)for(let j=0;j<wallCount;j++)metricPoint(h);
+    for(let i=0;i<contour.length;i++){
+      const {x,y,radii}=plate.lip[i];
+      for(const r of radii)metricPoint(contour[i],x*r,y*r);
+    }
+    while(donor.length<uv.length){
+      donor.push(...plate.skinUV);
+      shape.push(phase,moon,edge,hue);
+      response.push(0,age,roughness,0);
+    }
+  }
+  const coords=new BufferAttribute(new Float32Array(uv.length/2*3),3).setUsage(DynamicDrawUsage);
+  const bedResponse=new BufferAttribute(Float32Array.from(response),4).setUsage(DynamicDrawUsage);
+  const plateDepth=new BufferAttribute(new Float32Array(uv.length/2),1).setUsage(DynamicDrawUsage);
+  geometry.setAttribute('plateDepth',plateDepth);
+  geometry.setAttribute('bedMetric',new BufferAttribute(Float32Array.from(metric),3));
+  geometry.setAttribute('bedResponse',bedResponse);
+  geometry.setAttribute('bedShape',new BufferAttribute(Float32Array.from(shape),4));
+  geometry.setAttribute('position',coords);
+  // A far-away walker can be compiled before the first close update.
+  // Advertise smooth normals then, and fill them when seating the plates.
+  geometry.setAttribute('normal',new BufferAttribute(new Float32Array(coords.array.length),3).setUsage(DynamicDrawUsage));
+  geometry.setAttribute('bedUv',new BufferAttribute(Float32Array.from(donor),2));
+  geometry.setAttribute('color',new BufferAttribute(Float32Array.from(rgb),3));
+  geometry.setAttribute('uv',new BufferAttribute(Float32Array.from(uv),2));
+  geometry.setIndex(indices);
+  const plateId=new Uint8Array(uv.length/2),axes=new Float32Array(30);
+  const scale=new Float32Array(20),matrixTraits=new Float32Array(40);
+  for(const [i,plate] of plates.entries()){
+    plateId.fill(i,plate.start,plate.stop);
+    const {hydration,perfused,fluting,fan}=plate.traits;
+    matrixTraits.set([hydration,perfused,fluting,fan],4*i);
+    scale[2*i]=.002/plate.widthM; // r runs from -1 to 1
+    scale[2*i+1]=.001/plate.lengthM;
+  }
+  geometry.setAttribute('plateId',new BufferAttribute(plateId,1));
+  const mesh=new Mesh(geometry,plateMaterial(body.material.map,axes,scale,matrixTraits));
+  mesh.name='People fingernails';
+  mesh.frustumCulled=false;mesh.castShadow=mesh.receiveShadow=true;
+  mesh.renderOrder=body.renderOrder;
+  body.add(mesh);
+  const p=v(),frame=new Matrix4();
+  function anchor(h,out){
+    return out.copy(h.A).multiplyScalar(1-h.u-h.w).addScaledVector(h.B,h.u).addScaledVector(h.C,h.w);
+  }
+  const hip=v(),origin=v(),xAxis=v(),yAxis=v(),zAxis=v(),outward=v(),rim=v();
+  // The nail follows the rotation of the distal phalanx. Skin can slide
+  // under the plate. Evaluate its depth along the dorsal axis in that
+  // moving frame, caching the last supporting triangle at every sample.
+  function depth(f,x,y){
+    if(x<f.minX||x>f.maxX||y<f.minY||y>f.maxY||Math.abs(f.det)<1e-12)return;
+    const {A,B,C}=f;
+    const u=((x-A.x)*(C.y-A.y)-(y-A.y)*(C.x-A.x))/f.det;
+    const w=((B.x-A.x)*(y-A.y)-(B.y-A.y)*(x-A.x))/f.det;
+    if(u>=-1e-5&&w>=-1e-5&&u+w<=1.00001)return A.z+u*(B.z-A.z)+w*(C.z-A.z);
+  }
+  function heightAt(tri,h,x,y){
+    let height=h.face&&depth(h.face,x,y);
+    if(height===undefined){
+      height=-Infinity;
+      for(const f of tri){
+        const z=depth(f,x,y);
+        if(z>height){height=z;h.face=f;}
+      }
+    }
+    return height;
+  }
+
+  function seat(plate){
+    const {grid,projected,tri,id,lateral,axis,up}=plate;
+    const s=body.skeleton;
+    frame.multiplyMatrices(body.bindMatrixInverse,s.bones[id].matrixWorld).multiply(s.boneInverses[id]).multiply(body.bindMatrix);
+    xAxis.copy(lateral).transformDirection(frame);
+    yAxis.copy(axis).transformDirection(frame);
+    zAxis.copy(up).transformDirection(frame);
+    anchor(grid[(n-1)/2],origin);
+    const mid=grid[(n-1)/2].z;
+    // Register the rigid plate with the current bed. The plane fit can
+    // tilt with the pad under load, never stretch the keratin.
+    let lift=0;
+    for(let pass=0;pass<2;pass++){
+      for(const {pos,source} of projected){
+        p.subVectors(source,origin);
+        pos.set(xAxis.dot(p),yAxis.dot(p),zAxis.dot(p));
+      }
+      for(const f of tri){
+        const {A,B,C}=f;
+        f.minX=Math.min(A.x,B.x,C.x);f.maxX=Math.max(A.x,B.x,C.x);
+        f.minY=Math.min(A.y,B.y,C.y);f.maxY=Math.max(A.y,B.y,C.y);
+        f.det=(B.x-A.x)*(C.y-A.y)-(B.y-A.y)*(C.x-A.x);
+      }
+      lift=0;
+      let xx=0,yy=0,xz=0,yz=0;
+      for(const h of grid){
+        const height=heightAt(tri,h,h.x,h.y);
+        h.base=h.z-mid;
+        h.clearance=h.base+h.height-height;
+        lift=Math.max(lift,.00011-h.clearance);
+        if(Number.isFinite(height)){
+          xx+=h.x*h.x;yy+=h.y*h.y;
+          xz+=h.x*(height-h.base);yz+=h.y*(height-h.base);
+        }
+      }
+      if(pass)break;
+      let rx=clamp(xz/xx,-.075,.075),ry=clamp(yz/yy,-.075,.075);
+      // A compressed bed can twist under one corner while the other
+      // remains raised. Balance the near and far support of the rigid
+      // plate without fitting the detail of a single triangle. Soften
+      // the extreme samples over 80 micrometres to avoid contact pops.
+      let spread=0;
+      for(let j=0;j<4;j++){
+        let lo=Infinity,hi=-Infinity,sx=0,sy=0,s=0,tx=0,ty=0,t=0;
+        for(const h of grid){
+          const q=h.clearance+rx*h.x+ry*h.y;
+          if(!Number.isFinite(q))continue;
+          lo=Math.min(lo,q);hi=Math.max(hi,q);
+          const w=Math.exp(clamp(q/.00008,-40,40));
+          s+=w;sx+=w*h.x;sy+=w*h.y;
+          t+=1/w;tx+=h.x/w;ty+=h.y/w;
+        }
+        if(!j)spread=fraction((hi-lo-.00058)/.00045);
+        if(!spread)break;
+        const step=spread*3.2;
+        rx=clamp(rx-step*(sx/s-tx/t),-.113,.113);
+        ry=clamp(ry-step*(sy/s-ty/t),-.113,.113);
+      }
+      if(Math.abs(rx)+Math.abs(ry)<.006)break;
+      zAxis.addScaledVector(xAxis,-rx).addScaledVector(yAxis,-ry).normalize();
+      yAxis.crossVectors(zAxis,xAxis).normalize();
+      xAxis.crossVectors(yAxis,zAxis).normalize();
+    }
+    // The finer render contour has its own moving skin samples.
+    for(const h of plate.contour)if(h.extra){
+      h.clearance=h.base-heightAt(tri,h,h.x,h.y);
+      if(Number.isFinite(h.clearance))lift=Math.max(lift,.000071-h.clearance);
+    }
+    // A pointed skin vertex can lie between four grid samples. Include
+    // those vertices in the separation constraint in the same frame.
+    for(const {pos} of projected){
+      if(Math.abs(pos.x)>plate.widthM*.6||Math.abs(pos.y)>plate.lengthM*.56)continue;
+      const row=clamp(Math.floor(NY*(.5+pos.y/plate.lengthM)),0,NY-1);
+      for(const f of plate.faces[row]){
+        const top=depth(f,pos.x,pos.y);
+        if(top===undefined)continue;
+        lift=Math.max(lift,pos.z-top+.000065);
+        break;
+      }
+    }
+    plate.edgeLift=plate.edgeFit(lift)-lift;
+    lift+=plate.edgeLift;
+    plate.lift=lift;
+    origin.addScaledVector(zAxis,lift);
+    for(const h of grid)h.clearance+=lift;
+    for(const h of plate.contour)if(h.extra)h.clearance+=lift;
+  }
+  function update(camera,seconds=0,loads,action={}){
+    // At distance use the native texture and avoid skin probes on the crowd.
+    mesh.visible=!camera||hip.setFromMatrixPosition(body.skeleton.bones[0].matrixWorld).distanceToSquared(camera.position)<6**2;
+    layer.value=Number(mesh.visible);
+    if(!mesh.visible)return;
+    for(const [index,pt] of samples)body.getVertexPosition(index,pt);
+    for(const plate of plates){
+      const {grid,start,contour}=plate;
+      seat(plate);
+      yAxis.toArray(axes,3*plateId[start]);
+      const state=plate.pressure;
+      perfusion(plate,seconds,loads,action);
+      if(plate.pressure!==state){
+        for(let i=start;i<plate.stop;i++)bedResponse.setX(i,plate.pressure);
+      }
+      for(let j=0;j<n;j++){
+        const h=grid[j];
+        p.copy(origin).addScaledVector(xAxis,h.x).addScaledVector(yAxis,h.y).addScaledVector(zAxis,h.base+h.height);
+        coords.setXYZ(start+j,p.x,p.y,p.z);
+      }
+      for(let i=0;i<contour.length;i++){
+        const j=start+n+wallCount*i;
+        const h=contour[i],skin=h.clearance;
+        const {x,y,crest,radii,film,strength,samples}=plate.lip[i];
+        const top=h.base+h.height;
+        p.copy(origin).addScaledVector(xAxis,h.x).addScaledVector(yAxis,h.y).addScaledVector(zAxis,top);
+        coords.setXYZ(j,p.x,p.y,p.z);
+        outward.copy(xAxis).multiplyScalar(x).addScaledVector(yAxis,y);
+        const radius=plate.traits.depth*(.068+.16*h.t**6);
+        for(let k=1;k<=2;k++){
+          const drop=radius*(k===1?.29:1);
+          rim.copy(p).addScaledVector(outward,radius*(k===1?.71:1)).addScaledVector(zAxis,-drop);
+          coords.setXYZ(j+k,rim.x,rim.y,rim.z);
+          plateDepth.setX(j+k,1000*drop);
+        }
+        // The inner film rests on the actual curved plate. The loose
+        // skin further out follows the pad, even during compression.
+        for(let k=0;k<rimCount;k++){
+          const r=radii[k];
+          // The skin falls away rapidly towards the tip. Closing every
+          // row at the centre sample's depth leaves a comb of detached
+          // triangles seen from the palm. Sink each into its own surface.
+          let base=-skin,supported=false;
+          if(k>=5||strength<1){
+            const bed=heightAt(plate.tri,samples[k],h.x+r*x,h.y+r*y);
+            supported=Number.isFinite(bed);
+            base=supported?bed-plate.lift-top:-skin-Math.abs(r);
+          }
+          let z;
+          if(k<3)z=film[k]+(k===0 ? .000013 : k===1 ? .000023 : .000036)*crest;
+          else if(k===3)z=.000011*crest;
+          else if(k===4)z=.000124*crest;
+          else if(k===5)z=.000134*crest+.19*base;
+          else if(k===6)z=.000085*crest+.58*base;
+          else z=base-.000029;
+          if(strength<1)z=mix(base-.000065,z,strength);
+          rim.copy(p).addScaledVector(outward,r).addScaledVector(zAxis,z);
+          const index=plate.fold+i*rimCount+k;
+          coords.setXYZ(index,rim.x,rim.y,rim.z);
+          // Hand over to the actual epidermis only where a moving pad
+          // triangle lies directly below the roll. A missing hit can
+          // instead be a folded flank with the background behind it.
+          if(k>=5)bedResponse.setW(index,supported?fraction(1-(z-base)/.00052):0);
+        }
+        const drop=Math.max(.00053,skin+.00011);
+        p.addScaledVector(zAxis,-drop);
+        coords.setXYZ(j+wallCount-1,p.x,p.y,p.z);
+        plateDepth.setX(j+wallCount-1,1000*drop);
+      }
+    }
+    coords.needsUpdate=plateDepth.needsUpdate=bedResponse.needsUpdate=true;
+    geometry.computeVertexNormals();
+    // Blend the root of the bevel into the plate rather than exposing
+    // the normals of the thin triangles closing the circular segments.
+    const normal=geometry.attributes.normal;
+    for(const {start,outline} of plates)for(let i=0;i<outline.length;i++){
+      const a=start+outline[i],b=start+outline[(i+1)%outline.length];
+      for(let k=0;k<arcSteps;k++){
+        const j=start+n+wallCount*(i*arcSteps+k);
+        p.fromBufferAttribute(normal,a).lerp(rim.fromBufferAttribute(normal,b),k/arcSteps).normalize();
+        normal.setXYZ(j,p.x,p.y,p.z);
+      }
+    }
+    geometry.computeBoundingSphere();
+  }
+  return {mesh,plates,update,dispose(){
+    mesh.removeFromParent();geometry.dispose();mesh.material.dispose();
+    body.geometry.deleteAttribute('nailSource');delete body.material.defines.PEOPLE_NAILS;delete body.material.userData.nailLayer;
+  }};
+}

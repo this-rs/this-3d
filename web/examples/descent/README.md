@@ -23,6 +23,73 @@ From the repository root, bundle the two local exports produced by
 node web/examples/descent/offline.mjs nadir.html --gpu-only --wasm --lead="$OUT/lead.glb" --district="$OUT/monde"
 ```
 
+### Crowd on a surveyed sidewalk
+
+Include two characters from the same export as their anatomical
+companions. The bundled player includes the 5K diagnostic.
+
+```sh
+node web/examples/descent/offline.mjs monde.html --webgl --wasm \
+  --lead="$OUT/lead.glb" --district="$OUT/monde" --anatomie="$OUT/people-live.wasm" \
+  --passant="$OUT/scene.glb" --passant="$OUT/variante/scene.glb"
+THIS_3D_CHROMIUM=/usr/bin/chromium node web/examples/descent/benchmark-crowd.mjs monde.html promenade 96 24
+```
+
+In the interactive player, choose **Foule · promenade** or open
+`monde.html?foule=96#foule`. The query keeps the crowd active when
+changing views. Counts range from 2 to 256, limited by available
+sidewalk length. Narrow surveys may have no continuous two-way strip.
+The first two pedestrians keep their tissue solvers. Other walkers share
+the two designs with independent gaits, bone palettes, stature and dyes.
+Their paths exclude buildings, trunks and junctions. They do not model
+intersection traffic or react to a player blocking a route.
+
+The command above writes a screenshot and a JSON report. It requests
+the full 5120 × 2880 WebGL buffer with no adaptive reconstruction. Set
+`THIS_3D_SOFTWARE=1` for SwiftShader. Check the recorded driver before
+interpreting performance. In a browser the equivalent route is
+`?meteo=0&heure=14&jour=345&natif=1&foule=96&mesure=24&definition=5k#foule`.
+One warm-up frame is excluded. Simulation advances 1/24 s per sample
+regardless of measured throughput. Synchronous readback after each
+draw includes GPU completion and prevents pipelining. The total also
+includes frame scheduling.
+
+- `visible` counts walkers in range and inside the frustum before occlusion.
+  `detailed` counts the original actors in view. `ready` tracks their
+  asynchronously decoded detail packs.
+- `triangles` and `travel` cover only the instanced walkers. The former
+  counts submitted triangles. The latter is cumulative path length
+  (including initial offsets), in metres, including out-of-view slots.
+- `peopleMs` measures the call to update the population, including local
+  shadow submissions. `submitMs` times the full draw through submission.
+  `completeMs` includes the readback. The three times overlap.
+
+### Direct the lead character
+
+Add `--portrait-ville` to open the character on first load. Explicit
+fragments still take precedence. In third person, **Personnage** controls
+the expression, breath amplitude, jaw, dialogue and right hand. The
+included French line plays locally. Other text uses a local French system
+voice if available, with silent articulation as a fallback. Only builds
+with `--lead` embed the recording. A hosting policy must permit
+`media-src data:` for this clip.
+
+Open `nadir.html?expression=anger#peau-ville` for the close-up or use
+**Personnage → Enchaîner les expressions**. Selecting a new expression
+interrupts the sequence. `lead.play(name, amount = 1, duration = .48)`
+retargets the current performance. Amount ranges from 0 to 1. Duration
+is the time in seconds for the mouth to reach 95% of a step, clamped to
+0.16–1.60 s. The eyes and brow respond earlier and the head follows.
+The People lead from this-game supplies ten extra facial shapes in
+`extras.this.expressions` on the face primitive. Older leads retain
+their compact facial channels and use the same timing.
+
+For the 1.72 m district runner, run
+`THIS_3D_NECK_GLB="$OUT/lead.glb" node web/test/people-neck.test.mjs`
+from this-3d. The test tracks 107 points through expressions, speech,
+jaw opening, breathing and locomotion. Its distances are specific to
+that asset. Rebuild the lead in this-game to update older exports.
+
 Open `nadir.html?meteo=0#course-ville` for the continuous run. Take
 control with the movement keys or **Piloter**. Use `#lac-ville` for a
 manual start, `#entree-ville` for the trail junction and `#portrait-ville`
@@ -36,7 +103,9 @@ The survey contains facades and parked vehicles, with no indoor navigation.
 
 For a close look at the same face in the street, use
 `?meteo=0&heure=14&jour=345#peau-ville` or change the fragment to
-`#profil-ville`. Change the hour to see the shadow move with the sun.
+`#profil-ville` for the three-quarter view. Open `#cou-ville` for a
+true side view with room for the shoulders. Change the hour to see the
+shadow move with the sun.
 
 For a reproducible smile use
 `?meteo=0&heure=14&jour=345&age=72&veines=1&expression=joy#peau-ville`.

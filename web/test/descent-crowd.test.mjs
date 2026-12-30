@@ -1,0 +1,97 @@
+import {test} from 'node:test';
+import {ok,equal,deepEqual,throws} from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {PerspectiveCamera,Scene,Vector3} from 'three';
+import {createDaylight} from '@this-rs/3d/three';
+import {districtPeople} from '../examples/descent/district-people.js';
+import {crowdPlan,crowdPose} from '../examples/descent/sidewalk.js';
+
+const site={x:14,z:124,seed:42,streets:[{from:[0,-94],to:[0,94],width:11,sidewalk:3.5},
+  {from:[-76,0],to:[76,0],width:10,sidewalk:3}],trees:[{x:7.7,z:-42}],collisions:[]};
+test('crowd follows both sides of clear sidewalks, including continuous turns at the ends',()=>{
+  const plan=crowdPlan(site,96);
+  equal(plan.length,96);
+  deepEqual(plan,crowdPlan(site,96));
+  throws(()=>crowdPlan(site,257));
+  equal(crowdPlan({...site,streets:site.streets.slice(1)},96).length,0);
+  for(let t=0;t<310;t+=.33){
+    const points=[];
+    for(const slot of plan){
+      const p=crowdPose(slot,t),q=crowdPose(slot,t+.0001);
+      const x=p.x-site.x,z=p.z-site.z;
+      ok(Math.abs(z)>8.8&&Math.abs(z)<93.1);
+      ok(Math.abs(x)>6.9&&Math.abs(x)<8.2);
+      ok(Math.hypot(x-7.7,z+42)>.74);
+      ok(Math.abs((p.x-q.x)*1e4-p.speed*Math.sin(p.yaw))<.001);
+      ok(Math.abs((p.z-q.z)*1e4-p.speed*Math.cos(p.yaw))<.001);
+      for(const r of points)ok((p.x-r.x)**2+(p.z-r.z)**2>.72**2);
+      points.push(p);
+    }
+  }
+});
+
+const dir=process.env.THIS_3D_ANATOMY_DIR;
+test('the world batches distinct People poses, culls and releases the active population',{skip:!dir},async t=>{
+  const old={self:globalThis.self,createImageBitmap:globalThis.createImageBitmap};
+  Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,height:8,close(){}})});
+  t.after(()=>Object.assign(globalThis,old));
+  const models=['scene','variante/scene'].map(name=>{
+    const data=readFileSync(join(dir,name+'.glb'));
+    return {textContent:data.toString('base64'),dataset:{pedestrian:createHash('sha256').update(data).digest('hex')}};
+  });
+  const a=await districtPeople(site,models,undefined,false,96);
+  const scene=new Scene(),material={defines:{},uniforms:{}},sun=new Vector3(1,2,1).normalize();
+  const wardrobe=[],light=createDaylight({sun});
+  const b=a.bind({scene,material,sun,sunMap:{uniforms:{}},light,height:()=>14.65,wardrobe});
+  const camera=new PerspectiveCamera(55,16/9,.05,110);
+  const {path}=crowdPlan(site,96)[0].route;
+  camera.position.set(path.x,16.3,path.z);
+  camera.rotation.y=Math.PI;
+  const n=b.draw(null,camera,0,.1,true,true);
+  ok(n>25);
+  equal(b.stats.population,96);
+  ok(b.stats.triangles>10000);
+  const sections=scene.children.filter(g=>g.name==='People crowd body');
+  equal(sections.reduce((sum,g)=>sum+g.count,0),n-b.stats.detailed);
+  // Both UV charts meet at the same positions. A unilateral edge
+  // collapse leaves a narrow slit that opens as the walker turns.
+  const surfaces=name=>scene.children.filter(m=>m.name==='People crowd '+name).map(m=>{
+    const g=m.geometry,p=g.attributes.position;
+    const key=i=>[0,1,2].map(j=>Math.round(p.getComponent(i,j)*1e5)).join(',');
+    return {all:new Set(Array.from({length:p.count},(_,i)=>key(i))),
+      kept:new Set(Array.from(g.index.array,key))};
+  });
+  const heads=surfaces('head'),faces=surfaces('face');
+  equal(heads.length,models.length);
+  for(const [i,head] of heads.entries()){
+    const face=faces[i];
+    const seam=[...head.all].filter(p=>face.all.has(p));
+    ok(seam.length>0);
+    for(const p of seam)equal(head.kept.has(p),face.kept.has(p),'Open seam at '+p);
+  }
+  const data=sections[0].material.uniforms.bones.value.image;
+  const width=data.width*4;
+  ok(sections[0].count>1);
+  const first=data.data.slice(0,width);
+  ok(first.every(Number.isFinite));
+  ok(first.some((x,i)=>x!==data.data[width+i]));
+  b.draw(null,camera,0,.3,true,true);
+  ok(first.some((x,i)=>x!==data.data[i]));
+  equal(b.draw(null,camera,0,.4,false,true),0);
+  ok(sections.every(x=>!x.visible));
+  // Rebind after the detailed pair have walked, as on a lighting change.
+  // At equal time the first instanced walker's palette must be identical.
+  const other=new Scene();
+  const relit=a.bind({scene:other,material,sun,sunMap:{uniforms:{}},light,height:()=>14.65,wardrobe});
+  relit.draw(null,camera,0,.6,true,false);
+  equal(relit.draw(null,camera,0,.1,true,true),n);
+  const copy=other.getObjectByName('People crowd body').material.uniforms.bones.value.image;
+  deepEqual(copy.data.slice(0,width),first);
+  const eye=s=>s.getObjectByName('People crowd eyes').geometry.attributes.position.array;
+  deepEqual(eye(other),eye(scene));
+  b.dispose();relit.dispose();a.dispose();light.dispose();wardrobe.forEach(g=>g.dispose());
+  equal(scene.children.length,0);
+  equal(other.children.length,0);
+});

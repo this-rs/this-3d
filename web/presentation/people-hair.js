@@ -3,7 +3,7 @@ import {hairVolume} from './people-hair-volume.js';
 import {hairline} from './people-hairline.js';
 import {createHairMotion,guideFreedom} from './people-hair-motion.js';
 import {
-  DataTexture,DoubleSide,InstancedBufferAttribute,InstancedBufferGeometry,
+  BufferAttribute,DataTexture,DoubleSide,InstancedBufferAttribute,InstancedBufferGeometry,MathUtils,
   Matrix4,Mesh,MeshDepthMaterial,RGBAIntegerFormat,ShaderMaterial,UniformsLib,UniformsUtils,
   UnsignedShortType,Vector3,
 } from 'three';
@@ -74,10 +74,31 @@ vec3 drapeHair(vec3 p,float along,float freedom){
 // order of the curves in the GLB is already a fair sample at every LOD.
 const vertexShader=/* glsl */`
 uniform highp usampler2D curves;
+uniform highp sampler2D faceDepth;
+uniform mat4 faceProjection;
+uniform float faceBlend,shadowRange;
+// Integrate light through the unresolved thickness of a bundle. Use
+// the moving shadow proxy only as an entry surface. A lock 0.3 mm
+// behind its own card must not abruptly turn black.
+float hairTransmission(vec3 p,float open){
+  if(faceBlend<=0.)return 1.;
+  vec3 q=(faceProjection*modelMatrix*vec4(p,1.)).xyz*.5+.5;
+  float edge=max(max(abs(q.x-.5),abs(q.y-.5)),abs(q.z-.5));
+  if(edge>=.495)return 1.;
+  vec2 texel=q.xy*vec2(textureSize(faceDepth,0))-.5;
+  ivec2 ij=ivec2(floor(texel));
+  vec2 w=fract(texel);
+  vec4 first=vec4(texelFetch(faceDepth,ij,0).r,texelFetch(faceDepth,ij+ivec2(1,0),0).r,
+                  texelFetch(faceDepth,ij+ivec2(0,1),0).r,texelFetch(faceDepth,ij+ivec2(1),0).r);
+  vec4 path=max(vec4(0.),(q.z-first)*shadowRange-.0013);
+  vec4 direct=exp(-path*mix(238.,56.,open));
+  vec2 pair=mix(direct.xz,direct.yw,w.x);
+  return mix(1.,mix(pair.x,pair.y,w.y),faceBlend*(1.-smoothstep(.41,.495,edge)));
+}
 ${drapeGLSL}
 uniform vec3 corner;
-uniform float span,widthScale,softAge;
-uniform int nodes;
+uniform float span,widthScale,softAge,split;
+uniform int nodes,cuts;
 attribute vec4 dye;
 attribute float mobility;
 #ifdef PEOPLE_SELECTION
@@ -90,11 +111,11 @@ attribute float mobility;
   varying vec2 vHighPrecisionZW;
 #endif
 varying vec3 strand,viewRay,outward,colour;
-varying float exposure,tilt;
-#ifdef PEOPLE_FINE
-  varying vec2 coverage;
+varying float exposure,tilt,veil;
+#ifdef PEOPLE_STRAND_FILTER
+  uniform float focalPixels;
+  varying vec2 strandSpan;
 #endif
-uniform float viewportHeight;
 #ifdef PEOPLE_VOLUME
   uniform highp sampler3D groom;
 #endif
@@ -112,21 +133,15 @@ void main(){
   #ifdef PEOPLE_WISP
     int k=gl_VertexID/4;
     float t=.5*float(gl_VertexID/2)/float(nodes-1);
-  #else
-    int k=gl_VertexID/2;
-    float t=float(k)/float(nodes-1);
-  #endif
-  vec4 knot=readKnot(k);
-  vec4 p=sampleCurve(k,knot);
-  vec4 before=sampleCurve(k-1,readKnot(k-1)),after=sampleCurve(k+1,readKnot(k+1));
-  vec3 d=after.xyz-before.xyz;
-  // Reuse the tangent samples to soften polygonal bends on loose lengths.
-  // Never move the follicle or the end, or pull tight curls into the scalp.
-  exposure=dot(vec3(before.w,p.w,after.w),vec3(.18,.64,.18));
-  float loose=smoothstep(.04,.52,exposure);
-  #ifdef PEOPLE_WISP
-    // Uniform cubic B-spline at knots and half-knots. Only isolated
-    // fibres need extra samples. Preserve the follicle and the tip.
+    vec4 knot=readKnot(k);
+    vec4 p=sampleCurve(k,knot);
+    vec4 before=sampleCurve(k-1,readKnot(k-1)),after=sampleCurve(k+1,readKnot(k+1));
+    vec3 d=after.xyz-before.xyz;
+    // Reuse the tangent samples to soften polygonal bends on loose lengths.
+    // Never move the follicle or the end, or pull tight curls into the scalp.
+    exposure=dot(vec3(before.w,p.w,after.w),vec3(.18,.64,.18));
+    // The thin veil uses a fixed cubic spline at knots and half-knots.
+    // Preserve the follicle and the tip.
     if(gl_VertexID%4>=2){
       vec4 next=sampleCurve(k+2,readKnot(k+2));
       d=next.xyz-before.xyz+5.*d;
@@ -136,24 +151,73 @@ void main(){
       p.xyz+=(before.xyz+after.xyz-2.*p.xyz)/6.;
     }
   #else
-  if(nodes==20&&k>0&&k<nodes-1){
-    // Long guides can turn sharply at the very first sample above the
-    // crown. Round it too, preserving the lift of short, fine roots.
-    float freeBend=k==1?smoothstep(.0001,.0009,dot(d,d)):1.;
-    p.xyz+=(before.xyz+after.xyz-2.*p.xyz)*(.07+.24*loose)*freeBend;
-  }
+    // The authored guide can span 20 mm per edge. A piecewise linear
+    // strip makes an isolated strand read as wire. Sample the *draped*
+    // guides as a C1 quadratic B-spline with analytic tangent. Reflect
+    // the missing end controls to interpolate both root and tip exactly.
+    // Two short, independently tapered fibres reuse the guide. The three
+    // strips share their bends, palette, tissue anchors and wind response.
+    int vertex=gl_VertexID/2;
+    int lane=vertex/80;
+    #ifdef PEOPLE_HAIR_DEPTH
+      float curve=float(vertex);
+    #else
+      float curve=float(vertex%80)/float(cuts);
+    #endif
+    int k=int(floor(curve+.5));
+    float t=curve/float(nodes-1);
+    vec4 prev=readKnot(k-1),knot=readKnot(k),next=readKnot(k+1);
+    vec4 p=sampleCurve(k,knot);
+    vec4 before=sampleCurve(k-1,prev),after=sampleCurve(k+1,next);
+    if(k==0)before.xyz=2.*p.xyz-after.xyz;
+    if(k==nodes-1)after.xyz=2.*p.xyz-before.xyz;
+    float u=curve-float(k)+.5;
+    vec3 incoming=p.xyz-before.xyz,outgoing=after.xyz-p.xyz;
+    vec3 d=mix(incoming,outgoing,u);
+    vec2 w=.5*vec2((1.-u)*(1.-u),u*u);
+    if(nodes==20)p.xyz+=w.y*outgoing-w.x*incoming;
+    exposure=p.w+dot(w,vec2(before.w,after.w)-p.w);
   #endif
   #ifdef PEOPLE_VOLUME
-    // Interpolate at half knots in rest space so light stays attached
-    // to the same bundle as the head turns and the tips swing.
+    // Keep rest-space lighting continuous along the subdivided spline.
     vec3 site=knot.xyz;
     #ifdef PEOPLE_WISP
       if(gl_VertexID%4>=2)site=.5*(site+readKnot(k+1).xyz);
+    #else
+      site+=w.x*(prev.xyz-site)+w.y*(next.xyz-site);
     #endif
     vec4 volume=texture(groom,(2.+60.*site)/64.);
     exposure=.65*exposure+.35*volume.a*volume.a;
   #endif
   vec3 tangent=d*inversesqrt(max(dot(d,d),1.e-14));
+  vec2 seed=fract((float(HAIR_ID)+.5)*vec2(.618034,.414214));
+  float weight=1.;
+  #if !defined(PEOPLE_HAIR_DEPTH) && !defined(PEOPLE_WISP) && !defined(PEOPLE_CORE)
+    float share=split*(1.-smoothstep(1.7,4.,curve));
+    weight=1.-share;
+    if(lane!=0){
+      float hand=lane==1?-1.:1.;
+      seed=fract(seed+hand*vec2(.3703,.2871));
+      // Vary the point of widest separation and the turn of each fibre.
+      // The quartic envelope and its slope both vanish at the endpoints:
+      // no floating roots or broken tangent at the join.
+      vec3 n=p.xyz-skull;
+      vec3 across=cross(n,tangent);
+      across*=inversesqrt(max(1.e-12,dot(across,across)));
+      float arc=curve*(1.-.25*curve),slope=arc*(2.-curve);
+      float speed=.48+1.50*seed.x,phase=(curve-2.)*speed+3.1*(seed.y-.5);
+      float turn=.33+.76*cos(phase),rate=-.76*speed*sin(phase);
+      float lengthM=max(.001,length(d));
+      float rise=smoothstep(.0008,.012,lengthM)*(.00084+.00134*seed.y);
+      p.xyz+=hand*across*(rise*arc*arc*turn);
+      tangent=normalize(tangent+hand*across*(rise*(slope*turn+arc*arc*rate)/lengthM));
+      weight=share*.5;
+    }
+  #endif
+  float loose=smoothstep(.04,.52,exposure);
+  #ifndef PEOPLE_HAIR_DEPTH
+    veil=hairTransmission(p.xyz,loose);
+  #endif
   vec3 v=(modelViewMatrix*vec4(p.xyz,1.)).xyz;
   vec3 line=mat3(modelViewMatrix)*tangent;
   vec3 side=cross(line,isOrthographic?vec3(0.,0.,-1.):v);
@@ -161,28 +225,42 @@ void main(){
   float signSide=(gl_VertexID%2==0)?-1.:1.;
   // Instance order is a stable prefix at every distance. Vary cuticle
   // angle and pigment by lock, independently of camera and animation.
-  vec2 seed=fract((float(HAIR_ID)+.5)*vec2(.618034,.414214));
   tilt=.032+.052*seed.y;
   float root=smoothstep(0.,nodes==20?.086:.32,t);
-  float taper=mix(.31+.24*seed.x,1.,root)*(1.-.81*smoothstep(.71,1.,t));
+  float heel=nodes==20?mix(.86,.43,smoothstep(.03,.34,exposure)):.43;
+  float taper=mix(heel+.19*(seed.x-.5),1.,root)*(1.-.81*smoothstep(.71,1.,t));
   // Buried bundles stand for multiple hairs. Individual flyaways do not.
-  // Keep the underlying locks continuous behind the translucent tips.
-  taper*=1.-.55*loose;
+  // Individual hairs emerge from the dense bundle gradually. In the
+  // sparse outer layer target a single fibre rather than a full card.
+  float isolated=smoothstep(.035,.46,exposure);
+  taper*=1.-.76*isolated;
+  #ifdef PEOPLE_WISP
+    // On the exposed layer the first millimetres are single hairs.
+    // Do not lay down a full-width opaque streak across the part.
+    taper*=.28+.57*smoothstep(0.,.20,t);
+  #elif defined(PEOPLE_FRINGE)
+    // New growth at the forehead is finer and less pigmented.
+    taper*=(.28+.29*seed.y)*(.24+.76*root);
+  #endif
   #if defined(PEOPLE_VOLUME) && !defined(PEOPLE_WISP)
     taper*=1.+.14*(1.-loose);
   #endif
-  float radius=.00015*dye.a*widthScale*taper*length(modelViewMatrix[0].xyz);
-  #ifdef PEOPLE_FINE
-    // Integrate a subpixel hair across neighbouring pixels. A wider strip
-    // with conserved opacity keeps dark isolated samples off the skin.
-    float pixel=2.*(isOrthographic?1.:-v.z)/(viewportHeight*projectionMatrix[1][1]);
-    float footprint=max(radius,pixel);
-    #ifdef PEOPLE_WISP
-      coverage=vec2(signSide,min(.87,1.38*radius/footprint));
-    #else
-      coverage=vec2(signSide,radius/footprint);
-    #endif
-    radius=footprint;
+  float radius=.00015*dye.a*widthScale*taper*weight*length(modelViewMatrix[0].xyz);
+  #ifdef PEOPLE_CORE
+    // Let sparse partings, individual flyaways and free lengths pass.
+    // Only shade the compact core where the native sky cone closes.
+    radius*=(1.-smoothstep(.012,.19,exposure))*(1.-smoothstep(5.,9.,curve));
+  #endif
+  #ifdef PEOPLE_STRAND_FILTER
+    // Cover some of the neighbouring pixel on long, isolated locks.
+    // Keep the true half-width for integrating the optical footprint.
+    float magnification=focalPixels/max(.001,(projectionMatrix*vec4(v,1.)).w);
+    float halfWidth=radius*magnification;
+    // Even a 40 µm flyaway covers a complete pixel footprint. Clipping
+    // this skirt to the physical diameter produces dotted silhouettes.
+    float skirt=.48*smoothstep(0.,.04,halfWidth);
+    strandSpan=vec2(signSide*(halfWidth+skirt),halfWidth);
+    radius+=skirt/max(.001,magnification);
   #endif
   gl_Position=projectionMatrix*vec4(v+side*radius*signSide,1.);
   #ifdef PEOPLE_HAIR_DEPTH
@@ -202,6 +280,9 @@ void main(){
   float fade=softAge*softAge;
   float silver=.19*fade+.68*smoothstep(seed.x,seed.x+.54,.92*fade);
   vec3 pigment=mix(dye.rgb*dye.rgb,vec3(.25,.235,.213)*(.75+.4*seed.y),silver);
+  #ifdef PEOPLE_FRINGE
+    pigment=mix(pigment,sqrt(pigment),.25);
+  #endif
   // Pigment varies between follicles. Longer paths inside a lock
   // absorb proportionally more light than the isolated outer strands.
   float path=.038+.18*(1.-sqrt(clamp(exposure,0.,1.)))+.038*(1.-root);
@@ -214,10 +295,9 @@ const fragmentShader=/* glsl */`
 #include <common>
 #include <lights_pars_begin>
 varying vec3 strand,viewRay,outward,colour;
-varying float exposure,tilt;
-#ifdef PEOPLE_FINE
-  varying vec2 coverage;
-#endif
+varying float exposure,tilt,veil;
+varying vec2 strandSpan;
+uniform vec3 faceDirectionWorld;
 vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float sl=clamp(dot(t,l),-1.,1.);
   float nl=dot(n,l);
@@ -240,9 +320,11 @@ vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float forward=max(0.,-lv);
   float transmit=forward*forward*crossSection*path*(.44+.56*secondary);
   float surface=smoothstep(-.42,.58,nl)*(.28+.72*smoothstep(-1.,-.24,lv));
-  return colour*diffuse*RECIPROCAL_PI+
-    (vec3(.024,.022,.021)*primary+colour*.20*secondary)*surface+
-    sqrt(colour)*vec3(.151,.111,.080)*transmit;
+  float direct=dot(l,mat3(viewMatrix)*faceDirectionWorld)>.99999?veil:1.;
+  float broad=.25+.75*direct;
+  return colour*diffuse*RECIPROCAL_PI*broad+
+    (vec3(.024,.022,.021)*primary*direct+colour*.20*secondary*broad)*surface+
+    sqrt(colour)*vec3(.151,.111,.080)*transmit*broad;
 }
 void main(){
   vec3 t=normalize(strand),v=normalize(viewRay),n=normalize(outward);
@@ -268,11 +350,15 @@ void main(){
   float sheen=exp(-6.3*sky*sky)*(.44+.56*max(0.,dot(n,viewMatrix[1].xyz)));
   vec3 indirect=colour*(.43+.51*open)+sqrt(colour)*(.013+.062*open)*sheen;
   gl_FragColor=vec4(indirect*fill*RECIPROCAL_PI+light*(.24+.72*open),1.);
-  #ifdef PEOPLE_WISP
-    gl_FragColor.a=coverage.y*(1.-smoothstep(.05,1.,abs(coverage.x)));
-  #elif defined(PEOPLE_FINE)
-    gl_FragColor.a=coverage.y*(1.-abs(coverage.x));
+  float opacity=min(2.*strandSpan.y,clamp(strandSpan.y+.5-abs(strandSpan.x),0.,1.));
+  #ifdef PEOPLE_CORE
+    opacity*=.61;
+  #elif defined(PEOPLE_WISP)
+    opacity=min(.73,opacity);
+  #elif defined(PEOPLE_FRINGE)
+    opacity*=.54;
   #endif
+  gl_FragColor.a=opacity;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -430,8 +516,61 @@ function relaxLocks(texels,set,skull,count,redirected){
   }
 }
 
-// Keep opaque depth for the mass. Only genuinely exposed guides get
-// wider, translucent strips, avoiding the cost of blending a whole head.
+// Resolve lateral variation in the existing guide texture once. The
+// native solver supplies the part, silhouette, clumps and intrinsic curl.
+// Adjacent follicles share a slow turn, then slip within the clump with
+// independent phase and pitch. Work in metres of *arc length* so the
+// pattern follows a lock through animation and different portrait LODs.
+function settleFibres(texels,set,skull,count){
+  const step=set.grand/65535,inv=1/step;
+  const x=(skull.x-set.de[0])*inv,y=(skull.y-set.de[1])*inv,z=(skull.z-set.de[2])*inv;
+  const stride=4*set.noeuds,delta=new Float64Array(36);
+  // Only the crown needs this correction. Keep the lower lengths on
+  // the existing contact path, taper smoothly before the eighth knot.
+  for(let root=0;root<count*stride;root+=stride){
+    const px=texels[root],py=texels[root+1],pz=texels[root+2];
+    const dx=(px-x)*step,dy=(py-y)*step,dz=(pz-z)*step;
+    if(dy<=.055)continue;
+    const local=155*dx+229*dy-193*dz;
+    const drift=208*dx-91*dy+244*dz;
+    // Derive the individual wave from the packed root, not draw order.
+    let seed=Math.imul(px,73856093)^Math.imul(py,19349663)^Math.imul(pz,83492791);
+    seed=Math.imul(seed^(seed>>>16),0x45d9f3b);
+    const phase=(seed&65535)*(2*Math.PI/65536),pitch=64+(seed>>>16)*.00114;
+    let distance=0,bound=.055;
+    for(let j=4;j<=32;j+=4){
+      const i=root+j;
+      const vx=texels[i]-texels[i-4],vy=texels[i+1]-texels[i-3],vz=texels[i+2]-texels[i-2];
+      const length2=vx*vx+vy*vy+vz*vz,metres=Math.sqrt(length2)*step;
+      distance+=metres;
+      if(j<32){
+        // Displace perpendicular to both the radial and the local
+        // chord. Fine or tightly curled hairs have less room to slip.
+        const rx=texels[i]-x,ry=texels[i+1]-y,rz=texels[i+2]-z;
+        const a=texels[i+4]-texels[i-4],b=texels[i+5]-texels[i-3],c=texels[i+6]-texels[i-2];
+        const tx=ry*c-rz*b,ty=rz*a-rx*c,tz=rx*b-ry*a;
+        const shared=.00135*Math.sin(local+49*distance)+.00085*Math.sin(drift-71*distance);
+        const own=.00152*Math.sin(phase+pitch*distance);
+        const width=MathUtils.smoothstep(metres,.002,.013)*(1-MathUtils.smoothstep(j,16,32))*
+          MathUtils.smoothstep(ry*step,.026,.067);
+        const shift=(shared+own)*width*inv/Math.sqrt(1+tx*tx+ty*ty+tz*tz+(.04*inv)**2*length2);
+        delta[j]=shift*tx;delta[j+1]=shift*ty;delta[j+2]=shift*tz;
+      }
+      // |v + s*d|² − |v|² = 2s v·d + s² |d|². Limit the whole
+      // wave together to <= 5.5% squared strain before quantisation.
+      const a=delta[j]-delta[j-4],b=delta[j+1]-delta[j-3],c=delta[j+2]-delta[j-2];
+      const change=2*Math.abs(vx*a+vy*b+vz*c)+a*a+b*b+c*c;
+      bound=Math.max(bound,change/Math.max(1,length2));
+    }
+    const gain=.055/bound*MathUtils.smoothstep(dy,.055,.075);
+    for(let j=4;j<32;j+=4)for(let k=j;k<j+3;k++){
+      texels[root+k]=Math.round(MathUtils.clamp(texels[root+k]+gain*delta[k],0,65535));
+    }
+  }
+}
+
+// Split only exposed fibres into a softer veil. The dense layer keeps
+// writing depth and can use adaptive subdivision near the part.
 function separateGuides(texels,set,skull,count){
   const dense=[],loose=[];
   const bottom=(skull.y-.090-set.de[1])*65535/set.grand;
@@ -480,16 +619,47 @@ function makeSet(set,points,teintes,pose,fine=false){
     const redirected=clearJaw(texels,set,pose.skull.value,count);
     sweepTemples(texels,set,pose.skull.value,count,redirected);
     relaxLocks(texels,set,pose.skull.value,count,redirected);
+    settleFibres(texels,set,pose.skull.value,count);
   }
   const texture=new DataTexture(texels,1024,rows,RGBAIntegerFormat,UnsignedShortType);
   texture.needsUpdate=true;
   const split=nodes===20&&separateGuides(texels,set,pose.skull.value,count);
   const mobility=guideFreedom(texels,nodes,count,set.grand);
   const g=fibreGeometry(nodes,teintes.array,mobility,split?.[0]);
-  const uniforms={...UniformsUtils.clone(UniformsLib.lights),curves:{value:texture},
+  // Reuse a single denser strip across portrait distances. The light
+  // pass stays at its original budget and uses the same knot positions.
+  let portrait;
+  // The longest strip fits in 80 samples (19*4+1). Each optional
+  // root strip ends at node 4 and lives in a separate index window.
+  // No extra texture, per-frame allocation or draw call.
+  const fraction=Math.min(2/3,Math.max(0,1-1/set.vaut));
+  const ranges=[];
+  function geometry(cuts){
+    if(cuts===1)return g;
+    if(!portrait){
+      const samples=[];
+      for(let c=2;c<=4;c++){
+        const start=samples.length;
+        const strip=(first,n)=>{
+          for(let i=2*first;i<2*(first+n*c);i+=2)samples.push(i,i+1,i+2,i+1,i+3,i+2);
+        };
+        strip(0,nodes-1);
+        if(fraction>0){strip(80,4);strip(160,4);}
+        ranges[c]=[start,samples.length-start];
+      }
+      portrait=new InstancedBufferGeometry();
+      portrait.setIndex(samples);
+      for(const [key,attr] of Object.entries(g.attributes))portrait.setAttribute(key,attr);
+    }
+    portrait.setDrawRange(...ranges[cuts]);
+    return portrait;
+  }
+  const uniforms={...UniformsUtils.clone(UniformsLib.lights),cuts:{value:1},curves:{value:texture},
     corner:{value:new Vector3().fromArray(set.de)},span:{value:set.grand},nodes:{value:nodes},
-    widthScale:{value:1},viewportHeight:{value:1},...pose};
-  const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true});
+    widthScale:{value:1},split:{value:0},focalPixels:{value:1},...pose,faceBlend:{value:0},faceDepth:{value:null},
+    faceProjection:{value:new Matrix4()},faceDirectionWorld:{value:new Vector3()},shadowRange:{value:0}};
+  const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true,
+    defines:{PEOPLE_STRAND_FILTER:1},transparent:true,forceSinglePass:true,depthWrite:true});
   if(nodes===20){
     uniforms.groom={value:hairVolume(texels,count,set.grand)};
     material.defines.PEOPLE_VOLUME=1;
@@ -500,23 +670,68 @@ function makeSet(set,points,teintes,pose,fine=false){
     material.defines.PEOPLE_SELECTION=1;
     const geometry=fibreGeometry(nodes,teintes.array,mobility,split[1],true);
     veil=new Mesh(geometry,new ShaderMaterial({uniforms,vertexShader,fragmentShader,
-      defines:{PEOPLE_SELECTION:1,PEOPLE_FINE:1,PEOPLE_WISP:1,PEOPLE_VOLUME:1},
+      defines:{PEOPLE_SELECTION:1,PEOPLE_STRAND_FILTER:1,PEOPLE_WISP:1,PEOPLE_VOLUME:1},
       side:DoubleSide,lights:true,transparent:true,depthWrite:false,forceSinglePass:true}));
     veil.name='People flyaways';
     veil.frustumCulled=false;
   }
   if(fine){
-    material.transparent=true;
     material.depthWrite=false;
-    material.forceSinglePass=true;
-    material.defines.PEOPLE_FINE=1;
+    material.defines.PEOPLE_FRINGE=1;
   }
   mesh.name=fine?'People hairline':'People strands '+nodes;
+
+  // Resolve the compact hair mass before the nearest subpixel fibres
+  // take depth. A small fair sample from the same GLB, integrated by
+  // transmittance, prevents the skull outline showing through the crown.
+  let core;
+  if(nodes===20&&fraction>0){
+    const base=new InstancedBufferGeometry();
+    base.setIndex(g.index);base.setDrawRange(0,9*6);
+    const n=base.instanceCount=Math.min(g.attributes.dye.count,3072);
+    for(const [key,attr] of Object.entries(g.attributes))base.setAttribute(key,attr);
+    const fill=new ShaderMaterial({vertexShader,fragmentShader,side:DoubleSide,lights:true,
+      uniforms:{...uniforms,cuts:{value:1},split:{value:0},widthScale:{value:0}},
+      defines:{...material.defines,PEOPLE_CORE:1},transparent:true,forceSinglePass:true,depthWrite:false});
+    core=new Mesh(base,fill);
+    core.frustumCulled=false;
+    core.name='People follicle groups';
+    mesh.add(core);
+  }
+  // At portrait scale a ribbon's rectangular edge projects a false
+  // sawtooth onto the forehead. Take a stable prefix of the actual
+  // follicles in the face map, preserving their integrated coverage.
+  // This shadow pass only writes depth and never reads its own target.
+  if(!fine)mesh.faceShadow=receivers=>{
+    const shadow=fibreGeometry(nodes,teintes.array,mobility);
+    const n=shadow.instanceCount=Math.min(count,3072);
+    const depth=new ShaderMaterial({side:DoubleSide,colorWrite:false,
+      uniforms:{...uniforms,cuts:{value:1},split:{value:0},widthScale:{value:set.vaut*count/n}},
+      vertexShader,defines:{PEOPLE_HAIR_DEPTH:1},
+      fragmentShader:'void main(){gl_FragColor=vec4(0.);}'});
+    // Both layers receive the same local light. Leave the depth-only
+    // copy independent of the map it is about to write.
+    if(receivers){
+      Object.assign(uniforms,receivers);
+      if(core)Object.assign(core.material.uniforms,receivers);
+    }
+    return new Mesh(shadow,depth);
+  };
   mesh.frustumCulled=false; // positions live in the lookup texture
   mesh.visible=false;
-  return {mesh,veil,mobility,update(pixels,height){
-    uniforms.viewportHeight.value=height;
+  return {mesh,veil,mobility,update(pixels,focalPixels){
+    uniforms.focalPixels.value=focalPixels;
     const drawn=Math.min(count,Math.ceil(pixels*(fine?5:nodes===20?22:34)));
+    const cuts=nodes===20?(pixels>1400?4:pixels>700?3:pixels>310?2:1):1;
+    uniforms.cuts.value=cuts;
+    uniforms.split.value=cuts>1?fraction*MathUtils.smoothstep(pixels,310,650):0;
+    if(core){
+      core.visible=pixels>170;
+      core.material.uniforms.widthScale.value=set.vaut*count/core.geometry.instanceCount*
+        MathUtils.smoothstep(pixels,170,306);
+      core.renderOrder=mesh.renderOrder-1;
+    }
+    mesh.geometry=geometry(cuts);
     if(veil){
       // Prefix selection keeps the same strands when zooming between LODs.
       const ids=veil.geometry.attributes.guide.array;
@@ -526,8 +741,8 @@ function makeSet(set,points,teintes,pose,fine=false){
         if(ids[mid]<drawn)lo=mid+1;else hi=mid;
       }
       veil.geometry.instanceCount=lo;
-      g.instanceCount=drawn-lo;
-    }else g.instanceCount=drawn;
+      mesh.geometry.instanceCount=drawn-lo;
+    }else mesh.geometry.instanceCount=drawn;
     uniforms.widthScale.value=set.vaut*(fine?Math.min(1.6,count/drawn):count/drawn);
   },dispose(){
     if(veil){
@@ -536,6 +751,8 @@ function makeSet(set,points,teintes,pose,fine=false){
       veil.material.dispose();
     }
     mesh.removeFromParent();
+    if(core){core.geometry.dispose();core.material.dispose();}
+    portrait?.dispose();
     g.dispose();
     texture.dispose();
     uniforms.groom?.value.dispose();
@@ -546,9 +763,10 @@ function makeSet(set,points,teintes,pose,fine=false){
 // GLTFLoader resolves accessors referenced only through extras on demand.
 // Ribbons remain visible while the data loads, on stage models without
 // curves, and below the size at which the curves can be resolved.
-export function createPeopleHair(gltf,softAge={value:0}){
+export function createPeopleHair(gltf,softAge={value:0},groups){
   const ribbons=gltf.scene.getObjectByName('hair');
-  const sets=ribbons?.userData.this?.meches;
+  const embedded=ribbons?.userData.this?.meches;
+  const sets=embedded??(ribbons&&groups);
   if(!sets?.length)return {ready:Promise.resolve(),update(){},dispose(){}};
   const visible=ribbons.visible,head=ribbons.parent;
   const skull=ribbons.position.clone().negate(),centre=new Vector3();
@@ -601,10 +819,22 @@ export function createPeopleHair(gltf,softAge={value:0}){
   }
   let disposed=false,near=false;
   const read=id=>gltf.parser.getDependency('accessor',id);
-  const ready=Promise.all(sets.map(set=>Promise.all([read(set.points),read(set.teintes)]))).then(data=>{
+  function source(set){
+    if(embedded)return Promise.all([read(set.points),read(set.teintes)]);
+    // Use the very same normalized controls as a Lead accessor. JPEG
+    // lengths are arbitrary, so an aligned Uint16 view is not guaranteed.
+    const bytes=set.points;
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const points=new Uint16Array(bytes.length/2);
+    for(let i=0;i<points.length;i++)points[i]=view.getUint16(2*i,true);
+    return [new BufferAttribute(points,4,true),new BufferAttribute(Uint8Array.from(set.teintes),4,true)];
+  }
+  const ready=Promise.all(sets.map(source)).then(data=>{
     if(disposed)return;
     for(const [i,[points,colours]] of data.entries()){
-      const layer=makeSet(sets[i],points,colours,pose);
+      // Do not retain the JPEG buffer through a subarray of the companion.
+      const {noeuds,de,grand,vaut}=sets[i];
+      const layer=makeSet({noeuds,de,grand,vaut},points,colours,pose);
       attach(layer.mesh);
       if(layer.veil)attach(layer.veil);
       layers.push(layer);
@@ -621,6 +851,9 @@ export function createPeopleHair(gltf,softAge={value:0}){
         geometry.setAttribute('mobility',new InstancedBufferAttribute(layers[0].mobility,1,true));
         geometry.instanceCount=Math.min(count,data[0][1].count);
         proxy.geometry=geometry;
+        // WebGLShadowMap copies the source material's alpha map and
+        // test onto the depth pass. Curve strips have no ribbon UVs.
+        proxy.material=layer.material;
         proxy.customDepthMaterial=new MeshDepthMaterial({side:DoubleSide});
         // Preserve the bulk of each bundle while leaving gaps for light
         // between the exposed guides. Keep shadow width independent of LOD.
@@ -652,7 +885,8 @@ export function createPeopleHair(gltf,softAge={value:0}){
     centre.setFromMatrixPosition(head.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
     const depth=camera.isOrthographicCamera?1:-centre.z;
     const scale=centre.setFromMatrixScale(head.matrixWorld).y;
-    const pixels=.11*scale*viewportHeight*camera.projectionMatrix.elements[5]/depth;
+    const focalPixels=.5*viewportHeight*camera.projectionMatrix.elements[5];
+    const pixels=.22*scale*focalPixels/depth;
     near=visible&&pixels>(near?64:80);
     ribbons.visible=visible&&!near;
     proxy.visible=near&&ribbons.castShadow;
@@ -668,7 +902,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
     for(const layer of layers){
       layer.mesh.visible=near;
       if(layer.veil)layer.veil.visible=near;
-      if(near)layer.update(pixels,viewportHeight);
+      if(near)layer.update(pixels,focalPixels);
     }
   }
   function dispose(){

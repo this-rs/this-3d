@@ -1,0 +1,233 @@
+import {test} from 'node:test';
+import {ok,equal,deepEqual,notDeepEqual} from 'node:assert/strict';
+import {Bone,BufferAttribute,Group,MeshStandardMaterial,Skeleton,SkinnedMesh,SphereGeometry,Vector3} from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {createNails} from '../presentation/people-nails.js';
+
+// A bilateral fixture exercises both the fitting and live response without
+// a catalogue export. Rotate an elliptical distal pad around its long axis.
+function hands(t,profile,radius=.007,angle=.18){
+  const root=new Group(),bones=[new Bone()],pads=[];
+  root.add(bones[0]);
+  for(const [side,sign] of [['Left',1],['Right',-1]]){
+    const base=new Bone(),tip=new Bone();
+    base.name=side+'HandIndex2';tip.name=side+'HandIndex3';
+    base.position.x=sign*.04;tip.position.y=-.018;
+    bones[0].add(base);base.add(tip);bones.push(base,tip);
+    const g=new SphereGeometry(1,20,20);
+    g.scale(.0059,.017,radius).rotateY(sign*angle).translate(sign*.04,-.025,0);
+    const n=g.attributes.position.count;
+    const j=new Uint8Array(n*4),w=new Uint8Array(n*4);
+    for(let i=0;i<n;i++){j[i*4]=bones.length-1;w[i*4]=255;}
+    g.setAttribute('skinIndex',new BufferAttribute(j,4));
+    g.setAttribute('skinWeight',new BufferAttribute(w,4,true));
+    g.setAttribute('digitChart',new BufferAttribute(new Float32Array(n*3),3));
+    pads.push(g);
+  }
+  const material=new MeshStandardMaterial({name:'body'});
+  const body=new SkinnedMesh(mergeGeometries(pads),material);
+  root.add(body);root.updateMatrixWorld(true);
+  body.bind(new Skeleton(bones));
+  const result=createNails(root,profile);
+  equal(result.plates.length,2);
+  // Distant actors may compile before their first close update.
+  const geom=result.mesh.geometry;
+  equal(geom.attributes.normal.count,geom.attributes.position.count);
+  result.update(null,0);
+  t.after(()=>{
+    result.dispose();
+    equal(body.geometry.attributes.nailSource,undefined);
+    equal(body.material.userData.nailLayer,undefined);
+    body.geometry.dispose();body.material.dispose();body.skeleton.dispose();
+    for(const g of pads)g.dispose();
+  });
+  return result;
+}
+
+test('the plate follows the real dorsal section and the stable individual profile',t=>{
+  const profile={age:37,seed:1702,skin:.38,fatMm:8,muscle:.92,blood:1.04};
+  const a=hands(t,profile),b=hands(t,{...profile});
+  const other=hands(t,{...profile,seed:8755});
+  const broad=hands(t,profile,.009),rotated=hands(t,profile,.007,-.18);
+  const coords=n=>n.mesh.geometry.attributes.position.array;
+  deepEqual(coords(a),coords(b));
+  notDeepEqual(coords(a),coords(other));
+  notDeepEqual(a.plates[0].traits,a.plates[1].traits);
+  for(const [i,plate] of a.plates.entries()){
+    ok(broad.plates[i].widthM>plate.widthM*1.14);
+    ok(rotated.plates[i].up.angleTo(plate.up)>.03);
+    ok(plate.grid.every(h=>h.clearance>.000049&&h.clearance<.002));
+    const {position:p}=a.mesh.geometry.attributes;
+    const at=i=>new Vector3().fromBufferAttribute(p,plate.start+i);
+    const normal=at(103).sub(at(91)).cross(at(188).sub(at(6))).normalize();
+    for(let y=0;y<14;y++)for(let x=0;x<12;x++){
+      const k=y*13+x;
+      for(const [l,m,n] of [[k,k+1,k+13],[k+13,k+1,k+14]]){
+        ok(at(m).sub(at(l)).cross(at(n).sub(at(l))).dot(normal)>0);
+      }
+    }
+  }
+});
+
+test('bed colour responds only to the loaded side, holds on pause and recovers after release',t=>{
+  const nails=hands(t);
+  const [left,right]=nails.plates;
+  const {bedResponse,position}=nails.mesh.geometry.attributes;
+  const initial=position.array.slice();
+  const grip=[{grip:.85},{grip:0}];
+  nails.update(null,.08,grip);
+  const engaged=left.pressure;
+  ok(engaged>.1&&engaged<.8);
+  equal(bedResponse.getX(left.start),Math.fround(engaged));
+  equal(bedResponse.getX(right.start),0);
+  nails.update(null,.08,grip);
+  equal(left.pressure,engaged);
+  nails.update(null,.16,[{grip:0},{grip:0}]);
+  ok(left.pressure>0&&left.pressure<engaged);
+  nails.update(null,1,undefined,{side:'right',pinch:1});
+  equal(left.pressure,0);
+  ok(right.pressure>.2);
+  deepEqual(position.array,initial);
+});
+
+test('the distal silhouette rounds into the side walls and the folds rejoin the fingertip',t=>{
+  for(const [seed,radius] of [[54,.006],[271,.009]]){
+    const nails=hands(t,{seed,age:66},radius);
+    const {geometry:g}=nails.mesh;
+    const at=i=>new Vector3().fromBufferAttribute(g.attributes.position,i);
+    for(const attr of Object.values(g.attributes))equal(attr.count,g.attributes.position.count);
+    for(const {grid,start,stop,outline,contour,fold,wallCount,rimCount} of nails.plates){
+      equal(start+grid.length+wallCount*contour.length,fold);
+      equal(stop,fold+rimCount*contour.length);
+      const n=contour.length,steps=n/outline.length;
+      ok(steps>=2&&Number.isInteger(steps));
+      const edge=i=>contour[(i+n)%n];
+      for(let i=0;i<n;i++){
+        const a=edge(i-1),b=edge(i),c=edge(i+1);
+        const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;
+        const turn=Math.atan2(x*v-y*u,x*u+y*v)*180/Math.PI;
+        ok(turn>0&&turn<14,'convex outline without a sharp corner');
+        const wall=start+grid.length+wallCount*i;
+        const p=at(wall);
+        if(i%steps===0)deepEqual(p,at(start+outline[i/steps]));
+        const thickness=g.attributes.plateDepth;
+        equal(thickness.getX(wall),0);
+        const dir=at(wall+wallCount-1).sub(p).normalize();
+        for(let j=1;j<wallCount;j++){
+          ok(thickness.getX(wall+j)>thickness.getX(wall+j-1));
+          const depth=at(wall+j).sub(p).dot(dir);
+          ok(Math.abs(depth*1000-thickness.getX(wall+j))<.0002);
+        }
+        const q=at(wall+1).sub(p),r=at(wall+2).sub(p),s=at(wall+wallCount-1).sub(p);
+        ok(q.length()>0&&q.length()<r.length()&&r.length()<s.length());
+        ok(q.angleTo(s)>r.angleTo(s),'the upper bevel turns into the side wall');
+        ok(s.length()>=b.clearance+.0001,'wall continues below the skin');
+        if(b.t<.75){
+          const j=fold+rimCount*i;
+          const ridge=at(j+5).sub(p),outer=at(j+rimCount-1).sub(p);
+          ok(ridge.dot(s)<outer.dot(s),'outer fold descends to the skin');
+        }
+      }
+    }
+  }
+});
+
+test('keratin detail stays in millimetres on each digit and covers the fold without a seam',t=>{
+  const nails=hands(t,{seed:12,age:40});
+  const {bedMetric,position}=nails.mesh.geometry.attributes;
+  const at=i=>new Vector3().fromBufferAttribute(bedMetric,i);
+  equal(position.count,bedMetric.count);
+  ok(bedMetric.array.every(Number.isFinite));
+  for(const plate of nails.plates){
+    const {grid,start,fold,rimCount}=plate;
+    for(const [i,h] of grid.entries()){
+      const p=at(start+i);
+      ok(Math.abs(p.x-1000*h.x)<.00001&&Math.abs(p.y-1000*h.y)<.00001);
+      ok(Math.abs(p.z-1000*plate.traits.depth)<.00001);
+    }
+    for(let i=0;i<plate.contour.length;i++){
+      const n=fold+rimCount*i;
+      const span=at(n).distanceTo(at(n+rimCount-1));
+      ok(span>.4&&span<2.1);
+    }
+  }
+});
+
+test('the refined top segments close the original grid and remain separate from the bevel',t=>{
+  const nails=hands(t,{seed:85,age:71});
+  const g=nails.mesh.geometry;
+  const {position,plateDepth}=g.attributes;
+  const at=i=>new Vector3().fromBufferAttribute(position,i);
+  for(const {start,grid,outline,fold,stop,contour,wallCount} of nails.plates){
+    const first=start+grid.length;
+    equal(grid.length,195);
+    equal(outline.length,52);
+    for(let i=start;i<first;i++)equal(plateDepth.getX(i),0);
+    for(let i=fold;i<stop;i++)equal(plateDepth.getX(i),0);
+    const dorsal=at(first).sub(at(first+wallCount-1)).normalize();
+    let filled=0;
+    for(let i=0;i<g.index.count;i+=3){
+      const ids=[0,1,2].map(j=>g.index.getX(i+j));
+      if(!ids.every(j=>j>=start&&j<fold&&plateDepth.getX(j)===0))continue;
+      if(!ids.some(j=>j>=first))continue;
+      const [a,b,c]=ids.map(at);
+      ok(b.sub(a).cross(c.sub(a)).dot(dorsal)>0,'outward winding at the bevel');
+      filled++;
+    }
+    equal(filled,contour.length-outline.length);
+  }
+});
+
+test('the refractive offsets and the highlight frame follow each measured plate',t=>{
+  const nails=hands(t,{age:55,seed:137});
+  const shader={uniforms:{},vertexShader:'',fragmentShader:''};
+  nails.mesh.material.onBeforeCompile(shader);
+  const {plateScale,growthAxes}=shader.uniforms;
+  for(const [i,p] of nails.plates.entries()){
+    const id=nails.mesh.geometry.attributes.plateId;
+    for(let k=p.start;k<p.stop;k++)equal(id.getX(k),i);
+    const y=new Vector3().fromArray(growthAxes.value,3*i);
+    ok(Math.abs(y.length()-1)<1e-6);
+    ok(y.dot(p.axis)>.9);
+    ok(Math.abs(plateScale.value[2*i]*p.widthM-.002)<1e-8);
+    ok(Math.abs(plateScale.value[2*i+1]*p.lengthM-.001)<1e-8);
+  }
+});
+
+test('the cuticle hands over only its supported outer rows to the moving pad',t=>{
+  const nails=hands(t,{seed:85,age:71});
+  const response=nails.mesh.geometry.attributes.bedResponse;
+  for(const p of nails.plates){
+    let active=0;
+    for(let i=p.start;i<p.stop;i++){
+      const support=response.getW(i);
+      ok(support>=0&&support<=1);
+      if(i<p.fold||(i-p.fold)%p.rimCount<5)equal(support,0);
+      else if(support>.5)active++;
+    }
+    ok(active>p.contour.length);
+  }
+});
+
+test('matrix parameters are stable across reloads and vary with the phalanx',t=>{
+  for(const seed of [0,31,43,751]){
+    const a=hands(t,{seed,age:26}),b=hands(t,{seed,age:26}),old=hands(t,{seed,age:78});
+    const optical=actor=>{
+      const shader={uniforms:{},vertexShader:'',fragmentShader:''};
+      actor.mesh.material.onBeforeCompile(shader);
+      return shader.uniforms.matrixTraits.value;
+    };
+    const young=optical(a),mature=optical(old);
+    deepEqual(young,optical(b));
+    notDeepEqual(young.slice(0,4),young.slice(4,8));
+    for(const [i,p] of a.plates.entries()){
+      const {hydration,perfused,fluting,fan}=p.traits;
+      deepEqual(young.slice(4*i,4*i+4),Float32Array.of(hydration,perfused,fluting,fan));
+      ok(hydration>0&&hydration<1&&perfused>0&&fluting>0);
+      ok(mature[4*i]<=young[4*i]&&mature[4*i+2]>=young[4*i+2]);
+      for(const h of p.grid)ok(1+fan*h.y/p.lengthM>.75);
+      for(const {radii} of p.lip)
+        ok(radii.every((r,i)=>i===0||r>radii[i-1]));
+    }
+  }
+});

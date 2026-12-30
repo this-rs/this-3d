@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import {districtDefine,embedDistrict,readDistrict} from './district-page.mjs';
-import {embedLead} from './lead-page.mjs';
+import {districtDefine,embedDistrict,readAnatomyBundle,readDistrict,readSkinDetail} from './district-page.mjs';
+import {bakeLeadThickness,embedLead} from './lead-page.mjs';
 // From web/ run node examples/descent/offline.mjs /path/to/nadir.html
 import {buildSync} from 'esbuild';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -41,7 +41,8 @@ function previewSource(value){
 // Pass the output directory from capture-weather.mjs to embed the
 // optional recording. No network request is needed in this configuration.
 let atlas;
-export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previewOrigin,lead,district}={}){
+export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previewOrigin,lead,district,portrait=false}={}){
+  if(portrait&&(!lead||!district||recordingDirectory))throw Error('Use --portrait-ville with --lead and --district, without a recording');
   if(previewOrigin!==undefined&&!gpuOnly)throw Error('Use --preview-origin with --gpu-only');
   let connect=previewSource(previewOrigin);
   if(lead){
@@ -72,6 +73,7 @@ export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previ
     html=html.replace(/<template(?: id="software-flight")?>[\s\S]*?<\/template>/g,'')
       .replace('<meta charset="utf-8">',`$&\n<meta http-equiv="Content-Security-Policy" content="connect-src ${connect}">`);
   }
+  if(portrait)html=html.replace('<main>','<main>\n<script>if(!location.hash)location.replace("#portrait-ville")</script>');
   if(recordingDirectory){
     const data=(name,type)=>'data:'+type+';base64,'+readFileSync(resolve(recordingDirectory,name),'base64');
     const video=data('nadir-vent.mp4','video/mp4'),poster=data('nadir-vent.jpg','image/jpeg');
@@ -89,5 +91,16 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   const leadPath=process.argv.slice(3).find(value=>value.startsWith('--lead='))?.slice('--lead='.length);
   const lead=leadPath===undefined?undefined:readFileSync(resolve(leadPath));
   const district=readDistrict(process.argv.find(arg=>arg.startsWith('--district='))?.slice(11));
-  writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin,lead,district}));
+  const people=process.argv.slice(3).filter(arg=>arg.startsWith('--passant='));
+  if(people.length){
+    if(!lead||!district||people.length>2)throw Error('Use one or two --passant with --lead and --district');
+    district.details=people.map(arg=>readSkinDetail(resolve(arg.slice(10))));
+    district.people=people.map(arg=>bakeLeadThickness(readFileSync(resolve(arg.slice(10))),THREE));
+  }
+  const anatomyKernel=process.argv.slice(3).find(value=>value.startsWith('--anatomie='))?.slice('--anatomie='.length);
+  if(anatomyKernel!==undefined){
+    if(!anatomyKernel||!lead||!district)throw Error('Use --anatomie=people-live.wasm with --lead and --district');
+    district.anatomy=readAnatomyBundle(anatomyKernel,[leadPath,...people.map(arg=>arg.slice(10))]);
+  }
+  writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin,lead,district,portrait:process.argv.includes('--portrait-ville')}));
 }

@@ -422,7 +422,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,crowdSize=0,onPerformance,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
   const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -467,13 +467,32 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const cloudDensity=cloudDetail(),weather=weatherField();
   // The optional People build has its own offline payload. Keep both
   // its decoder and the GLB out of the ordinary lightweight player.
-  const character=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
-    ?import('../../presentation/people-lead.js').then(({embeddedBytes,createPeopleLead})=>
-      createPeopleLead(embeddedBytes(document.getElementById('people-lead')),skin)):undefined;
-  const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
+  const cast=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
+    ?import('../../presentation/people-lead.js').then(async({embeddedBytes,embeddedAnatomy,createPeopleLead})=>{
+      const anatomy=await embeddedAnatomy();
+      const character=createPeopleLead(embeddedBytes(document.getElementById('people-lead')),{...skin,anatomy:anatomy(0)});
+      const residents=document.querySelectorAll('[data-pedestrian]');
+      const crowd=districtSite&&residents.length
+        ?import('./district-people.js').then(({districtPeople})=>districtPeople(districtSite,residents,anatomy,skin?.vesselMap,crowdSize)):undefined;
+      return Promise.all([character,crowd]);
+    }):[];
+  const [initial,materials,trees,[lead,people]]=await Promise.all([terrain,images,loadTrees(),cast]);
+  if(lead?.contacts?.length)canvas.dataset.contacts=[lead.contacts.reduce((n,c)=>n+c.samples,0),
+    ...people?.contactSamples??[]].join(',');
+  if(lead?.volume?.())canvas.dataset.colonnes=[lead.volume().columns,...people?.columns??[]].join(',');
+  if(people?.detail?.some(Boolean))canvas.dataset.details='0';
+  if(lead?.anatomyPoints)canvas.dataset.anatomie=[lead.anatomyPoints,...people?.anatomyPoints??[]].join(',');
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={lead,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  let controls;
+  if(typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__&&lead){
+    const {peopleControls}=await import('./people-controls.js');
+    controls=peopleControls(lead,{parent:canvas.parentNode,source:document.getElementById('people-voice')?.src,
+      resume:onPerformance,change:()=>onPerformance?.(false),
+      initial:skin?.expression});
+    controls.host.hidden=true;
+  }
+  const shared={lead,people,crowdSize,controls,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,trees.wood);
@@ -761,6 +780,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const froth=createFroth({sample:wake.sample,uniforms});
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
   const lead=shared.lead;
+  const pedestrians=site?shared.people?.bind({scene,sun,sunMap,light,height:walkHeight,material:town.material,wardrobe:shared.wardrobe}):null;
   if(lead){
     const key=new THREE.DirectionalLight();
     key.position.copy(sun);
@@ -1114,7 +1134,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       return report;
     }finally{camera.clearViewOffset();}
   }
-  function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
+  function drawFrame(progress,{crowded=false,yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
     thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
@@ -1397,14 +1417,33 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         }
         lead.group.visible=avatar.mesh.visible&&!wetsuit;
         avatar.mesh.layers.mask=lead.group.visible?0:1;
+        if(shared.controls.host.hidden===lead.group.visible){
+          shared.controls.host.hidden=!lead.group.visible;
+          shared.controls.pause(!lead.group.visible);
+        }
         if(lead.group.visible){
           camera.updateMatrixWorld();
           // A dry, planted walker can stop its gait clock. Blinks and
           // hair still follow the live surface clock, including at rest.
-          lead.update(camera,size.y,time,avatar,moving);
+          const action=shared.controls.sample(time);
+          lead.update(camera,size.y,time,avatar,moving,action);
+          if(action.squeeze||action.tool||canvas.dataset.serrage){
+            canvas.dataset.serrage=String(action.squeeze??0);
+            canvas.dataset.masse=String(lead.loads?.()?.[1]?.massKg??0);
+          }
           lead.shade(renderer,camera,size.y,sun);
         }
       }
+      const passing=pedestrians?.draw(renderer,camera,size.y,time,!under&&clearance<68,crowded)??0;
+      if(canvas.dataset.details!==undefined&&shared.people?.detail){
+        const ready=String(shared.people.detail.filter(d=>d?.state==='ready').length);
+        if(canvas.dataset.details!==ready)canvas.dataset.details=ready;
+      }
+      if(pedestrians&&shared.crowdSize){
+        const {population,detailed,triangles,travel,ms}=pedestrians.stats;
+        Object.assign(canvas.dataset,{population,detailed,triangles,travel:travel.toFixed(3),peopleMs:ms.toFixed(3)});
+      }
+      if(shared.people&&canvas.dataset.passants!==String(passing))canvas.dataset.passants=String(passing);
       // The old fixed 2 km switch changed terrain batches and the entire
       // sky in one draw. Below the shell an inward-looking camera can
       // already use the approach material. No need to clear or sample
@@ -1492,7 +1531,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         storm.lightning||storm.tornado>.04?weatherTime:0,
         tracks.revision,attitude.x,attitude.y,attitude.z,attitude.w,
         avatar.mesh.visible,avatar.mesh.visible&&(wet||runoff.drying||avatar.acting||avatar.settling)?elapsed:0,
-        hiker?.body.active?time:0,
+        hiker?.body.active||passing?time:0,
         avatar.mesh.visible?heading:0,wetsuit];
       const sameView=visiblePose && !forest.timber.growing && key.every((v,i)=>visiblePose[i]===v);
       // A weather tick invalidates radiance, not terrain visibility. A
@@ -1648,7 +1687,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
+      shared.controls?.dispose();
       shared.lead?.dispose();
+      shared.people?.dispose();
       shared.impostors.dispose();
       shared.rebuild?.dispose();
       forgetSharedGpu();
@@ -1676,6 +1717,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     forgetSharedGpu();
   }
   function releaseGpu(){
+    pedestrians?.dispose();
     avatar.dispose();
     habitat.dispose();
     flakes.dispose();
