@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {ok,equal,deepEqual,notDeepEqual} from 'node:assert/strict';
-import {Bone,BufferAttribute,Group,MeshStandardMaterial,Skeleton,SkinnedMesh,SphereGeometry,Vector3} from 'three';
+import {Bone,BufferAttribute,Group,MeshStandardMaterial,Ray,Skeleton,SkinnedMesh,SphereGeometry,Vector3} from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {createNails} from '../presentation/people-nails.js';
 
@@ -90,8 +90,37 @@ test('bed colour responds only to the loaded side, holds on pause and recovers a
   deepEqual(position.array,initial);
 });
 
+test('a local skin contact changes the vascular path under a colourless plate',t=>{
+  const nails=hands(t,{seed:85,age:40});
+  const {geometry,material,parent}=nails.mesh;
+  equal(geometry.attributes.color,undefined);
+  equal(material.vertexColors,false);
+  const {tissueMm}=geometry.attributes;
+  const [left,right]=nails.plates;
+  const initial=tissueMm.array.slice();
+  const skin=parent.geometry.attributes.position;
+  // Raise one dorsal triangle upstream of the tip, leaving the bone
+  // and the opposite hand stationary.
+  const h=left.grid[5*13+3];
+  for(const i of [h.a,h.b,h.c]){
+    const p=new Vector3().fromBufferAttribute(skin,i).addScaledVector(left.up,.00013);
+    skin.setXYZ(i,p.x,p.y,p.z);
+  }
+  nails.update(null,.07);
+  const path=tissueMm.array;
+  ok(path.subarray(left.start,left.fold).every(x=>x>.48&&x<2.1));
+  ok(path.subarray(left.start,left.fold).some((x,i)=>initial[left.start+i]-x>.04));
+  deepEqual(path.slice(right.start,right.stop),initial.slice(right.start,right.stop));
+  for(const p of [left,right]){
+    for(const [i,index] of p.outline.entries()){
+      const wall=p.start+p.grid.length+i*p.wallCount*p.contour.length/p.outline.length;
+      equal(path[wall],path[p.start+index]);
+    }
+  }
+});
+
 test('the distal silhouette rounds into the side walls and the folds rejoin the fingertip',t=>{
-  for(const [seed,radius] of [[54,.006],[271,.009]]){
+  for(const [seed,radius] of [[54,.006],[271,.009],[50171,.0076],[342075,.008]]){
     const nails=hands(t,{seed,age:66},radius);
     const {geometry:g}=nails.mesh;
     const at=i=>new Vector3().fromBufferAttribute(g.attributes.position,i);
@@ -336,6 +365,45 @@ test('a rounded corner beyond the pad keeps a finite wall at both ends of a chor
       for(const attr of ['position','normal','plateDepth'])ok(g.attributes[attr].array.every(Number.isFinite),attr);
       ok(Number.isFinite(g.boundingSphere.radius));
       for(const {contour} of nails.plates)ok(contour.every(h=>h.clearance>0&&h.clearance<.002));
+    }
+  }
+});
+
+test('the proximal film follows the fitted surface beneath a distinct living roll',t=>{
+  for(const [seed,radius,angle] of [[85,.006,-.13],[271,.009,.21]]){
+    const nails=hands(t,{seed,age:56},radius,angle);
+    const {position,bedResponse}=nails.mesh.geometry.attributes;
+    const at=i=>new Vector3().fromBufferAttribute(position,i);
+    const ray=new Ray(),hit=new Vector3();
+    for(const {start,grid,contour,wallCount,fold,rimCount} of nails.plates){
+      const triangles=[];
+      for(let j=0;j<14;j++)for(let k=0;k<12;k++){
+        const a=start+13*j+k,b=a+13;
+        triangles.push([at(a),at(a+1),at(b)],[at(b),at(a+1),at(b+1)]);
+      }
+      let roots=0;
+      for(const [i,p] of contour.entries()){
+        if(p.t!==0||Math.abs(p.r)>.5)continue;
+        roots++;
+        const j=start+grid.length+i*wallCount,k=fold+i*rimCount;
+        const wall=at(j),down=at(j+wallCount-1).sub(wall).normalize();
+        // Intersect the actual draw triangles, independently of the
+        // fit's cached support samples. The film thins towards its tip.
+        const layer=row=>{
+          const top=at(k+row);
+          ray.set(top,down);
+          ok(triangles.some(([a,b,c])=>ray.intersectTriangle(a,b,c,false,hit)));
+          return 1000*top.distanceTo(hit);
+        };
+        const tip=layer(0),adhered=layer(3);
+        ok(tip>.003&&tip<.015&&adhered>tip*2&&adhered<.07);
+        const rise=row=>-1000*at(k+row).sub(wall).dot(down);
+        const crown=Math.max(...Array.from({length:rimCount-5},(_,r)=>rise(5+r)));
+        ok(crown>.12&&crown<.5,'proximal roll relative to the nail surface');
+        ok(crown-rise(4)>.08&&crown-rise(rimCount-1)>.08,'roll has two slopes');
+        equal(bedResponse.getW(k+rimCount-1),1,'outer lip rejoins supported skin');
+      }
+      ok(roots>8);
     }
   }
 });

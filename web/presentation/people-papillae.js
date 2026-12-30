@@ -76,6 +76,13 @@ export function tessellatePad(g,id,step=.105){
   const p=new Float64Array(3*budget),n=new Float32Array(3*budget);
   const a=new Uint32Array(budget),b=new Uint32Array(budget);
   const mask=new Float32Array(budget),palm=new Float32Array(budget);
+  // A central ray can face the last few millimetres of pulp end-on.
+  // Palmar coverage alone would make this region as coarse as the
+  // nail bed. Measure its position along this particular fingertip.
+  const pad=g.attributes.digitPad;
+  let end=0;
+  if(!hand&&pad)for(const i of source)end=Math.max(end,pad.getY(i));
+  const cap=end>1?new Float32Array(budget):null;
   for(const [k,i] of source.entries()){
     const u=source[weld[k]];
     for(let d=0;d<3;d++){
@@ -84,6 +91,7 @@ export function tessellatePad(g,id,step=.105){
     }
     mask[k]=boundary.has(weld[k])?0:1;
     palm[k]=digitChart.getZ(u);
+    if(cap)cap[k]=pad.getY(u)/end;
   }
   let size=source.length;
   const midpoints=new Map();
@@ -93,7 +101,9 @@ export function tessellatePad(g,id,step=.105){
     const w=.5*(mask[i]+mask[j]);
     if(w===0)return -1;
     const v=.5*(palm[i]+palm[j]);
-    const coverage=ease((v+.39)/.56);
+    const axial=cap ? .5*(cap[i]+cap[j]) : 0;
+    const dome=ease((axial-.79)/.125);
+    const coverage=Math.max(ease((v+.16)/.36),.95*dome);
     // Keep dorsal structures and the transition at the distal crease
     // coarser. There is no ridge field beneath the keratin.
     const spacing=step+(hand?0:(1-coverage)*.47)+(1-w)**2*2.7;
@@ -102,6 +112,7 @@ export function tessellatePad(g,id,step=.105){
     if(d2<1e-6*spacing*spacing||size===budget)return -1;
     const k=size++,z=k*3;
     a[k]=i;b[k]=j;mask[k]=w;palm[k]=v;
+    if(cap)cap[k]=axial;
     const nx=n[x]+n[y],ny=n[x+1]+n[y+1],nz=n[x+2]+n[y+2];
     const length=Math.sqrt(nx*nx+ny*ny+nz*nz);
     const inv=1/Math.max(1.e-7,length);
@@ -109,8 +120,16 @@ export function tessellatePad(g,id,step=.105){
     // Signed sagitta from the endpoint tangent planes. Fade it under
     // the plate so the contact probes remain valid at the lateral nail.
     const curve=dx*(n[y]-n[x])+dy*(n[y+1]-n[x+1])+dz*(n[y+2]-n[x+2]);
-    const max=Math.min(.00023,.076*Math.sqrt(d2));
-    const sag=pass<4?(hand ? .86 : ease((v+.61)/.67))*w*Math.max(-max,Math.min(max,curve/8)):0;
+    // On the hinge the cage already follows flexion. An aggressive
+    // extra bend there can flatten the *whole* tip when the orientation
+    // guard encounters a sliver. Allow larger arcs only at the pole.
+    const blend=cap ? .26+.74*ease((axial-.43)/.33) : 1;
+    const capWeight=Math.max(dome,ease((v+.61)/.67));
+    const outside=hand?1:Math.max(ease((v+.57)/.5),ease((axial-.864)/.063));
+    const max=Math.min(.00023+dome*.00029,(.076+dome*.054)*Math.sqrt(d2),
+      .00004+outside*.00048);
+    const bend=hand ? .86 : blend*capWeight;
+    const sag=pass<(cap?5:4) ? bend*w*Math.max(-max,Math.min(max,curve/8)) : 0;
     p[z]=.5*(p[x]+p[y])+sag*n[z];
     p[z+1]=.5*(p[x+1]+p[y+1])+sag*n[z+1];
     p[z+2]=.5*(p[x+2]+p[y+2])+sag*n[z+2];
@@ -143,7 +162,7 @@ export function tessellatePad(g,id,step=.105){
     }
     if(size===prev)break;
     // Coarsen uniformly instead of truncating one side of a UV seam.
-    if(size===budget)return step<.19?tessellatePad(g,id,step*1.24):undefined;
+    if(size===budget)return step<.19?tessellatePad(g,id,step*(step<.11?1.09:1.24)):undefined;
     faces=next;
   }
   preserveOrientation(p,source.length,size,a,b,faces);
@@ -164,8 +183,8 @@ export function tessellatePad(g,id,step=.105){
         for(let i=0;i<source.length;i++)dst.setX(i,skinIndex.getX(source[i]));
         for(let i=source.length;i<size;i++)dst.setX(i,dst.getX(a[i]));
       }else for(let i=0;i<size;i++)dst.setX(i,value);
-    }else if(name==='fingerOffset')dst.setUsage(DynamicDrawUsage);
-    else if(!['fingerTurn','jointOffset','jointTurn'].includes(name)){
+    }else if(name==='fingerOffset'||name==='fingerTurn')dst.setUsage(DynamicDrawUsage);
+    else if(!['jointOffset','jointTurn'].includes(name)){
       for(const [k,i] of source.entries())dst.copyAt(k,src,i);
       for(let k=source.length;k<size;k++)for(let d=0;d<width;d++)
         dst.setComponent(k,d,.5*(dst.getComponent(a[k],d)+dst.getComponent(b[k],d)));
@@ -177,27 +196,66 @@ export function tessellatePad(g,id,step=.105){
 // Never duplicate the CPU joint or tissue solve at ridge resolution.
 // Transport the residual of each deformed source corner relative to
 // its terminal bone, then prolong that vector field onto the patch.
+function prolong(attr,first,a,b){
+  const values=attr.array;
+  for(let k=first;k<attr.count;k++){
+    const i=a[k]*3,j=b[k]*3,t=k*3;
+    values[t]=.5*(values[i]+values[j]);
+    values[t+1]=.5*(values[i+1]+values[j+1]);
+    values[t+2]=.5*(values[i+2]+values[j+2]);
+  }
+  attr.needsUpdate=true;
+}
+
 function follow(mesh,id,{geometry,source,a,b}){
   const frames=[],sample=new Vector3(),p=new Vector3();
-  const indices=id instanceof Set?id:[id];
-  for(const k of indices)frames[k]=new Matrix4();
-  const {position,fingerOffset,skinIndex}=geometry.attributes;
+  const indices=new Set(id instanceof Set?id:[id]);
+  const {position,normal,fingerOffset,fingerTurn,skinIndex}=geometry.attributes;
+  const src=mesh.geometry.attributes;
   const {bones,boneInverses}=mesh.skeleton;
-  const values=fingerOffset.array;
+  const direction=new Vector3(),dominant=new Vector3(),posed=new Vector3();
+  const axis=new Vector3(),swing=new Vector3();
+  if(fingerTurn)for(const i of source)for(let k=1;k<4;k++)
+    if(src.skinWeight.getComponent(i,k))indices.add(src.skinIndex.getComponent(i,k));
+  for(const k of indices)frames[k]=new Matrix4();
+  // On the mixed strip a rigid terminal normal can be several tens of
+  // degrees away from the adjacent skin when making a fist. Carry the
+  // weighted shading direction and the solver turns in the same Cayley
+  // coordinates as the hand shader. Leave the authored rest frame intact.
+  function rotate(attr,i){
+    if(!attr)return;
+    axis.fromBufferAttribute(attr,i);
+    if(!axis.lengthSq())return;
+    swing.crossVectors(axis,posed);
+    posed.addScaledVector(swing.add(sample.crossVectors(axis,swing)),2/(1+axis.lengthSq()));
+  }
+  function orient(i,frame){
+    const j=source[i];
+    direction.fromBufferAttribute(normal,i);
+    dominant.copy(direction).transformDirection(frame);
+    posed.copy(dominant).multiplyScalar(src.skinWeight.getX(j));
+    for(let k=1;k<4;k++){
+      const weight=src.skinWeight.getComponent(j,k);
+      if(weight)posed.addScaledVector(sample.copy(direction)
+        .transformDirection(frames[src.skinIndex.getComponent(j,k)]),weight);
+    }
+    posed.normalize();
+    rotate(src.fingerTurn,j);
+    rotate(src.jointTurn,j);
+    axis.crossVectors(dominant,posed).divideScalar(Math.max(.01,1+dominant.dot(posed)));
+    axis.toArray(fingerTurn.array,3*i);
+  }
   return ()=>{
     for(const k of indices)frames[k].multiplyMatrices(mesh.bindMatrixInverse,bones[k].matrixWorld)
       .multiply(boneInverses[k]).multiply(mesh.bindMatrix);
     for(let i=0;i<source.length;i++){
-      p.fromBufferAttribute(position,i).applyMatrix4(frames[skinIndex.getX(i)]);
-      mesh.getVertexPosition(source[i],sample).sub(p).toArray(values,3*i);
+      const frame=frames[skinIndex.getX(i)];
+      p.fromBufferAttribute(position,i).applyMatrix4(frame);
+      mesh.getVertexPosition(source[i],sample).sub(p).toArray(fingerOffset.array,3*i);
+      if(fingerTurn)orient(i,frame);
     }
-    for(let k=source.length;k<position.count;k++){
-      const i=a[k]*3,j=b[k]*3,t=k*3;
-      values[t]=.5*(values[i]+values[j]);
-      values[t+1]=.5*(values[i+1]+values[j+1]);
-      values[t+2]=.5*(values[i+2]+values[j+2]);
-    }
-    fingerOffset.needsUpdate=true;
+    prolong(fingerOffset,source.length,a,b);
+    if(fingerTurn)prolong(fingerTurn,source.length,a,b);
   };
 }
 

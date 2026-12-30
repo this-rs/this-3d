@@ -31,12 +31,38 @@ test('ten seated plates keep their shape during closure, opposition and lifting'
       for(const plate of plates){
         const {grid,name,start}=plate;
         ok(plate.widthM>.005&&plate.widthM<.021&&plate.lengthM>.006&&plate.lengthM<.024,file+name);
+        // A short trim cannot move the root up the whole phalanx.
+        // Include the pad between the free edge and the anatomical tip.
+        const span=plate.lengthM+plate.tipM-plate.traits.tip;
+        const ratio=plate.widthM/span;
+        ok(ratio>.76&&ratio<1.17,file+name+' fold to fingertip '+ratio);
+        const path=mesh.geometry.attributes.tissueMm;
+        for(let i=start;i<plate.fold;i++){
+          ok(path.getX(i)>.35&&path.getX(i)<2.1,file+name+' bed path');
+        }
         const mid=Math.floor(grid.length/2);
         const spans=[length(start,start+grid.length-1),length(start+mid-6,start+mid+6)];
         if(!ref.has(name))ref.set(name,spans);
         spans.forEach((s,i)=>ok(Math.abs(s-ref.get(name)[i])<.000002,file+name));
         ok(grid.every(p=>p.clearance>=.000049&&p.clearance<.002),file+name);
         ok(plate.contour.every(p=>p.clearance>=.000049&&p.clearance<.002),file+name+' arc');
+        // A positive triangle orientation alone cannot detect an outer
+        // lip hovering beyond a steep or compressed flank. Check the
+        // moving support and the chord of every visible cross-section.
+        const {contour,wallCount,lip,rimCount,fold}=plate;
+        const support=mesh.geometry.attributes.bedResponse;
+        const edge=new Vector3(),down=new Vector3(),outer=new Vector3();
+        for(const [i,h] of contour.entries()){
+          if(h.t===1&&contour.at(i-1).t===1&&contour[(i+1)%contour.length].t===1)continue;
+          const j=start+grid.length+i*wallCount,k=fold+(i+1)*rimCount-1;
+          equal(support.getW(k),1,file+name+' outer skin support');
+          edge.fromBufferAttribute(attr,j);
+          down.fromBufferAttribute(attr,j+wallCount-1).sub(edge).normalize();
+          edge.addScaledVector(down,h.clearance);
+          outer.fromBufferAttribute(attr,k);
+          const width=lip[i].radii.at(-1);
+          ok(edge.distanceTo(outer)<1.17*width+.00007,file+name+' fold extension');
+        }
       }
     }
     camera.position.z=12;actor.update(camera,800,.1);

@@ -1,10 +1,11 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Bone,BufferAttribute,Group,MeshDepthMaterial,MeshDistanceMaterial,MeshStandardMaterial,
-  PerspectiveCamera,PlaneGeometry,ShaderLib,Skeleton,SkinnedMesh,Texture,Vector3} from 'three';
+  Matrix4,PerspectiveCamera,PlaneGeometry,BufferGeometry,ShaderLib,Skeleton,SkinnedMesh,Texture,Vector3} from 'three';
 import {createPapillae,tessellatePad} from '../presentation/people-papillae.js';
 import {papillaryShape,skinFunctions} from '../presentation/people-folds.js';
-import {dressSurface} from '../presentation/people-surface.js';
+import {bindKnuckles} from '../presentation/people-knuckles.js';
+import {digitalFrames,dressSurface} from '../presentation/people-surface.js';
 
 function setup(){
   const root=new Group(),g=new PlaneGeometry(.005,.007,4,5),m=new MeshStandardMaterial({name:'body'});
@@ -98,6 +99,33 @@ test('one optical target at a time, pose transfer, raycasts, shadow layers and c
   equal(g.index.array,base);equal(mesh.children.length,0);
 });
 
+test('the patch transports the mixed skin normal when the knuckle bends, then relaxes',()=>{
+  const {root,mesh,g,bones}=setup();
+  const camera=new PerspectiveCamera(15,1,.01,8);
+  camera.position.set(0,0,.097);
+  const {normal,skinIndex,skinWeight}=g.attributes;
+  g.setAttribute('fingerTurn',new BufferAttribute(new Float32Array(3*normal.count),3));
+  for(let i=0;i<normal.count;i++){
+    skinIndex.setY(i,1);
+    skinWeight.setXY(i,.58,.42);
+    normal.setXYZ(i,0,0,1);
+  }
+  const pad=createPapillae(root);
+  for(const angle of [1.12,-.64,0]){
+    bones[1].rotation.x=angle;
+    root.updateMatrixWorld(true);
+    pad.update(camera,1100);
+    const {fingerTurn}=mesh.children[0].geometry.attributes;
+    const theta=Math.atan2(.42*Math.sin(angle),.58+.42*Math.cos(angle));
+    for(let i=0;i<fingerTurn.count;i++){
+      ok(Math.abs(fingerTurn.getX(i)-Math.tan(theta/2))<1e-6);
+      equal(Math.abs(fingerTurn.getY(i)),0);
+      equal(Math.abs(fingerTurn.getZ(i)),0);
+    }
+  }
+  pad.dispose();
+});
+
 test('the physical shift samples the same material field as the fragment pass',()=>{
   const code=src=>src.slice(src.indexOf('vec2 printFlow('),src.indexOf('return vec4(height,hue'));
   ok(code(papillaryShape).length>3000);
@@ -138,4 +166,51 @@ test('all three raised passes evaluate identical grip and digit coordinates',()=
     ok(shader.vertexShader.indexOf('transformed+=reliefShift')<shader.vertexShader.indexOf('#include <skinning_vertex>'));
   }
   equal(axes.value.length,30);
+});
+
+test('the cap is fitted in each oblique distal frame, including the opposed thumbs',()=>{
+  const geometry=new BufferGeometry(),bones=[],boneInverses=[];
+  const xyz=[],normals=[],indices=[],weights=[],expected=[];
+  for(const [side,sign] of [['Left',1],['Right',-1]]){
+    for(const [i,name] of ['Thumb','Index','Middle','Ring','Pinky'].entries()){
+      const u=new Vector3(i ? .63*sign : .15,-.82,i ? .19 : -.61).normalize();
+      const across=(i?new Vector3(sign,0,0):new Vector3(0,0,1)).cross(u).normalize();
+      const dorsal=u.clone().cross(across);
+      const origin=new Vector3(sign*.19,1.3,.03*i);
+      for(let j=1;j<=3;j++){
+        bones.push({name:side+'Hand'+name+j});
+        const a=origin.clone().addScaledVector(u,.018*(j-3));
+        boneInverses.push(new Matrix4().makeTranslation(-a.x,-a.y,-a.z));
+      }
+      const radius=.0078-.00061*i+(sign<0 ? .00014 : 0),length=.018+radius;
+      const tip=origin.clone().addScaledVector(u,length).addScaledVector(dorsal,.0003*sign);
+      expected.push({radius:radius*1000,z:1000*dorsal.dot(tip),at:xyz.length/3});
+      function add(p,n){
+        xyz.push(...p.toArray());normals.push(...n.toArray());
+        indices.push(bones.length-1,0,0,0);weights.push(1,0,0,0);
+      }
+      const centre=tip.clone().addScaledVector(u,-radius);
+      for(const theta of [0,.45,.92,Math.PI/2]){
+        const n=u.clone().multiplyScalar(Math.cos(theta)).addScaledVector(dorsal,-Math.sin(theta));
+        add(centre.clone().addScaledVector(n,radius),n);
+      }
+      add(centre.clone().addScaledVector(across,radius),across);
+    }
+  }
+  for(const [name,data,size] of [['position',xyz,3],['normal',normals,3],['skinIndex',indices,4],['skinWeight',weights,4]]){
+    geometry.setAttribute(name,new BufferAttribute(Float32Array.from(data),size));
+  }
+  geometry.setIndex([]);
+  const mesh={geometry,skeleton:{bones,boneInverses}};
+  bindKnuckles(mesh);
+  const {digitSpan}=digitalFrames(mesh);
+  for(const [i,{radius,z,at}] of expected.entries()){
+    const cap=digitSpan.value[i];
+    ok(Math.abs(cap.z-z)<.001);
+    ok(Math.abs(cap.w-radius)<.001);
+    const uv=geometry.attributes.digitChart;
+    ok(Math.abs(uv.getZ(at))<1e-6);
+    ok(Math.abs(uv.getZ(at+3)-1)<1e-6);
+    ok(Math.abs(uv.getZ(at+4))<1e-6);
+  }
 });

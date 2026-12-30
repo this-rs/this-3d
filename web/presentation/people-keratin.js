@@ -4,9 +4,9 @@
 // rendering parameters, not measurements of any specific individual.
 import {DoubleSide,MeshPhysicalMaterial} from 'three';
 export const nailOptics=Object.freeze({
-  ior:1.51,
-  extinction:Object.freeze([.32,.42,.55]),
-  returnTint:Object.freeze([.51,.422,.35]),
+  ior:1.47, // OCT, PMID 17714567
+  extinction:Object.freeze([.135,.166,.218]),
+  returnTint:Object.freeze([.72,.714,.69]),
 });
 
 const channels=/* glsl */`
@@ -16,7 +16,7 @@ const channels=/* glsl */`
   varying vec4 bed;
   varying vec4 response;
   varying vec3 plateMm;
-  varying float wallMm;
+  varying float wallMm, pathMm;
   varying vec3 growth;
   varying vec2 perMm;
 `;
@@ -189,7 +189,11 @@ const plateOptics=/* glsl */`
   float band=nailLobe((edge+.023+.008*tone)/(.016+blur));
   float border=max(lateral*(1.-smoothstep(.73,.97,y)),root);
   float flank=max(1.-smoothstep(.0,.068,y),smoothstep(.89,1.,abs(x))*(1.-freeEdge));
-  float blanch=smoothstep(.04,.74,yb+.11*tone)*response.x*(1.-.66*lateral);
+  // A contracting pad drains the distal centre first, leaving a
+  // perfused proximal crescent and narrow lateral margins. response.x
+  // carries the delayed recovery for this particular digit.
+  float pressureSite=yb+.071*tone+.086*xb*sin(phase)-.39*xb*xb;
+  float blanch=smoothstep(.07,.61,pressureSite)*response.x*(1.-.58*lateral);
   // Fine longitudinal vessels are seen through the plate. A thicker
   // lamina attenuates their contrast more than the broad perfusion field.
   float tracks=below.x+.087*tone+.043*irregular+.059*sin(below.y*1.67+phase);
@@ -209,22 +213,30 @@ const plateOptics=/* glsl */`
   float ends=smoothstep(-.18,-.045,edge)*(1.-smoothstep(-.049,-.015,edge+.014*branch));
   float bloodVessels=(strand-.25)*(.32+.68*branch)*(.39+.61*ends)
     *exp(-1.35*bloodPath)*coarse;
-  float vascular=(1.-.77*luna)*(1.-blanch)*(.62+.38*smoothstep(.01,.41,yb));
-  vascular*=perfusion*max(.17,1.+.57*capillary+.51*tone+.81*pools+.91*bloodVessels);
-  vec3 living=mix(diffuseColor.rgb,skinTint,.06+.31*bed.w+.16*border);
-  living*=exp(-vec3(.047,.785,.50)*vascular);
-  living*=1.+vec3(.144,.225,.194)*tone+.14*pools;
-  living*=1.-border*vec3(.24,.34,.31)-.21*flank;
-  living*=1.-.086*nailLobe((yb-.49-.15*xb)/.34)*lateral;
-  living*=1.-band*vec3(.11,.34,.34);
-  living=mix(living,vec3(.618,.544,.508),luna*(.31+.25*bed.y/.2));
-  living=mix(living,vec3(.763,.59,.539),.70*blanch);
+  // The avascular plate has no painted base colour. Use a short
+  // fraction of the donor skin's optical density over the bed, where
+  // the thick pigmented epidermis of the folds is absent. Resolve the
+  // deeper haemoglobin contribution BEFORE the two keratin passes.
+  vec3 stroma=vec3(.708,.626,.563);
+  vec3 absorption=-log(clamp(skinTint/stroma,.023,1.));
+  float pigmentPath=.167+.132*bed.w+.31*border+.043*flank;
+  vec3 living=stroma*exp(-absorption*pigmentPath);
+  float vascular=(1.-.65*luna)*(1.-.695*blanch)*(.67+.33*smoothstep(.01,.41,yb));
+  vascular*=perfusion*max(.24,1.+.55*capillary+.49*tone+.73*pools+1.09*bloodVessels);
+  float path=clamp(pathMm/1.22,.42,1.46);
+  float bandBlood=band*(.24-.12*blanch);
+  living*=exp(-vec3(.143,.93,.715)*path*(vascular+bandBlood));
+  living*=1.+vec3(.105,.142,.131)*tone+.107*pools;
+  living*=1.-border*vec3(.205,.264,.216)-.14*flank;
+  living*=1.-.093*nailLobe((yb-.49-.15*xb)/.34)*lateral;
+  // A thicker, less transparent matrix obscures the remaining vessels.
+  living=mix(living,stroma*(.925+.08*tone),luna*(.15+.18*bed.y/.2));
   // Air trapped under the unattached edge increases scattering. The bed
   // is still visible through thinner hydrated areas at the side walls.
   float flake=grainNail(vec2(gust*2.9,history*7.7))*coarse;
   float air=clamp(.62+.31*edgeDepth+.34*tone-.24*moisture+.12*flute
     +.39*flake+.31*lamellae,.12,1.);
-  vec3 margin=mix(skinTint,vec3(.707,.624,.514),air);
+  vec3 margin=mix(living,vec3(.745,.665,.552),min(1.,.34+.85*air));
   margin*=.91+.14*mottling+.081*dry+.103*ridges+.14*layers;
   living=mix(living,margin,freeEdge*(.52+.36*air));
   // Light from the bed passes through the thin keratin once here and
@@ -236,17 +248,17 @@ const plateOptics=/* glsl */`
   float scattering=max(.25,1.08-.53*moisture+.081*ridges+.17*lamellae
     +.13*mottling+freeEdge*(.86+.44*air)+1.4*haze);
   nailTau=depth*nailExtinction*scattering;
-  nailBase=nailScatter*(.837+.068*dry+.085*ridges+.19*freeEdge*air)*(1.-.31*flank-.22*border);
+  nailBase=nailScatter*(.725+.076*dry+.107*ridges+.19*freeEdge*air)*(1.-.31*flank-.22*border);
   nailBase=mix(nailBase,vec3(.76,.71,.64),clamp(haze+.072*scratches+.049*scales.x*wear,0.,.52));
   nailReturn=(living-nailBase)*exp(-nailTau/refractedCos);
   nailTransmission=freeEdge*(.19+.37*edgeDepth+.19*moisture);
-  float polish=1.13-.46*sheen;
+  float polish=1.04-.37*sheen;
   float relief=(5.4*flute+1.9*bundles+.51*fibres-3.7*channel)*contrast;
   microns=(relief+8.1*longWave*coarse+4.7*wave)*(.49+.74*fluting)*polish
     +dry*(.93+1.6*freeEdge)+3.6*mottling*coarse+2.6*lamellae
     -2.35*scratches+(.58*scales.y-.38*scales.x)*(.75+wear);
-  roughnessFactor=clamp(response.z+.069-.174*sheen+.046*ridges+.067*mottling
-    +.047*wave+.038*packets+.045*channel+.118*freeEdge+.084*flank+.023*band
+  roughnessFactor=clamp(response.z+.075-.177*sheen+.046*ridges+.067*mottling
+    +.047*wave+.038*packets+.045*channel+.118*freeEdge+.084*flank+.019*band
     +.035*(1.-fine)+.101*scratches+.042*scales.x+.13*haze,.17,.77);
   coatCoverage=clamp(.37+.96*sheen-.26*wear-.58*scratches-.22*scales.x,.04,1.3);
   grooveSlope=clamp(.7+.45*contrast-.43*wear,.34,1.28);
@@ -280,34 +292,40 @@ const optics=/* glsl */`
     float lift=grainNail(vec2(arc*2.7+phase,s*4.1))*coarse;
     float desiccation=clamp(.97-.81*moisture+.22*response.y+.43*lift,.1,1.);
     float flakes=smoothstep(.15,.55,crack+.32*dry+.22*lift)*desiccation*fine;
-    float tip=clamp(1.+s/reach,0.,1.);
-    float tissue=smoothstep(-min(.14,.66*reach),.0,s);
-    float seam=s+.021*dry+.046*lift+.014*flakes;
-    float groove=nailLobe((seam-.033)/(.065+.042*moisture));
-    float roll=nailLobe((seam-.26)/.26);
+    // Living skin rolls over a narrow sulcus. Its adherent film
+    // thins irregularly, with occasional lifted, light-scattering
+    // margins. Work in mm to retain the same scale on the pinky.
+    float fringe=grainNail(vec2(arc*6.4,phase))*coarse+.47*grainNail(vec2(arc*28.,phase))*fine;
+    float seam=s+.013*dry+.025*lift+.008*flakes;
+    float tissue=smoothstep(-min(.14,.66*reach),-min(.009,.17*reach),seam);
+    float groove=nailLobe((seam-.004)/(.056+.033*moisture));
+    float roll=nailLobe((seam-.365+.049*fringe)/.333);
     float film=1.-tissue;
-    // A perfused roll blends into the same local epidermis as the pad.
-    // Only thin, lifted keratin scatters towards a neutral ivory.
-    float flow=perfusion*(1.-.69*response.x)*roll;
-    vec3 foldTint=skinTint*(1.-vec3(.014,.141,.096)*flow);
-    float ivory=.18*flakes+.04*roll*desiccation+film*(.21+.28*desiccation+.081*crack);
-    nailBase=mix(foldTint,vec3(.77,.675,.566),ivory);
-    nailBase*=1.+.105*dry+.093*mottling+.072*lift-.123*groove+.026*roll;
-    nailBase=mix(nailBase,skinTint,.86*smoothstep(.54,.91,f));
+    float tip=clamp(1.+s/reach,0.,1.);
+    float edgeMm=reach*(tip-.16-.16*fringe)-.013*dry;
+    float width=.021+.55*min(.13,footprint);
+    float loose=nailLobe(edgeMm/width)*smoothstep(-.32,.42,lift+.69*fringe+.33*crack)*film;
+    float flow=perfusion*(1.-.49*response.x)*roll;
+    vec3 foldTint=skinTint*exp(-vec3(-.052,.276,.179)*flow);
+    float ivory=.091*flakes+.019*roll*desiccation+film*(.155+.24*desiccation+.091*crack)+.31*loose;
+    nailBase=mix(foldTint,vec3(.785,.716,.645),ivory);
+    nailBase*=1.+.139*dry+.102*mottling+.084*lift-.247*groove+.057*roll;
+    nailBase=mix(nailBase,skinTint,.86*smoothstep(.71,.97,f));
     nailReturn=vec3(0.);
     nailTau=vec3(0.);
     nailTransmission=0.;
     // Attenuate the already drawn bed once, with a longer path in
     // oblique views. Do not cut through the living part of the fold.
-    float thin=smoothstep(.0,.91,tip+(.081*dry+.15*crack+.083*lift)*tip);
-    float alpha=1.-exp(-thin*(.31+.51*desiccation+.79*flakes)/nailCosine(dot(n,eye)));
+    float thin=smoothstep(-width,width,edgeMm)*smoothstep(.0,.32,tip);
+    float density=thin*(.145+.185*tip+.33*desiccation+.58*flakes)+.87*loose*thin;
+    float alpha=1.-exp(-density/nailCosine(dot(n,eye)));
     diffuseColor.a*=mix(alpha,1.,tissue)*mix(x,1.,smoothstep(.0,.105,s));
     // Only fade the outer lip if there really is a pad underneath it.
     float foot=f+(.027*dry+.046*mottling+.019*flakes);
-    float contact=smoothstep(.53,.925,foot)*smoothstep(.0,.71,response.w);
+    float contact=smoothstep(.72,.97,foot)*smoothstep(.0,.71,response.w);
     float exposed=gl_FrontFacing?smoothstep(.18,.58,dot(n,eye)):0.;
     diffuseColor.a*=1.-contact*exposed;
-    microns=3.7*dry+3.8*mottling*coarse+4.4*lift+1.9*crack+6.1*flakes-5.8*groove*coarse;
+    microns=3.7*dry+3.8*mottling*coarse+4.4*lift+1.9*crack+6.1*flakes+4.2*loose-5.8*groove*coarse;
     roughnessFactor=clamp(.545+.097*dry+.115*flakes+.075*desiccation-.109*moisture*film,.31,.79);
   }else{
     ${plateOptics}
@@ -317,8 +335,8 @@ const optics=/* glsl */`
 
 export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Array(20),matrixTraits=new Float32Array(40)){
   const m=new MeshPhysicalMaterial({name:'Keratin',color:0xffffff,roughness:.36,ior:nailOptics.ior,
-    anisotropy:.27,clearcoat:.24,clearcoatRoughness:.21,transparent:true,forceSinglePass:true,
-    vertexColors:true,side:DoubleSide});
+    anisotropy:.32,clearcoat:.19,clearcoatRoughness:.235,transparent:true,forceSinglePass:true,
+    side:DoubleSide});
   m.onBeforeCompile=shader=>{
     shader.uniforms.matrixTraits={value:matrixTraits};
     shader.uniforms.plateScale={value:scale};
@@ -326,12 +344,12 @@ export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Ar
     shader.uniforms.pigment={value:skin};
     shader.vertexShader=`uniform vec4 matrixTraits[10]; uniform vec2 plateScale[10]; uniform vec3 growthAxes[10]; attribute float plateId;
       attribute vec2 bedUv; attribute vec4 bedShape;
-      attribute vec4 bedResponse; attribute vec3 bedMetric; attribute float plateDepth;
+      attribute vec4 bedResponse; attribute vec3 bedMetric; attribute float plateDepth,tissueMm;
       ${channels}${shader.vertexShader}`.replace('#include <begin_vertex>',`$&
       matrixState=matrixTraits[int(plateId)];
       perMm=plateScale[int(plateId)];
       growth=mat3(modelViewMatrix)*growthAxes[int(plateId)];
-      plate=uv; donor=bedUv; bed=bedShape; response=bedResponse; plateMm=bedMetric; wallMm=plateDepth;`);
+      plate=uv; donor=bedUv; bed=bedShape; response=bedResponse; plateMm=bedMetric; wallMm=plateDepth; pathMm=tissueMm;`);
     shader.fragmentShader=`uniform sampler2D pigment;
       ${channels}${shader.fragmentShader}`
       .replace('#include <lights_physical_pars_fragment>',relief+'\n$&\n'+incident)

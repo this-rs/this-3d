@@ -48,8 +48,11 @@ export function bindKnuckles(mesh){
   const pads=new BufferAttribute(new Float32Array(2*position.count),2);
   for(const c of charts)if(c?.k===3){
     c.cross=new Vector3(c.thumb?0:c.sign,0,c.thumb?1:0).cross(c.axis).normalize();
+    // A curled finger is oblique to the hand. Its distal pole is the
+    // transition between pad and nail even on the opposed thumb.
+    c.dorsal=c.axis.clone().cross(c.cross);
   }
-  const delta=new Vector3();
+  const delta=new Vector3(),surface=new Vector3();
   for(let i=0;i<position.count;i++){
     let phase=0,weight=0,palm=0;
     result.setW(i,20);
@@ -61,7 +64,10 @@ export function bindKnuckles(mesh){
       // zero before an adjacent pad or the DIP flexion crease.
       if(c.k===3)pads.setXY(i,delta.dot(c.cross)*1000,t*c.length*1000);
       phase+=w*(c.k+t);
-      palm-=w*(c.thumb?normal.getZ(i):normal.getX(i)*c.sign);
+      const global=c.thumb?normal.getZ(i):normal.getX(i)*c.sign;
+      const blend=c.k===3?Math.max(0,Math.min(1,t*3)):0;
+      const local=blend?surface.fromBufferAttribute(normal,i).dot(c.dorsal):global;
+      palm-=w*(global+blend*(local-global));
       weight+=w;
     }
     if(weight>0){

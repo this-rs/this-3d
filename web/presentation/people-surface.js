@@ -365,9 +365,9 @@ const contactAO=sample=>ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vA
 // and world origin. Reuse the native digit order and existing attributes.
 // The terminal extent is measured on the exported pad, including thumbs.
 export function digitalFrames(mesh,seed=0){
-  const {skeleton:s,geometry:{attributes:{skinIndex:j,digitPad:pad}}}=mesh;
+  const {skeleton:s,geometry:{attributes:{skinIndex:j,digitPad:pad,position}}}=mesh;
   if(!s?.boneInverses||!j||!pad)return;
-  const first=new Vector2(),rows=[],spans=[];
+  const first=new Vector2(),rows=[],spans=[],tips=[],sample=new Vector3();
   const point=i=>new Vector3().setFromMatrixPosition(s.boneInverses[i].clone().invert());
   for(const [side,name] of ['Left','Right'].entries()){
     const start=s.bones.findIndex(b=>b.name===name+'HandThumb1');
@@ -382,6 +382,7 @@ export function digitalFrames(mesh,seed=0){
       const key=Math.imul(seed^(1+5*side+digit),0x9e3779b1);
       const phase=((key^(key>>>16))>>>0)/4294967296;
       rows.push(row(across),row(along),new Vector4(phase,0,0,0));
+      tips.push({dorsal:along.clone().cross(across),z:0,points:[]});
     }
   }
   for(let i=0;i<j.count;i++){
@@ -390,6 +391,12 @@ export function digitalFrames(mesh,seed=0){
       const index=bone-first.getComponent(side);
       if(index<0||index>=15||index%3!==2)continue;
       const meta=rows[side*15+index];
+      if(position&&pad.getY(i)>2){
+        const tip=tips[5*side+(index-2)/3];
+        const z=1000*sample.fromBufferAttribute(position,i).dot(tip.dorsal);
+        if(pad.getY(i)>meta.y)tip.z=z;
+        tip.points.push({x:pad.getX(i),y:pad.getY(i),z});
+      }
       meta.y=Math.max(meta.y,pad.getY(i));
       if(pad.getY(i)>2)meta.z=Math.max(meta.z,Math.abs(pad.getX(i)));
     }
@@ -405,8 +412,19 @@ export function digitalFrames(mesh,seed=0){
     // of half periods. Fit this once, before varying interpolation.
     const repeat=meta.w/(.60*Math.PI);
     const reach=meta.z*(.546+.172*Math.sin(meta.x*53.47));
-    spans.push(new Vector2(Math.round(reach/repeat)*repeat,
-      meta.y*(.183+.061*Math.cos(meta.x*32.45))));
+    // Fit a sagittal arc tangent to the most distal point on this
+    // phalanx. Restrict the fit to the central, volar part of the pad.
+    // In a section with setback d and depth z, 2 R d = z² + d².
+    const tip=tips[(i-2)/3];
+    let num=0,den=0;
+    for(const point of tip.points){
+      const d=meta.y-point.y,z=tip.z-point.z;
+      if(d<.05||d>meta.z||z<=0||Math.abs(point.x)>.48*meta.z)continue;
+      num+=d*(z*z+d*d);den+=2*d*d;
+    }
+    const radius=den?Math.max(.38*meta.z,Math.min(1.16*meta.z,num/den)):0;
+    spans.push(new Vector4(Math.round(reach/repeat)*repeat,
+      meta.y*(.183+.061*Math.cos(meta.x*32.45)),tip.z,radius));
   }
   return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans}};
 }
@@ -419,7 +437,8 @@ varying vec4 printFrame;
 varying vec4 printMetrics;
 #ifdef PEOPLE_DIGIT_FRAME
   uniform vec4 digitAxes[30];
-  uniform vec2 digitStart,digitSpan[10];
+  uniform vec2 digitStart;
+  uniform vec4 digitSpan[10];
 #endif
 void fingerChart(){
   digitFold=digitChart;
@@ -432,7 +451,20 @@ void fingerChart(){
       int row=3*int(floor(index/3.))+(a>=0.&&a<15.?0:15);
       vec4 pointMM=vec4(position,1.);
       printFrame=vec4(dot(digitAxes[row],pointMM),dot(digitAxes[row+1],pointMM),digitAxes[row+2].xy);
-      printMetrics=vec4(digitAxes[row+2].zw,digitSpan[row/3]);
+      vec4 span=digitSpan[row/3];
+      printMetrics=vec4(digitAxes[row+2].zw,span.xy);
+      if(span.w>0. && printFrame.y>printFrame.w-span.w){
+        // A flat projection collapses pitch at the apex. Unroll the
+        // cap by the arc minus its chord projection. The cubic matches
+        // acos(v)-sqrt(1-v²) and its slopes at v=0 and v=1. Continue
+        // smoothly a short distance across the dorsal transition.
+        vec3 dorsal=cross(digitAxes[row+1].xyz,digitAxes[row].xyz)*1.e-6;
+        float v=(span.z-dot(dorsal,position*1000.))/span.w;
+        v=v<0.?v/(1.-2.*v):min(1.,v);
+        float arc=(1.-v)*(1.-v)*(.57079633+.14159265*v);
+        float fromBase=1.+(printFrame.y-printFrame.w)/span.w;
+        printFrame.y+=span.w*arc*smoothstep(0.,.61,fromBase);
+      }
     }
   #endif
 }
