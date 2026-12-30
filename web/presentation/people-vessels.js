@@ -1,14 +1,16 @@
+// Compatibility only for assets without a generated field.
 // Surface landmarks on the People lead in bind pose, in millimetres.
 // Each path follows a superficial vein. The fourth coordinate is visibility
 // after attenuation by the tissue above it. Wide supports account for the
 // spacing of body vertices and the diffusion of light through skin.
 const bands=new Map();
+let limb=true;
 const band=y=>Math.floor(y/25);
 function path(radius,...points){
   for(let i=1;i<points.length;i++){
     const [x,y,z,a]=points[i-1],[u,v,w,b]=points[i];
     const dx=u-x,dy=v-y,dz=w-z;
-    const segment={x,y,z,a,dx,dy,dz,da:b-a,
+    const segment={limb,x,y,z,a,dx,dy,dz,da:b-a,
       invLength2:1/(dx*dx+dy*dy+dz*dz),invRadius2:1/(radius*radius)};
     for(let k=band(Math.min(y,v)-radius);k<=band(Math.max(y,v)+radius);k++){
       if(!bands.has(k))bands.set(k,[]);
@@ -36,6 +38,7 @@ path(10,elbow,[186,1019,-4,.49],[207,997,-4,.59]);
 path(12,[230,880,-15,0],[214,940,-40,.38],[188,1001,-68,.44],
   [177,1067,-88,.24],[150,1110,-92,0]);
 
+limb=false;
 // Ankle above the shoe. The rest of the lower leg is covered by leggings.
 path(9,[87,74,-26,0],[81,96,-18,.57],[85,119,-10,.46],[89,151,-21,.12]);
 path(8,[85,119,-10,.46],[106,112,6,.35],[126,97,0,0]);
@@ -73,18 +76,26 @@ function perfusion(x,y,z){
 
 // Bake once before skinning. Position-only sampling keeps UV splits welded.
 // Return interleaved vein absorption and diffuse blood supply, both in [0,1].
-export function skinVessels(geometry,region){
+export function skinVessels(geometry,region,profile){
   const p=geometry.attributes.position;
   const data=new Float32Array(p.count*2);
   if(region!=='body'&&region!=='face'&&region!=='head')return data;
+  // A single warp for all connected segments, with a different phase
+  // on either side. The reference mesh is fitted by skinLandmarks.
+  const key=profile?Math.imul(profile.seed,0x9e3779b1):0;
+  const gain=profile?Math.min(1.18,(1.13+.21*(profile.age-40)/55-.27*profile.skin)*
+    Math.exp(-.03*profile.fatMm)*(.85+.15*profile.blood)):1;
   for(let i=0;i<p.count;i++){
     const sx=1000*p.getX(i),x=Math.abs(sx),y=1000*p.getY(i),z=1000*p.getZ(i);
     // Offset each side independently while preserving branch junctions.
-    const u=x+2.2*Math.sin(.066*y+.033*sx+.046*z);
-    const w=z+1.9*Math.sin(.036*y-.05*sx+.02*z);
-    const segments=bands.get(band(y));
+    const phase=profile?((sx>0?key>>>16:key&65535)+1)*.00009587:0;
+    const shift=profile?Math.min(x/30,1)*(y>1540?2.3:4.7):0;
+    const u=x+2.2*Math.sin(.066*y+.033*sx+.046*z+phase)+shift*Math.sin(.027*y+phase);
+    const w=z+1.9*Math.sin(.036*y-.05*sx+.02*z-phase)+shift*Math.sin(.021*x-.014*y+phase);
+    const segments=profile?.surface?null:bands.get(band(y));
     let vein=0;
     if(segments)for(const s of segments){
+      if(s.limb&&profile?.atlas)continue;
       const a=u-s.x,b=y-s.y,c=w-s.z;
       const t=Math.min(1,Math.max(0,(a*s.dx+b*s.dy+c*s.dz)*s.invLength2));
       const d=a-t*s.dx,e=b-t*s.dy,f=c-t*s.dz;
@@ -92,8 +103,38 @@ export function skinVessels(geometry,region){
       if(falloff>0)vein=Math.max(vein,(s.a+t*s.da)*falloff*falloff);
     }
     const tone=Math.sin(.093*sx+.125*y+.056*z)*Math.sin(.19*z-.048*y+.12*sx);
-    data[2*i]=vein*(.9+.1*tone);
+    data[2*i]=Math.min(1,gain*vein*(.9+.1*tone));
     data[2*i+1]=Math.min(1,.17+.092*tone+.12*vein+perfusion(x,y,z));
   }
   return data;
+}
+
+// Keep the two activation channels in the same attribute. Fingers and
+// forearms respond to grip, upper arms to elbow torque. Weighting by bone
+// prevents the gripping hand from making the ipsilateral leg flush.
+export function vascularWeights(mesh,position,profile){
+  const base=skinVessels({attributes:{position}},mesh.material.name,profile);
+  const out=new Float32Array(4*position.count);
+  const {skinIndex,skinWeight}=mesh.geometry.attributes;
+  const bones=mesh.skeleton?.bones;
+  const groups=bones?.map(({name})=>{
+    if(/^(Left|Right)Hand/.test(name))return [1,0];
+    if(/^(Left|Right)ForeArm/.test(name))return [.74,.26];
+    if(/^(Left|Right)(Arm|ElbowArc)/.test(name))return [.09,.91];
+    return null;
+  });
+  const rig=profile?.surface&&groups&&skinIndex&&skinWeight;
+  for(let i=0;i<position.count;i++){
+    out[4*i]=base[2*i];
+    out[4*i+1]=base[2*i+1];
+    if(!rig)continue;
+    for(let k=0;k<4;k++){
+      const group=groups[skinIndex.getComponent(i,k)];
+      if(!group)continue;
+      const weight=skinWeight.getComponent(i,k);
+      out[4*i+2]+=weight*group[0];
+      out[4*i+3]+=weight*group[1];
+    }
+  }
+  return out;
 }

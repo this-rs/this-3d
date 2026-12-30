@@ -97,17 +97,17 @@ uniform vec4 walkerOrigin,walkerBounds,walkerJoints[21];
 uniform vec3 soleEnds[4];
 // Signed distance in penumbra widths. Clip against the light ray so
 // a boot on the far side of a ridge cannot darken the uphill receiver.
-float limbEdge(vec3 p,int i,int j){
-  vec4 start=walkerJoints[i],axis=walkerJoints[j]-start;
+float limbEdge(vec3 p,vec4 start,vec4 end){
+  vec4 axis=end-start;
   float t=clamp(dot(p.xy-start.xy,axis.xy)/max(.000001,dot(axis.xy,axis.xy)),0.,1.);
   vec4 q=start+t*axis;
   vec3 d=q.xyz-p;
   float width=.008+.0068*max(0.,d.z);
   return (length(vec3(d.xy,min(0.,d.z)))-q.w)/width;
 }
-float walkerShadow(vec3 local){
+float walkerShadow(vec3 local,vec4 bounds,vec4 joints[21],vec3 soles[4]){
   vec3 p=solarFrame*local;
-  if(any(lessThan(p.xy,walkerBounds.xy-.12))||any(greaterThan(p.xy,walkerBounds.zw+.12)))return 0.;
+  if(any(lessThan(p.xy,bounds.xy-.12))||any(greaterThan(p.xy,bounds.zw+.12)))return 0.;
   // One indexed traversal of the spine, shoulder line and limbs. Avoid
   // expanding a capsule intersection per bone in the shore fragment.
   const ivec2 links[17]=ivec2[17](
@@ -116,12 +116,12 @@ float walkerShadow(vec3 local){
     ivec2(8,10),ivec2(10,12),ivec2(14,16),ivec2(16,18),ivec2(18,20));
   float edge=1.;
   for(int i=0;i<17;i++){
-    edge=min(edge,limbEdge(p,links[i].x,links[i].y));
+    edge=min(edge,limbEdge(p,joints[links[i].x],joints[links[i].y]));
     if(edge<=-1.)break; // full umbra, smoothstep is already saturated
   }
   float contact=1.;
   for(int i=0;i<2;i++){
-    vec3 heel=soleEnds[2*i],foot=soleEnds[2*i+1]-heel;
+    vec3 heel=soles[2*i],foot=soles[2*i+1]-heel;
     float t=clamp(dot(local-heel,foot)/max(.0001,dot(foot,foot)),0.,1.);
     contact=min(contact,length(local-heel-t*foot));
   }
@@ -163,7 +163,7 @@ float swimmerShadow(vec2 position,float h){
   #if defined(TREAD) || defined(FOOT) || defined(RIDGE) || defined(LITTORAL)
     if(h>0. && walkerOrigin.w>.5){
       if(actor.w<.5||distance(position,actor.xy)>7.)return 0.;
-      return walkerShadow(vec3(position.x,h,position.y)-walkerOrigin.xyz);
+      return walkerShadow(vec3(position.x,h,position.y)-walkerOrigin.xyz,walkerBounds,walkerJoints,soleEnds);
     }
   #endif
   return waterShadow(position,h);

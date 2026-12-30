@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import {equal,ok,match,deepEqual} from 'node:assert/strict';
-import {AnimationClip,AnimationMixer,Bone,BufferGeometry,Float32BufferAttribute,Group,Mesh,MeshStandardMaterial,ShaderLib,Texture} from 'three';
-import {createFacialActions,createFoldResponse,createSkin,lipContact} from '../presentation/people-skin.js';
-import {dressSurface} from '../presentation/people-surface.js';
+import {AnimationClip,AnimationMixer,Bone,BufferGeometry,Float32BufferAttribute,Group,Matrix4,Mesh,MeshStandardMaterial,ShaderLib,Texture,Vector4} from 'three';
+import {createFacialActions,lipContact,createFoldResponse,joinSkinCharts,createSkin,guardCrown} from '../presentation/people-skin.js';
+import {digitalFrames,dressSurface} from '../presentation/people-surface.js';
 
 function pose(){
   const morphTargetDictionary={'mouth-smile':0,'brow-up':1,'eye-blink':2,'jaw-open':3,'mouth-close':4};
@@ -22,6 +22,12 @@ test('facial creases load faster than they relax, while lip admission tracks the
   w.fill(0);
   update(1.05);
   equal(mouth.x,loaded);
+  equal(opening.value,0);
+  w[3]=.71;
+  update(1.05);update(1.05);
+  equal(opening.value,.71);
+  equal(mouth.x,loaded);
+  w[3]=0;
   update(1.10);
   equal(opening.value,0);
   ok(mouth.x>loaded*.5&&mouth.x<loaded);
@@ -96,6 +102,8 @@ test('shadow and surface passes use the same deformation on every exposed chart'
           match(shader.fragmentShader,/glint.color\*=coat[^]*?light.color\*=1\.-coat/);
         }
       }
+      equal(shader.vertexShader.includes('vDirectionalShadowCoord[0]+=along'),
+        pass===m&&name!=='body');
       match(shader.vertexShader,/transformed\+=moved;[\s\S]*#include <skinning_vertex>/);
     }
   }
@@ -189,7 +197,7 @@ test('stretching the mouth is independent of smiling and wider lids still close 
   mixer.setTime(0);
   face.morphTargetInfluences[0]=.402;
   update();
-  folds.update(0,uniforms.facialSmile.value[1]);
+  folds.update(0,0,uniforms.facialSmile.value[1]);
   ok(folds.mouth.x<.001);
   ok(uniforms.facialLidPress.value.x>.15);
   face.morphTargetInfluences[2]=1;
@@ -221,4 +229,175 @@ test('a lip press respects measured jaw travel on both visible skin and mouth li
   solve([0,0]);
   equal(face.morphTargetInfluences[0],.25);
   equal(inside.morphTargetInfluences[0],.25);
+
+  // The detailed model already includes the corrective for its own jaw range.
+  for(const m of [face,inside]){
+    m.morphTargetDictionary.press=3;
+    m.morphTargetInfluences=[.36,1,0,.8];
+  }
+  lipContact(face,root)([-.1,-.05]);
+  for(const m of [face,inside])deepEqual(m.morphTargetInfluences,[.36,1,0,.8]);
+});
+
+function handFixture(){
+  const geometry=new BufferGeometry(),bones=[],boneInverses=[],indices=[],pad=[],tips=[];
+  for(const name of ['Left','Right'])for(const digit of ['Thumb','Index','Middle','Ring','Pinky']){
+    const x=(name==='Left'?1:-1)*.19;
+    for(let i=1;i<=3;i++){
+      const bone=new Bone();bone.name=name+'Hand'+digit+i;
+      bone.position.set(1,2,3);
+      bones.push(bone);
+      boneInverses.push(new Matrix4().makeTranslation(-x,i*.02,0));
+    }
+    const length=11+tips.length;
+    tips.push(new Vector4(x,-.06-.001*length,0,1));
+    indices.push(bones.length-1,0,0,0);
+    pad.push(5+.3*tips.length,length);
+  }
+  geometry.setAttribute('digitPad',new Float32BufferAttribute(pad,2));
+  geometry.setAttribute('skinIndex',new Float32BufferAttribute(indices,4));
+  return {mesh:{skeleton:{bones,boneInverses},geometry},geometry,tips,pad,bones};
+}
+
+test('finger millimetres are fitted to each terminal bone and measured pad, independently of pose',()=>{
+  const {mesh,geometry,tips,pad,bones}=handFixture();
+  const frame=digitalFrames(mesh,817),rows=frame.digitAxes.value;
+  equal(rows.length,30);
+  deepEqual(frame.digitStart.value.toArray(),[0,15]);
+  const phases=new Set();
+  for(let i=0;i<tips.length;i++){
+    const [across,along,meta]=rows.slice(3*i,3*i+3);
+    ok(Math.abs(across.dot(tips[i]))<1e-6);
+    ok(Math.abs(along.dot(tips[i])-11-i)<1e-6);
+    equal(meta.y,i+11);ok(Math.abs(meta.z-5-.3*(i+1))<1e-5);
+    phases.add(meta.x);
+  }
+  equal(phases.size,10);
+  bones[1].rotation.z=.73;bones[1].updateMatrixWorld(true);
+  deepEqual(digitalFrames(mesh,817),frame);
+  ok(digitalFrames(mesh,818).digitAxes.value[2].x!==rows[2].x);
+  deepEqual([...geometry.attributes.digitPad.array],[...Float32Array.from(pad)]);
+  // An incompatible second joint cannot supply a valid phalanx axis.
+  bones[4].name='unrecognised';
+  equal(digitalFrames(mesh,817),undefined);
+});
+
+test('ridge pitch follows the measured pad and each core-to-delta chart closes in float precision',()=>{
+  const {mesh,geometry}=handFixture();
+  for(const seed of [0,817,0xffffffff,56,233,56897]){
+    const {digitAxes,digitSpan}=digitalFrames(mesh,seed);
+    equal(digitSpan.value.length,10);
+    for(const [i,span] of digitSpan.value.entries()){
+      const {y:length,z:radius,w:pitch}=digitAxes.value[i*3+2];
+      ok(pitch>=.365&&pitch<=.526);
+      ok(span.y>.12*length&&span.y<.25*length);
+      ok(span.x>.32*radius&&span.x<.78*radius);
+      // The elliptic angle changes by 2π past the triradius. Both
+      // limits must yield the same ridge, independent of axial phase.
+      const period=.60*Math.PI*Math.fround(span.x)/Math.fround(pitch);
+      for(const axis of [-4.3,.73,8.2]){
+        const left=Math.cos(axis+period*Math.PI),right=Math.cos(axis-period*Math.PI);
+        ok(Math.abs(left-right)<.00003);
+      }
+    }
+  }
+  const get=()=>digitalFrames(mesh,817).digitAxes.value;
+  const before=get();
+  geometry.attributes.digitPad.setXY(4,8.25,18.1);
+  const after=get();
+  ok(after[14].w>before[14].w);
+  equal(after[14].x,before[14].x);
+  deepEqual(after.slice(15),before.slice(15));
+});
+
+test('the dorsal plate mask preserves skin detail and palmar contact in the colour pass only',()=>{
+  const g=new BufferGeometry(),m=new MeshStandardMaterial({name:'body',normalMap:new Texture(),aoMap:new Texture()});
+  g.setAttribute('position',new Float32BufferAttribute([.23,.86,.01],3));
+  m.userData.this={teint:{}};
+  const mesh=new Mesh(g,m);
+  dressSurface(mesh,null,{});
+  m.defines.PEOPLE_NAILS=1;m.userData.nailLayer={value:1};
+  const shader=compile(m,ShaderLib.standard);
+  match(shader.fragmentShader,/fwidth\(printFrame.z\)/);
+  match(shader.fragmentShader,/footprint\/pitch/);
+  match(shader.fragmentShader,/nailWall=distal\*\(1.-volar\)/);
+  const mask=shader.fragmentShader.indexOf('.95*nailBlend');
+  ok(mask>=0 && mask<shader.fragmentShader.indexOf('normal=normalize(normal-grad)'));
+  ok(!compile(mesh.customDepthMaterial,ShaderLib.depth).fragmentShader.includes('vec4 fingerprint('));
+});
+
+test('crown padding admits bilinear AO footprints on both charts and preserves UV orientation',()=>{
+  for(const [name,seam,side] of [['face',8.7/2048,512],['head',12.8/1024,256]]){
+    const g=new BufferGeometry(),m=new MeshStandardMaterial({name,aoMap:new Texture()});
+    const v=Array.from({length:513},(_,i)=>[.5,seam+i/1024]).flat();
+    const uv=new Float32BufferAttribute(v,2);
+    m.userData.this={teint:true};
+    g.setAttribute('uv',uv);
+    guardCrown(new Mesh(g,m));
+    const mapped=g.getAttribute('uv');
+    ok((mapped.getY(0)-seam)*side>2);
+    for(let i=1;i<uv.count;i++){
+      equal(mapped.getX(i),uv.getX(i));
+      ok(mapped.getY(i)>mapped.getY(i-1));
+      equal(uv.getY(i),Math.fround(v[2*i+1]));
+      if(uv.getY(i)>=.121)equal(mapped.getY(i),uv.getY(i));
+    }
+  }
+});
+
+test('crown contraction pins only fragile triangles on a decimated chart',()=>{
+  const geometry=new BufferGeometry(),material=new MeshStandardMaterial({name:'face',aoMap:new Texture()});
+  material.userData.this={teint:true};
+  const uv=new Float32BufferAttribute([.25,.04, .5,.025, .75,.010009, .1,.011, .15,.011, .1,.033],2);
+  geometry.setAttribute('uv',uv);
+  geometry.setIndex([0,1,2,3,4,5]);
+  guardCrown(new Mesh(geometry,material));
+  const result=geometry.attributes.uv;
+  for(let i=0;i<3;i++)equal(result.getY(i),uv.getY(i));
+  for(let i=3;i<6;i++)ok(result.getY(i)>uv.getY(i));
+});
+
+test('skin charts meet on matching points only, with live donor images and an independent depth pass',()=>{
+  function chart(name,z,offset){
+    const g=new BufferGeometry();
+    const material=new MeshStandardMaterial({name,map:new Texture(),normalMap:new Texture(),aoMap:new Texture()});
+    material.userData.this={teint:true};
+    g.setAttribute('position',new Float32BufferAttribute([0,1.7,0, .009,1.7,0, 0,1.7,z],3));
+    g.setAttribute('normal',new Float32BufferAttribute([0,1,0, 0,1,0, 0,1,0],3));
+    g.setAttribute('uv',new Float32BufferAttribute([offset,.01, offset+.01,.01, offset,.025],2));
+    g.setAttribute('_skinpath',new Float32BufferAttribute([0,1,0,4,0,1,0,4,0,1,0,4],4));
+    g.setIndex([0,1,2]);
+    return new Mesh(g,material);
+  }
+  const face=chart('face',.01,.22),head=chart('head',-.01,.81);
+  const field=joinSkinCharts(face,head);
+  for(const [mesh,peer] of [[face,head],[head,face]]){
+    const join=mesh.geometry.attributes.skinJoin;
+    for(let i=0;i<2;i++){
+      equal(join.getZ(i),1);
+      ok(Math.abs(join.getX(i)-peer.geometry.attributes.uv.getX(i))<1e-5);
+    }
+    equal(join.getZ(2),0);
+    dressSurface(mesh,null,field);
+    const light=compile(mesh.material,ShaderLib.standard);
+    equal(light.uniforms.neighbourTint.value,peer.material.map);
+    equal(light.uniforms.neighbourSheet.value,peer.material.aoMap);
+    match(light.vertexShader,/peerChart=skinJoin/);
+    ok(!compile(mesh.customDepthMaterial,ShaderLib.depth).vertexShader.includes('peerChart'));
+  }
+  head.geometry.attributes.normal.setY(0,-1);
+  joinSkinCharts(face,head);
+  equal(head.geometry.attributes.skinJoin.getZ(0),0);
+  equal(face.geometry.attributes.skinJoin.getZ(0),0);
+});
+
+test('the additive controller and the mixer feed the same facial action weights',()=>{
+  const {uniforms,bindExpressions,update}=createFacialActions(pose());
+  const clip=new AnimationClip('fear',2,[]);
+  let w=.5;
+  bindExpressions([clip],name=>name==='fear'?w:0);
+  update();
+  ok(Math.abs(uniforms.facialSmile.value[1]-.201)<1e-6);
+  w=0;update();
+  equal(uniforms.facialSmile.value[1],0);
 });
