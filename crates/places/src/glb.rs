@@ -347,19 +347,46 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
     }
     for w in &d.waters {
         // A sheet, square after square: its structure is the squares, and
-        // they are not redrawn here. Whoever draws water works out its
-        // waves; for whoever does not, the sheet is told finer, with the
-        // capillary ripple a still cave lake carries in its normals, so a
-        // torch glints across it instead of one white nail on blue glass.
-        const FINE: usize = 4;
-        let ripple = |x: f32, z: f32| {
-            let (a, b) = (x * 9.1 + z * 3.7, z * 11.3 - x * 2.9);
-            Vec3::new(
-                0.055 * a.sin() + 0.035 * (b * 1.7).cos(),
-                1.0,
-                0.055 * b.cos() + 0.035 * (a * 1.3).sin(),
-            )
-            .normalize()
+        // they are not redrawn here. Its relief is the world's own water:
+        // the swell spectrum (`this_3d::swell`, 24 Gerstner modes at
+        // finite-depth dispersion) read at the scale of a still cave lake —
+        // a breath of wind, the lake's own depth — displacing the sheet and
+        // tilting its normals together, as the ocean is drawn. The sine
+        // ripple this replaces had one wavelength and no spectrum, and a
+        // torch found one white nail on blue glass. The relief fades at
+        // the shore, so the waterline the rock was cut for does not move.
+        // The spectrum and its slopes are the swell's; the rise is read at
+        // a quarter, a sheltered lake under rock, not open water:
+        // where water meets rock is the rock's structure, not the waves'.
+        const FINE: usize = 8;
+        let seed = w
+            .squares
+            .first()
+            .map_or(1, |q| (q[0] * 131.0 + q[1] * 17.0) as i32 as u32 ^ 0x1A4E);
+        let sea = this_3d::swell::Swell::new(6.0, 0.42, 0.95, seed)
+            .expect("a cave lake is inside the swell's ranges");
+        let wet: std::collections::HashSet<(i32, i32)> = w
+            .squares
+            .iter()
+            .map(|q| (q[0].floor() as i32, q[1].floor() as i32))
+            .collect();
+        // How far from dry rock, near enough: the nearest square that is
+        // not water, within two cells.
+        let ashore = |x: f32, z: f32| {
+            let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+            let mut near = 2.0f32;
+            for j in cz - 2..=cz + 2 {
+                for i in cx - 2..=cx + 2 {
+                    if wet.contains(&(i, j)) {
+                        continue;
+                    }
+                    let dx = (i as f32 - x).max(x - i as f32 - 1.0).max(0.0);
+                    let dz = (j as f32 - z).max(z - j as f32 - 1.0).max(0.0);
+                    near = near.min((dx * dx + dz * dz).sqrt());
+                }
+            }
+            let t = (near / 0.8).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
         };
         let mut corners: Vec<Vec3> = Vec::new();
         let mut normals: Vec<Vec3> = Vec::new();
@@ -369,8 +396,17 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
             for j in 0..=FINE {
                 for i in 0..=FINE {
                     let (x, z) = (q[0] + i as f32 / FINE as f32, q[1] + j as f32 / FINE as f32);
-                    corners.push(Vec3::new(x, w.height, z));
-                    normals.push(ripple(x, z));
+                    let fade = ashore(x, z);
+                    let s = sea
+                        .sample(f64::from(x), f64::from(z), 0.0)
+                        .expect("a cave lake is inside the swell's ranges");
+                    corners.push(Vec3::new(
+                        x,
+                        w.height + fade * 0.25 * s.position[1] as f32,
+                        z,
+                    ));
+                    let n = Vec3::new(s.normal[0] as f32, s.normal[1] as f32, s.normal[2] as f32);
+                    normals.push(Vec3::Y.lerp(n, fade).normalize());
                 }
             }
             for j in 0..FINE as u32 {
