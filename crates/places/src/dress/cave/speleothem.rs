@@ -41,6 +41,57 @@ pub struct Drip {
     pub seed: u32,
 }
 
+/// The collision surface locates the fissure, but the visible ceiling can recede
+/// behind it. Cast upwards against its actual triangles before growing anything.
+/// Index the few drips by square metre so the rock needs only one pass.
+pub(super) fn anchor(drips: &mut Vec<Drip>, rock: &[Mesh]) {
+    if drips.is_empty() {
+        return;
+    }
+    let mut bins = std::collections::HashMap::<_, Vec<usize>>::new();
+    for (i, d) in drips.iter().enumerate() {
+        let p = d.root.floor().as_ivec3();
+        bins.entry((p.x, p.z)).or_default().push(i);
+    }
+    let mut ceiling = vec![f32::INFINITY; drips.len()];
+    for m in rock {
+        for t in m.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| m.place(i));
+            let (ab, ac) = (b - a, c - a);
+            let det = ab.cross(ac).y;
+            if det >= -1e-10 {
+                continue;
+            }
+            let lo = a.min(b).min(c).floor().as_ivec3();
+            let hi = a.max(b).max(c).floor().as_ivec3();
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let Some(ids) = bins.get(&(x, z)) else {
+                        continue;
+                    };
+                    for &i in ids {
+                        let q = drips[i].root - a;
+                        let u = q.cross(ac).y / det;
+                        let v = ab.cross(q).y / det;
+                        if u >= -1e-6 && v >= -1e-6 && u + v <= 1.0 + 1e-6 {
+                            let y = a.y + u * ab.y + v * ac.y;
+                            if y >= drips[i].root.y - 0.02 {
+                                ceiling[i] = ceiling[i].min(y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Keep the fissure order and the original allowance for hanging below it.
+    // Embed the first ring by one centimetre. Nothing grows in an opening.
+    for (d, y) in drips.iter_mut().zip(ceiling) {
+        d.root.y = y + 0.01;
+    }
+    drips.retain(|d| d.root.y.is_finite());
+}
+
 /// What grew, counted by kind: the gate reads these, not impressions.
 #[derive(Debug, Default)]
 pub struct Grown {
@@ -464,6 +515,31 @@ mod tests {
                 seed: 1000 + k * 17,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_drip_meets_the_first_visible_ceiling_or_is_dropped() {
+        let roof = |y: f32| {
+            let mut m = Mesh::default();
+            for p in [
+                Vec3::new(-1., y, -1.),
+                Vec3::new(2., y + 0.3, -1.),
+                Vec3::new(-1., y, 2.),
+            ] {
+                m.vertex(p, Vec3::NEG_Y, Vec3::ONE, 0.);
+            }
+            m.indices.extend([0, 1, 2]);
+            m
+        };
+        let mut d = drips(3);
+        d[2].root = Vec3::new(-0.5, 6., -0.5);
+        let mut floor = roof(6.0);
+        floor.indices.reverse();
+        anchor(&mut d, &[roof(7.0), floor, roof(6.2), roof(3.0)]);
+        assert_eq!(d.len(), 2);
+        assert_eq!([d[0].seed, d[1].seed], [1000, 1034]);
+        assert!((d[0].root.y - 6.31).abs() < 1e-5);
+        assert!((d[1].root.y - 6.26).abs() < 1e-5);
     }
 
     /// Every kind grows, each from its own seed, and what rises stands under

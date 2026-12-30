@@ -656,22 +656,6 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             m
         });
     }
-    let mut vaults = Vec::new();
-    for (k, m) in rock.into_iter().enumerate() {
-        if k % 2 == 0 {
-            h.once(m, facing, true);
-        } else {
-            vaults.push(m);
-        }
-    }
-    let threshold = g.height * 1.12 + 0.5;
-    // (What is over heads goes away when the cave is seen from above, where the cut of its rock shows.)
-    let under = Seen::FromBelow(threshold);
-    h.seen(under, |h| {
-        for m in vaults {
-            h.once(m, raw, true);
-        }
-    });
     // ——— What hangs from the vault ———
     let mut a = Dice::new(u64::from(g.seed) * 6151 + 17);
     let mut drips: Vec<Drip> = Vec::new();
@@ -847,6 +831,23 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
             });
         }
     }
+    speleothem::anchor(&mut drips, &rock);
+    let mut vaults = Vec::new();
+    for (k, m) in rock.into_iter().enumerate() {
+        if k % 2 == 0 {
+            h.once(m, facing, true);
+        } else {
+            vaults.push(m);
+        }
+    }
+    let threshold = g.height * 1.12 + 0.5;
+    // (What is over heads goes away when the cave is seen from above, where the cut of its rock shows.)
+    let under = Seen::FromBelow(threshold);
+    h.seen(under, |h| {
+        for m in vaults {
+            h.once(m, raw, true);
+        }
+    });
     // Calcite is wet, banded and a little translucent where it is thin;
     // ice is the same growth with another matter. Neither is bare rock.
     let grown_matter = if g.rock == 3 {
