@@ -651,7 +651,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     stand:new Float32Array(stand),timber:pack(timber,wood),stones:solid,leaves:copse,grass:meadow};
 }
 
-export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library, shoots, shadows) {
+export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library, shoots, shadows, plantingMask) {
   const habitat=siteHabitat(siteSeed,origin);
   if(habitat)siteSeed=habitat.seed;
   const {pixels,crowns,obstacles,stand,timber,stones,leaves,grass}=
@@ -693,9 +693,9 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
   const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,pebbles.cells);
   shade.room=roomAround(stones.cells,groundOf(forestShadow?.roots,stand));
-  const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows,origin);
+  const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows,origin,plantingMask);
   return {
-    group, shadow: shade.texture, obstacles, stand, room:shade.room, pebbles, trampling:meadow.trampling,
+    group, shadow: shade.texture, obstacles, stand, room:shade.room, pebbles, trampling:meadow.trampling,planting:meadow.planting,
     collectShoots:shoots?groveShoots(leaves,sun):null,
     placeHiker(mesh) {
       const {x,y,z}=mesh.position,project=shade.project(x,y,z);

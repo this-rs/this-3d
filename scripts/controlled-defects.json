@@ -30703,8 +30703,8 @@
    "issue": 432,
    "why": "A flower asks nobody whether its place is free: it comes up in the foot of a tree, and its leaves go through the bark.",
    "file": "web/examples/descent/habitat.js",
-   "find": "if(fits>.35)sprout(data,root,kind,grown*Math.min(1,fits),petal,shape);",
-   "replace": "sprout(data,root,kind,grown,petal,shape);",
+   "find": "if(!(fits>.35))continue;\n      const fitted=grown*Math.min(1,fits);",
+   "replace": "const fitted=grown;",
    "tests": [
     "test/descent-ground-plan.test.mjs"
    ],

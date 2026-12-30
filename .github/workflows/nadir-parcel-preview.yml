@@ -1,0 +1,128 @@
+name: Nadir measured parcel WebGL witness
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/nadir-parcel-preview.yml'
+      - 'web/examples/descent/parcel-*.js'
+      - 'web/examples/descent/parcel-preview-test.html'
+      - 'web/examples/descent/waterfront.js'
+      - 'web/examples/descent/flight.js'
+      - 'web/examples/descent/meadow.js'
+      - 'web/examples/descent/habitat.js'
+      - 'web/examples/descent/grove.js'
+      - 'web/src/parcel-*.js'
+      - 'web/test/parcel-preview-browser.mjs'
+      - 'web/test/waterfront-ownership-candidate.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The original waterfront is older than either parent of the PR merge.
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this-3d
+          ref: d3f46e0851f963258b3b8d99d7bd91c1943f531a
+          path: waterfront-baseline
+          sparse-checkout: web/examples/descent/waterfront.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this-3d
+          ref: 6a051505f75d8111c950ad632f195d5896a3a4e5
+          path: native-454
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this-3d
+          ref: 3d93a69e835dc116ed4ce8cefcc82a767cdde2a5
+          path: native-455
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Record exact tree and source dependency commits
+        run: |
+          mkdir -p parcel-qualification
+          git rev-parse HEAD > parcel-qualification/commit.txt
+          git rev-parse 'HEAD^{tree}' > parcel-qualification/tree.txt
+          git -C native-454 rev-parse HEAD > parcel-qualification/native-454.txt
+          git -C native-455 rev-parse HEAD > parcel-qualification/native-455.txt
+      - name: Install locked source browser dependencies
+        run: |
+          cd web
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright-core/cli.js install chromium --with-deps
+      - name: Prove source exterior geometry and existing vegetation regressions
+        run: |
+          set -o pipefail
+          cp waterfront-baseline/web/examples/descent/waterfront.js web/examples/descent/waterfront-reference.js
+          test "$(git hash-object web/examples/descent/waterfront-reference.js)" = 6a283274d56361d20212f9df5218e63f615922a3
+          node web/test/waterfront-ownership-candidate.mjs web/examples/descent/waterfront-reference.js | tee parcel-qualification/source.log
+          node --test web/test/descent-{grove,habitat,meadow,plant-light,waterfront}.test.mjs | tee parcel-qualification/regressions.log
+      - name: Produce the two native engine-authored qualification assets
+        run: |
+          TARGET='nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
+          ASSETS="$PWD/web/examples/descent/parcel-preview-assets"
+          cargo run --release --locked --manifest-path native-454/crates/places/Cargo.toml --example parcel_asset -- "$ASSETS" "$TARGET"
+          OUT="$PWD/parcel-qualification/material-455"
+          cargo run --release --locked --manifest-path native-455/crates/places/Cargo.toml --example parcel_capture -- "$OUT" "$TARGET" cafe
+          cp "$OUT/place.glb" "$ASSETS/material-455.glb"
+          cp "$OUT/source.json" "$ASSETS/material-455-source.json"
+          cp "$OUT/furnishing.json" "$ASSETS/material-455-furnishing.json"
+          sha256sum "$ASSETS"/* > parcel-qualification/assets.sha256
+      - name: Same-camera actual Nadir WebGL A/B (software allowed, adapter recorded)
+        run: |
+          set -o pipefail
+          node web/test/parcel-preview-browser.mjs "$PWD/parcel-qualification/baseline.png" | tee parcel-qualification/baseline.log
+          node web/test/parcel-preview-browser.mjs "$PWD/parcel-qualification/material-455.png" --materials455 | tee parcel-qualification/material-455.log
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict'; import {inflateSync} from 'node:zlib';
+          const path='parcel-qualification/';
+          const read=n=>JSON.parse(fs.readFileSync(path+n+'.log','utf8').trim().split('\n').at(-1));
+          const a=read('baseline'),b=read('material-455');
+          assert.equal(a.status,'rendered');assert.equal(b.status,'rendered');
+          for(const k of ['eye','aim','actualEye','actualDir','fov','near','sourceBuildings','oldTriangles','retainedTriangles','omittedTriangles','decodedObjects','lights','physicalObstacles','planting','forbs']) assert.deepEqual(a[k],b[k],k);
+          assert.equal(a.fov,60);assert.equal(a.planting.retained,a.planting.retainedByteExact);
+          assert.equal(a.planting.oracle.checked,a.planting.removed+a.planting.retained+a.forbs.removed+a.forbs.retained);
+          assert.ok(a.planting.removed>0&&a.forbs.removed>0);
+          assert.equal(b.geometryComparison.triangles,2663);
+          assert.ok(b.pictured>a.pictured);assert.ok(a.renderer&&b.renderer&&a.triangles>0&&b.triangles>0&&a.calls>0&&b.calls>0);
+          const pixels=n=>{
+            const p=fs.readFileSync(path+n+'.png'),w=p.readUInt32BE(16),h=p.readUInt32BE(20);
+            assert.equal(w,1280);assert.equal(h,720);assert.equal(p[24],8);assert.ok([2,6].includes(p[25]));assert.equal(p[28],0);
+            const c=p[25]===6?4:3,row=w*c,idat=[];
+            for(let at=8;at<p.length;){const len=p.readUInt32BE(at);if(p.toString('ascii',at+4,at+8)==='IDAT')idat.push(p.subarray(at+8,at+8+len));at+=12+len;}
+            const raw=inflateSync(Buffer.concat(idat));assert.equal(raw.length,(row+1)*h);
+            const paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c;};
+            let previous=Buffer.alloc(row),min=255,max=0;
+            for(let y=0;y<h;y++){const cur=Buffer.alloc(row),at=y*(row+1),f=raw[at];assert.ok(f<=4);
+              for(let i=0;i<row;i++){const a=i>=c?cur[i-c]:0,b=previous[i],d=i>=c?previous[i-c]:0;
+                cur[i]=(raw[at+1+i]+[0,a,b,Math.floor((a+b)/2),paeth(a,b,d)][f])&255;
+                if(i%c<3){min=Math.min(min,cur[i]);max=Math.max(max,cur[i]);}
+              }
+              previous=cur;
+            }
+            assert.ok(max-min>=8,'blank actual screenshot');return p;
+          };
+          assert.ok(!pixels('baseline').equals(pixels('material-455')));
+          JS
+          sha256sum parcel-qualification/{baseline.png,material-455.png} > parcel-qualification/images.sha256
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: nadir-measured-parcel-preview
+          path: |
+            parcel-qualification/*.txt
+            parcel-qualification/*.log
+            parcel-qualification/*.sha256
+            parcel-qualification/*.png

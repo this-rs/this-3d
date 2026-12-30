@@ -129,7 +129,7 @@ void main(){
 export function createWaterfront(origin,groundAt,sun,treeLight){
   const [,,,X,Y,Z]=origin.basis;
   if(Y<=0||Math.hypot(radius*X+575,radius*Z-355)>1800)return null;
-  const {project}=createPlacement(origin),obstacles=[],buildings=[];
+  const {project}=createPlacement(origin),obstacles=[],buildings=[],parcels=[];
   const positions=[],colours=[],coordinates=[],indices=[],colour=new THREE.Color();
   // Keep the metre coordinates of the original workpiece. A new
   // landing changes the projection, never the positions of its joints.
@@ -260,6 +260,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
       return vertex(x,base+y,z,a,y,b);
     };
     const ridge=eave+rise;
+    const firstTriangle=indices.length/3,firstObstacle=obstacles.length;
     buildings.push({id,frontage,corners:corners.map(([u,v])=>{
       const {x,z}=project(u,v);
       return [x,z];
@@ -365,6 +366,8 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
       const [x,,z]=p((2*i+1-nx)*w/nx,0,(2*j+1-nz)*d/nz);
       obstacles.push({x,z,radius:Math.hypot(w/nx,d/nz)});
     }
+    // Exact contiguous emission ownership. No render, collider or source geometry changes.
+    parcels.push({id,triangles:[firstTriangle,indices.length/3],obstacles:[firstObstacle,obstacles.length],base});
   }
 
   // The mesh and the walker use the same piecewise linear arch. Match
@@ -423,5 +426,5 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
     uniforms:{...treeAirUniforms(sun,treeLight),cladding:{value:cladding},shopSheet:{value:sheet.texture}}});
   const mesh=new THREE.Mesh(geometry,material);
-  return {mesh,obstacles,deck,buildings,dispose(){geometry.dispose();material.dispose();cladding.dispose();sheet.texture?.dispose();}};
+  return {mesh,obstacles,deck,buildings,parcels,dispose(){geometry.dispose();material.dispose();cladding.dispose();sheet.texture?.dispose();}};
 }
