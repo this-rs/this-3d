@@ -132,6 +132,34 @@ test('the distal silhouette rounds into the side walls and the folds rejoin the 
   }
 });
 
+test('the physical bevel varies across the free edge and stays circular beneath the folds',t=>{
+  for(const [seed,radius] of [[85,.006],[271,.009]]){
+    const nails=hands(t,{seed,age:66},radius);
+    const {position,plateDepth}=nails.mesh.geometry.attributes;
+    const at=i=>new Vector3().fromBufferAttribute(position,i);
+    for(const {start,grid,wallCount,contour,traits} of nails.plates){
+      const radii=[];
+      for(const [i,h] of contour.entries()){
+        const j=start+grid.length+i*wallCount;
+        const delta=at(j+2).sub(at(j));
+        const axis=at(j).sub(at(j+wallCount-1)).normalize();
+        const drop=-delta.dot(axis);
+        const roll=delta.addScaledVector(axis,drop).length();
+        ok(Math.abs(drop*1000-plateDepth.getX(j+2))<.0002);
+        if(h.t!==1){
+          ok(Math.abs(roll-drop)<2e-7,'protected lateral and proximal wall');
+          continue;
+        }
+        radii.push(roll/traits.depth);
+        ok(roll>.115*traits.depth&&roll<.34*traits.depth);
+        if(Math.abs(h.r)<.5)ok(drop>roll+.09*traits.depth,'distal return steepens');
+      }
+      ok(Math.max(...radii)-Math.min(...radii)>.006,'non-uniform wear');
+      for(let i=1;i<radii.length;i++)ok(Math.abs(radii[i]-radii[i-1])<.045);
+    }
+  }
+});
+
 test('keratin detail stays in millimetres on each digit and covers the fold without a seam',t=>{
   const nails=hands(t,{seed:12,age:40});
   const {bedMetric,position}=nails.mesh.geometry.attributes;
@@ -266,6 +294,48 @@ test('matrix parameters are stable across reloads and vary with the phalanx',t=>
       for(const h of p.grid)ok(1+fan*h.y/p.lengthM>.75);
       for(const {radii} of p.lip)
         ok(radii.every((r,i)=>i===0||r>radii[i-1]));
+    }
+  }
+});
+
+test('the proximal arch, lateral walls and distal cut are fitted independently',t=>{
+  const arches=new Set(),tips=new Set();
+  for(const seed of [8,47,51,108,611,922]){
+    const nails=hands(t,{seed,age:40});
+    for(const {grid,lengthM,widthM,contour} of nails.plates){
+      const at=(row,col)=>grid[row*13+col];
+      const width=row=>at(row,12).x-at(row,0).x;
+      // An ellipse with these axes loses 13.4% of its width at
+      // quarter length. The lateral folds track a straighter plate.
+      for(const row of [4,10])ok(width(row)>.91*widthM);
+      const sag=row=>Math.abs(.5*(at(row,0).y+at(row,12).y)-at(row,6).y)/lengthM;
+      const base=sag(0),tip=sag(14);
+      ok(base>.086&&base<.25&&tip>.042&&tip<.21);
+      arches.add(Math.round(base*1000));
+      tips.add(Math.round(tip*1000));
+      // Skin is sampled in projection. Neither a folded cell nor a
+      // re-entrant corner is admissible, even on a tilted distal cut.
+      const turn=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+      for(let y=0;y<14;y++)for(let x=0;x<12;x++){
+        const a=at(y,x),b=at(y,x+1),c=at(y+1,x),d=at(y+1,x+1);
+        ok(turn(a,b,c)>0&&turn(c,b,d)>0);
+      }
+      contour.forEach((v,i)=>ok(turn(contour.at(i-1),v,contour[(i+1)%contour.length])>0));
+    }
+  }
+  ok(arches.size>=5&&tips.size>=5);
+});
+
+test('a rounded corner beyond the pad keeps a finite wall at both ends of a chord',t=>{
+  for(const i of [29,91]){
+    const nails=hands(t,{age:20+i%62,seed:4561*i,skin:.15+i%7*.1,fatMm:4+i%28},
+      .006+(i%7)*.0004,.022*(i%19-9));
+    const g=nails.mesh.geometry;
+    for(const time of [0,.02]){
+      nails.update(null,time);
+      for(const attr of ['position','normal','plateDepth'])ok(g.attributes[attr].array.every(Number.isFinite),attr);
+      ok(Number.isFinite(g.boundingSphere.radius));
+      for(const {contour} of nails.plates)ok(contour.every(h=>h.clearance>0&&h.clearance<.002));
     }
   }
 });

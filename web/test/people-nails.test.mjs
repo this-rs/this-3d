@@ -36,6 +36,7 @@ test('ten seated plates keep their shape during closure, opposition and lifting'
         if(!ref.has(name))ref.set(name,spans);
         spans.forEach((s,i)=>ok(Math.abs(s-ref.get(name)[i])<.000002,file+name));
         ok(grid.every(p=>p.clearance>=.000049&&p.clearance<.002),file+name);
+        ok(plate.contour.every(p=>p.clearance>=.000049&&p.clearance<.002),file+name+' arc');
       }
     }
     camera.position.z=12;actor.update(camera,800,.1);

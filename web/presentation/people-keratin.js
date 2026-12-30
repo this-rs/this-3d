@@ -40,6 +40,49 @@ const relief=/* glsl */`
     return normalize(n-grad*sign(det)/max(1.e-15,abs(det)));
   }
   float nailLobe(float x){return exp(-x*x);}
+  // Dorsal cell borders in the top lamina. Bound the jitter to each
+  // cell and search its eight neighbours. The gap between the two
+  // closest sites goes to zero on their shared edge. Flattened scales
+  // overlap across the growth direction. Units of the input are mm.
+  vec2 nailScales(vec2 mm,float footprint){
+    float resolved=1.-smoothstep(.004,.019,footprint);
+    if(resolved<=0.)return vec2(0.);
+    // Vary spacing over several neighbouring scales. Only a fraction
+    // of their borders catch the light on the polished dorsal plate.
+    vec2 sheet=mat2(.91,.42,-.42,.91)*mm;
+    vec2 drift=vec2(grainNail(sheet*4.8),grainNail(sheet.yx*6.2));
+    vec2 grid=(mm+.056*drift)*vec2(17.3,24.7);
+    grid.x+=.26*grid.y;
+    vec2 cell=floor(grid),q=fract(grid);
+    float nearest=8.,second=8.;
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+      vec2 k=vec2(x,y),key=cell+k;
+      vec2 centre=.16+.68*vec2(cellNail(key),cellNail(key+vec2(73.,53.)));
+      vec2 d=q-k-centre;
+      float r=dot(d,d);
+      second=min(second,max(nearest,r));
+      nearest=min(nearest,r);
+    }
+    float gap=sqrt(second)-sqrt(nearest);
+    float edge=1.-smoothstep(.016,.26+footprint*16.,gap);
+    float exposed=smoothstep(-.23,.43,grainNail(sheet*9.3+.66*drift));
+    return vec2(edge,.34-nearest)*resolved*(.043+.21*exposed);
+  }
+
+  // Localised surface wear. One mark has a finite length, a worn
+  // shoulder and a soft base. Orientation and density vary over a nail.
+  float nailWear(vec2 p,float footprint){
+    vec2 cell=floor(p),q=fract(p)-.5;
+    float seed=cellNail(cell);
+    vec2 axis=vec2(cos(6.28*seed),sin(6.28*seed));
+    float u=dot(axis,q),v=dot(vec2(-axis.y,axis.x),q);
+    float halfSpan=.085+.25*cellNail(cell+13.);
+    float width=.006+.009*cellNail(cell+27.);
+    float size=max(width,footprint);
+    float d=(v+.18*u*u)/size;
+    return nailLobe(d)*(width/size)*(1.-smoothstep(.12,1.,abs(u)/halfSpan))
+      *smoothstep(.48,.91,cellNail(cell-31.));
+  }
   // The axis follows the rigid plate. A derivative of UV across a
   // triangle changes discontinuously at each diagonal on the flanks.
   vec3 nailTangent(vec3 n){
@@ -90,9 +133,16 @@ const plateOptics=/* glsl */`
   // matrix. Cellular packets have individual lengths and widths. The
   // sub-bundles share the same slow bend, too little to cross neighbours.
   float stream=plateMm.x/(1.+fan*clamp(plateMm.y*perMm.y,-.5,.5));
-  float flow=stream+phase*17.+.055*mottling+.071*sin(mm.x*.83+mm.y*.51)+.005*dry;
+  float flow=stream+phase*17.+.051*mottling+.047*sin(mm.x*.83+mm.y*.51);
+  float polishing=grainNail(mm*vec2(.58,.42)+vec2(phase,1.3));
+  float wear=smoothstep(.15,.98,y)*(.77-.31*moisture+.34*response.y);
+  vec2 scales=nailScales(vec2(flow,mm.y+.14*flow+.042*mottling),footprint);
+  float scratches=nailWear(mm*.87+.08*mottling,footprint*.87)*wear*fine;
+  float sheen=clamp(.24+.54*moisture+.57*polishing-.18*wear,.05,.97);
+  float packets=grainNail(vec2(flow*1.93,mm.y*.37));
+  float contrast=clamp(.8+.84*packets-.53*polishing,.19,1.46);
   float longWave=grainNail(vec2(flow*1.39,mm.y*.24));
-  float gust=flow+.036*longWave+.019*sin(2.6*flow+.78*mm.y);
+  float gust=flow+.052*longWave+.025*sin(2.6*flow+.78*mm.y)+.018*packets;
   float flute=grainNail(vec2(gust*5.31,mm.y*.43))*coarse;
   float bundles=grainNail(vec2(gust*16.8,mm.y*1.28))*fine;
   float fibres=grainNail(vec2((gust+.008*flute)*54.1,mm.y*2.7))*micro;
@@ -104,7 +154,7 @@ const plateOptics=/* glsl */`
   float ridgeWidth=.065+.084*cellNail(vec2(phase,packet));
   float gate=smoothstep(-.25,.25,grainNail(vec2(packet,mm.y*.45)));
   float channel=nailLobe((fract(lane)-ridgeAt)/ridgeWidth)*gate*fine;
-  float ridges=flute+.68*bundles+.39*fibres+.55*longWave-.46*channel;
+  float ridges=contrast*(flute+.56*bundles+.37*fibres-.42*channel)+.41*longWave;
   // A change in the growth rate leaves a faint transverse undulation.
   // It bends with the lunula and modulates the highlight, not the pigment.
   float history=plateMm.y+.91*x*x+phase*3.+.15*mottling;
@@ -112,6 +162,11 @@ const plateOptics=/* glsl */`
   float depth=plateMm.z*(.74+.30*smoothstep(.01,.65,y)-.17*lateral
     +.124*longWave+.064*mottling+.048*fluting*flute-.038*channel);
   depth*=1.-.53*edgeDepth;
+  // Dorsal keratin follows the matrix. The middle lamina runs across
+  // the plate, below the reflective surface, most visible in the cut.
+  float transverse=grainNail(vec2(mm.x*1.5,(history+.018*dry)*16.8))*fine;
+  float lamellae=(.65*transverse+.35*layers)*(.28+.72*edgeDepth);
+  depth*=1.+.094*packets+.047*lamellae;
   vec3 along=cross(n,across);
   float refractedCos=nailCosine(dot(n,eye));
   // Offset of the sampled vascular bed, in the local tangent plane.
@@ -122,13 +177,13 @@ const plateOptics=/* glsl */`
   float xb=x+shift.x*perMm.x,yb=y+shift.y*perMm.y;
   float tone=grainNail(below*.72)+.53*grainNail(below*2.14);
   float irregular=grainNail(vec2(below.x*.75,phase))+.43*grainNail(vec2(below.x*3.21,phase));
-  float moon=bed.y*sqrt(max(0.,1.-1.53*xb*xb))*(.84+.27*sin(phase)+.17*xb);
+  float moon=bed.y*sqrt(max(0.,1.-1.39*xb*xb))*(.96+.23*sin(phase)+.18*xb);
   float luna=(1.-smoothstep(moon-.036,moon+.054,yb+.027*irregular+.011*tone))
     *smoothstep(.025,.146,bed.y)*(1.-smoothstep(.46,.93,abs(xb)));
   // A thin pink onychodermal band precedes the line where the free
   // edge detaches. Its two limits wander together at different scales.
-  float edge=yb+(.028+.027*sin(phase))*xb*xb+bed.z-1.+.037*irregular+.021*xb*sin(phase)
-    +(.023*tone+.012*flute+.007*bundles)*(1.-smoothstep(.79,1.,abs(xb)));
+  float edge=yb+(.028+.027*sin(phase))*xb*xb+bed.z-1.+.024*irregular+.016*xb*sin(phase)
+    +(.015*tone+.008*flute+.005*bundles)*(1.-smoothstep(.79,1.,abs(xb)));
   float blur=(.075+.28*depth/refractedCos)*perMm.y+pixelY;
   freeEdge=smoothstep(-blur,blur,edge);
   float band=nailLobe((edge+.023+.008*tone)/(.016+blur));
@@ -142,32 +197,59 @@ const plateOptics=/* glsl */`
   float loops=grainNail(vec2(tracks*12.6,below.y*2.7))*fine;
   capillary=(capillary+.62*loops)*exp(-1.6*depth/refractedCos);
   float pools=grainNail(below*vec2(.437,.267))+.43*grainNail(below*vec2(1.45,.65));
-  float vascular=(1.-.77*luna)*(1.-blanch)*(.68+.32*smoothstep(.01,.41,yb));
-  vascular*=perfusion*max(.17,1.+.69*capillary+.32*tone+.62*pools);
+  // The terminal capillary bed ends before the unattached edge.
+  // Position this pattern at refracted coordinates, independently of
+  // dorsal grooves. A thicker plate blurs and attenuates fine vessels.
+  float bedLane=3.47*(tracks+.044*grainNail(below*2.15));
+  float branch=cellNail(vec2(floor(bedLane),phase+3.1));
+  float axis=fract(bedLane)-.32-.36*branch;
+  float bloodPath=depth/refractedCos;
+  float blurMm=.026+.094*bloodPath+footprint;
+  float strand=nailLobe(axis/(3.47*blurMm))*.043/blurMm;
+  float ends=smoothstep(-.18,-.045,edge)*(1.-smoothstep(-.049,-.015,edge+.014*branch));
+  float bloodVessels=(strand-.25)*(.32+.68*branch)*(.39+.61*ends)
+    *exp(-1.35*bloodPath)*coarse;
+  float vascular=(1.-.77*luna)*(1.-blanch)*(.62+.38*smoothstep(.01,.41,yb));
+  vascular*=perfusion*max(.17,1.+.57*capillary+.51*tone+.81*pools+.91*bloodVessels);
   vec3 living=mix(diffuseColor.rgb,skinTint,.06+.31*bed.w+.16*border);
   living*=exp(-vec3(.047,.785,.50)*vascular);
   living*=1.+vec3(.144,.225,.194)*tone+.14*pools;
   living*=1.-border*vec3(.24,.34,.31)-.21*flank;
   living*=1.-.086*nailLobe((yb-.49-.15*xb)/.34)*lateral;
   living*=1.-band*vec3(.11,.34,.34);
-  living=mix(living,vec3(.618,.544,.508),luna*(.19+.23*bed.y/.2));
+  living=mix(living,vec3(.618,.544,.508),luna*(.31+.25*bed.y/.2));
   living=mix(living,vec3(.763,.59,.539),.70*blanch);
   // Air trapped under the unattached edge increases scattering. The bed
   // is still visible through thinner hydrated areas at the side walls.
-  float air=clamp(.65+.33*edgeDepth+.31*tone-.21*moisture+.12*flute,.18,1.);
+  float flake=grainNail(vec2(gust*2.9,history*7.7))*coarse;
+  float air=clamp(.62+.31*edgeDepth+.34*tone-.24*moisture+.12*flute
+    +.39*flake+.31*lamellae,.12,1.);
   vec3 margin=mix(skinTint,vec3(.707,.624,.514),air);
   margin*=.91+.14*mottling+.081*dry+.103*ridges+.14*layers;
   living=mix(living,margin,freeEdge*(.52+.36*air));
   // Light from the bed passes through the thin keratin once here and
   // once in nailLayer. The overlapping film is shaded by its own mesh.
-  nailTau=depth*nailExtinction*max(.28,1.19-.53*moisture+.17*ridges+.19*layers+.096*mottling+.78*freeEdge);
+  // Separate local scatter from pigment. Occasional islands between
+  // laminae remain stationary as the bed shifts under a grazing view.
+  float island=grainNail(mm*vec2(1.7,2.4)+.083*dry)+.43*grainNail(mm*6.4)*coarse;
+  float haze=smoothstep(.39,.61,island)*(.17+.37*wear)*(.91-.64*moisture);
+  float scattering=max(.25,1.08-.53*moisture+.081*ridges+.17*lamellae
+    +.13*mottling+freeEdge*(.86+.44*air)+1.4*haze);
+  nailTau=depth*nailExtinction*scattering;
   nailBase=nailScatter*(.837+.068*dry+.085*ridges+.19*freeEdge*air)*(1.-.31*flank-.22*border);
+  nailBase=mix(nailBase,vec3(.76,.71,.64),clamp(haze+.072*scratches+.049*scales.x*wear,0.,.52));
   nailReturn=(living-nailBase)*exp(-nailTau/refractedCos);
   nailTransmission=freeEdge*(.19+.37*edgeDepth+.19*moisture);
-  microns=(6.1*flute+2.3*bundles+8.5*longWave*coarse+.75*fibres+1.6*layers-3.1*channel+5.4*wave)*(.45+.82*fluting)
-    +dry*(.65+1.6*freeEdge)+4.8*mottling*coarse;
-  roughnessFactor=clamp(response.z+.021-.131*moisture+.093*flute+.069*mottling+.035*wave+.053*bundles+.049*channel+
-    .135*freeEdge+.084*flank+.023*band+.035*(1.-fine),.154,.79);
+  float polish=1.13-.46*sheen;
+  float relief=(5.4*flute+1.9*bundles+.51*fibres-3.7*channel)*contrast;
+  microns=(relief+8.1*longWave*coarse+4.7*wave)*(.49+.74*fluting)*polish
+    +dry*(.93+1.6*freeEdge)+3.6*mottling*coarse+2.6*lamellae
+    -2.35*scratches+(.58*scales.y-.38*scales.x)*(.75+wear);
+  roughnessFactor=clamp(response.z+.069-.174*sheen+.046*ridges+.067*mottling
+    +.047*wave+.038*packets+.045*channel+.118*freeEdge+.084*flank+.023*band
+    +.035*(1.-fine)+.101*scratches+.042*scales.x+.13*haze,.17,.77);
+  coatCoverage=clamp(.37+.96*sheen-.26*wear-.58*scratches-.22*scales.x,.04,1.3);
+  grooveSlope=clamp(.7+.45*contrast-.43*wear,.34,1.28);
 `;
 
 const optics=/* glsl */`
@@ -186,7 +268,7 @@ const optics=/* glsl */`
   vec3 eye=normalize(vViewPosition);
   vec3 n=normal;
   vec3 across=nailTangent(n);
-  float freeEdge=0.,microns;
+  float freeEdge=0.,microns,coatCoverage=0.,grooveSlope=1.;
   float pixelY=.5*fwidth(y);
   if(fold>.5){
     // The thin film and raised fold have their own material coordinates.
@@ -267,11 +349,11 @@ export function plateMaterial(skin,axes=new Float32Array(30),scale=new Float32Ar
         #endif
       `).replace('#include <lights_physical_fragment>',`$&
         #ifdef USE_ANISOTROPY
-          material.anisotropy*=clamp(.99+.23*response.y-.37*freeEdge-.92*fold,.06,1.35);
+          material.anisotropy*=grooveSlope*clamp(.99+.23*response.y-.37*freeEdge-.92*fold,.06,1.35);
           material.alphaT=mix(pow2(material.roughness),1.,pow2(material.anisotropy));
         #endif
         #ifdef USE_CLEARCOAT
-          material.clearcoat*=(.73+.61*moisture)*(1.-fold)*(1.-.72*freeEdge)*(1.-.51*response.y);
+          material.clearcoat*=coatCoverage*(1.-.72*freeEdge)*(1.-.51*response.y);
           material.clearcoatRoughness=clamp(material.roughness*.79,.165,.58);
         #endif
       `);

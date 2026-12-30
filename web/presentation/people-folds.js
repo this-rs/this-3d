@@ -773,6 +773,11 @@ if(nearSkin>0.){
     #ifdef PEOPLE_FACE
       pore*=(.73+.32*noseWing+.22*malar)*(1.-.91*lidZone);
     #endif
+    #ifdef PEOPLE_BODY
+      // Dorsal distal skin is mostly hairless. Let the fine transverse
+      // furrows of the digit chart take over from follicular pits.
+      pore*=1.-.91*nailWall;
+    #endif
     pore*=(1.-pad)*(1.-crossFade);
   }
 }
