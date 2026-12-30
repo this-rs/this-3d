@@ -112,7 +112,8 @@ fn lacking() {
 fn shows(viewer: Viewer, thing: u32, at: u32, error: f32) -> bool {
   let scale = things[thing].scale;
   if (viewer.lamp == SUN) {
-    return error * scale > texel_of(viewer.level);
+    // Exact-sun pages admit no positive geometric LOD error.
+    return error * scale > select(texel_of(viewer.level), 0.0, exact_sun());
   }
   let ball = ball_of(thing, at);
   let far = max(distance(ball.xyz, lamp_of(viewer.lamp).at) - ball.w, TOO_NEAR);

@@ -21,6 +21,11 @@ pub enum Surface {
     Sand,
     Snow,
     Wood,
+    Plaster,
+    Paper,
+    BookCloth,
+    BookLeather,
+    BookBoard,
 }
 
 /// How a matter behaves in the light.

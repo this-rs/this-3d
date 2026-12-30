@@ -9,15 +9,22 @@
 
 pub mod age;
 pub mod bond;
+pub mod book;
 pub mod cave;
+pub mod chair;
+pub mod design_choice;
 pub mod dress;
+pub mod furnish;
 pub mod glb;
 pub mod halls;
 pub mod interior;
 pub mod mason;
 pub mod matter;
 pub mod noise;
+pub mod opening;
+pub mod parcel_plan;
 pub mod shapes;
+pub mod topology;
 
 /// Applies `f` to each of these, on all the cores there are; the results keep their order.
 pub fn everywhere<T: Sync, R: Send>(all: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {

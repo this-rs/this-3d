@@ -329,7 +329,7 @@ mod tests {
         let mut design=Design::read(r#"{"for":"lead","body":false,"seed":31,"age":26,"sex":"woman","skin":0.30,
             "mouth":{"jaw":"oval","bite":-0.12,"spacing":0.03,"shade":0.34,"translucency":0.78,"care":0.9}}"#).unwrap();
         // Keep Lead geometry, skip the expensive hair and high resolution pigmentation.
-        design.finish.side = 64;
+        design.finish.side = 256;
         design.finish.hair = 0.0;
         let p = design.person().unwrap();
         assert_eq!(design.form, crate::glb::Form::Lead);

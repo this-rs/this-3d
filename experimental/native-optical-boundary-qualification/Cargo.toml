@@ -1,0 +1,12 @@
+[package]
+name = "native-optical-boundary-qualification"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+[dependencies]
+naga = { version = "=31.0.1", features = ["wgsl-in"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+this-3d-clusters = { path = "../../crates/clusters", default-features = false }
+this-3d-liquid = { path = "../../crates/liquid" }

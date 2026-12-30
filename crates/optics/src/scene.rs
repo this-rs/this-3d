@@ -739,6 +739,23 @@ impl Camera {
 }
 
 pub(crate) struct Scene {
+    #[cfg(feature = "spectral")]
+    pub(crate) spectral_conductors: Vec<Option<crate::spectral::BandSample>>,
+    #[cfg(feature = "spectral")]
+    pub(crate) spectral_diffuse: Vec<Option<f64>>,
+    #[cfg(all(feature = "spectral", test))]
+    pub(crate) spectral_test_phase_required: Option<usize>,
+    #[cfg(all(feature = "spectral", test))]
+    pub(crate) spectral_test_phase_rho: Option<(usize, Vec<f64>)>,
+    #[cfg(all(feature = "spectral", test))]
+    pub(crate) spectral_test_layered_required: bool,
+    #[cfg(all(feature = "spectral", test))]
+    pub(crate) spectral_test_layered:
+        Option<(usize, Vec<crate::spectral::image::TestLayeredSample>)>,
+    #[cfg(feature = "spectral")]
+    pub(crate) spectral_area_cache:
+        Option<std::sync::Arc<crate::spectral::image::AreaGeometryCache>>,
+
     pub camera: Camera,
     pub lights: Vec<Light>,
     pub air: Air,
@@ -925,6 +942,21 @@ impl Scene {
             (cache.around(&air.sky), share)
         });
         Ok(Self {
+            #[cfg(feature = "spectral")]
+            spectral_conductors: Vec::new(),
+            #[cfg(feature = "spectral")]
+            spectral_diffuse: Vec::new(),
+            #[cfg(all(feature = "spectral", test))]
+            spectral_test_phase_required: None,
+            #[cfg(all(feature = "spectral", test))]
+            spectral_test_phase_rho: None,
+            #[cfg(all(feature = "spectral", test))]
+            spectral_test_layered_required: false,
+            #[cfg(all(feature = "spectral", test))]
+            spectral_test_layered: None,
+            #[cfg(feature = "spectral")]
+            spectral_area_cache: None,
+
             unrendered: unrendered::list(&doc, &objects),
             #[cfg(feature = "gpu")]
             kinds: authored::kinds(&doc),

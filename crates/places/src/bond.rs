@@ -7,7 +7,7 @@
 //! are the unknowns. What they draw is made of whole rectangles as long as, at every corner of a square, no joint ends and none turns.
 
 use crate::noise::Dice;
-use this_inert_generator::cdcl_open::{Budget, Options, Solver, Witness};
+use this_3d_generation::cdcl_open::{Budget, Options, Solver, Witness};
 
 /// What a mason keeps to, in squares.
 #[derive(Debug, Clone, Copy, PartialEq)]

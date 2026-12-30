@@ -73,6 +73,10 @@ fn tile_at(t: vec2<i32>) -> u32 {
 // The pixel of a tile where light is looked for in this frame: another one each time, by a step that is no part of any small number, so
 // that they all have their turn.
 fn pixel_of(t: vec2<u32>) -> vec2<u32> {
+  if ((view.flags & GI_V2_STATIC) != 0u) {
+    // Reference keeps one sample point per tile and a frozen camera.
+    return min(t*view.tile+vec2<u32>(view.tile/2u),view.size-1u);
+  }
   let turn = (view.count * 7u + t.x * 5u + t.y * 11u) % (view.tile * view.tile);
   return min(t * view.tile + vec2<u32>(turn % view.tile, turn / view.tile), view.size - 1u);
 }

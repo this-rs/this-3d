@@ -47,6 +47,14 @@ fn the_sun() -> Sun {
 fn from_sun(sun: Sun, p: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(dot(sun.right, p), dot(sun.up, p), dot(sun.toward, p));
 }
+// Whole photographs use exact cooked solar casters, never positive-error LOD.
+fn exact_sun() -> bool {
+  return (view.flags & WHOLE) != 0u && view.tone == 6u && any(view.sunlight.rgb > vec3<f32>(0.0));
+}
+// Cache identity includes caster policy. This key is not a physical radius.
+fn sun_shadow_key() -> vec4<f32> {
+  return vec4<f32>(view.sun.xyz, select(view.sun.w, -1.0 - abs(view.sun.w), exact_sun()));
+}
 fn texel_of(level: u32) -> f32 {
   return FINEST * f32(1u << level);
 }

@@ -8739,8 +8739,8 @@
    "issue": 318,
    "why": "A lamp does not show in clear glass.",
    "file": "crates/optics/src/trace.rs",
-   "find": "        if !inside {\n            let (under, coat)",
-   "replace": "        if !inside && m.transmit < 1. {\n            let (under, coat)",
+   "find": "        if !inside && !spectral_active {\n            let (under, coat)",
+   "replace": "        if !inside && !spectral_active && m.transmit < 1. {\n            let (under, coat)",
    "command": [
     "cargo",
     "test",
@@ -24965,8 +24965,8 @@
    "issue": 391,
    "why": "The pages are kept when the sun goes on.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "select(1u, 0u, all(book.sun == view.sun))",
-   "replace": "select(1u, 0u, all(book.sun.w == view.sun.w))",
+   "find": "select(1u, 0u, all(book.sun == sun_shadow_key()))",
+   "replace": "select(1u, 0u, book.sun.w == sun_shadow_key().w)",
    "command": [
     "cargo",
     "test",
@@ -30826,6 +30826,10 @@
     "rock_that_is_cut_finer_has_no_hole"
    ]
   },
+  {"id":"hail-impact-doubles-energy","issue":14,"why":"A normal impact counts twice the kinetic energy of the incoming ice and liquid.","file":"web/src/material-impact.js","find":"const energy=.5*(ice+water)*v*v;","replace":"const energy=(ice+water)*v*v;","tests":["test/material-impact.test.mjs"],"fails":["bounded deformation, fragment count, mass and normal energy through the column"]},
+  {"id":"hail-caught-water-doubled","issue":14,"why":"A rising or falling hail core adds two droplets for each droplet it actually collects.","file":"web/src/hail.js","find":"water+=collected;","replace":"water+=2*collected;","tests":["test/hail.test.mjs"],"fails":["dry rime, wet accretion, film drainage and melting conserve water"]},
+  {"id":"catchment-forgets-hail-input","issue":14,"why":"Hail enters the frozen reservoir but is omitted from the catchment water ledger.","file":"web/src/catchment.js","find":"input+=count*area*(rain+flakes+hail)*seconds/3.6e6;","replace":"input+=count*area*(rain+flakes)*seconds/3.6e6;","tests":["test/catchment.test.mjs"],"fails":["one cell recovers all vertical transfers, including locally released runoff"]},
+  {"id":"surface-melt-ignores-radiation","issue":14,"why":"Radiative heat does not enter the phase-change balance at the surface.","file":"web/src/hydrometeors.js","find":"const heat=(temperature*(12*seconds+rain*hours*4180)+netRadiation*seconds)/334000;","replace":"const heat=(temperature*(12*seconds+rain*hours*4180))/334000;","tests":["test/hydrometeors.test.mjs"],"fails":["a signed radiation budget determines how much ice can change phase at zero Celsius"]},
   {
    "id": "hail-drops-accreted-mass",
    "issue": 14,

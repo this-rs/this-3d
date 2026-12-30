@@ -5,6 +5,7 @@
 
 // Which curve of tones it is, of those that `show.wgsl` has.
 const PHOTOGRAPH = 6u;
+const PHOTOGRAPH_HDR = 7u;
 const ACROSS = 160u;
 const DOWN = 90u;
 const CELLS = 14400u;

@@ -71,16 +71,37 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   // a few, and a tile goes on from itself alone.
   let was = (then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) - view.aside.zw;
   let moved = clamp(p - view.aside.xy - was, vec2<f32>(-6e4), vec2<f32>(6e4));
-  put_four(to, vec4<u32>(bitcast<vec3<u32>>(place), folded(normal)));
-  put_four(to + 4u, vec4<u32>(bitcast<vec3<u32>>(before), folded(face)));
+  let v2 = (view.flags & GI_V2_STATIC) != 0u;
+  put_four(to, vec4<u32>(bitcast<vec3<u32>>(place), folded(select(normal,face,v2))));
+  if(v2){
+    // Static reference does not reproject; preserve canonical surface identity
+    // in the three words formerly used by the previous world position.
+    put_four(to+4u,vec4<u32>(it.thing,it.cluster,who&127u,folded(face)));
+  }else{
+    put_four(to + 4u, vec4<u32>(bitcast<vec3<u32>>(before), folded(face)));
+  }
   var goes = vec4<f32>(0.0);
   if (((id.x ^ (id.y + view.count)) & 1u) == 0u) {
     let at = vec2<f32>(id.xy);
     seed = mixed(tile + mixed(view.count));
-    goes = way_from(place, normal, fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32((view.count >> 1u) % 4096u) * vec2<f32>(0.7548776662, 0.5698402910)));
-    let below = dot(goes.xyz, face);
-    if (below < 0.0) {
-      goes = vec4<f32>(goes.xyz - 2.0 * below * face, goes.w);
+    let u=fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32((view.count >> 1u) % 4096u) * vec2<f32>(0.7548776662, 0.5698402910));
+    if(v2){
+      if(v2_valid()){
+        // Draw by admitted sample ordinal, not elapsed frames. A slow pending
+        // path may skip many turns but cannot select a different next sample.
+        let h=v2_header();
+        let ordinal=v2_ledger(tile).d_light_n.w;
+        seed=mixed(tile+mixed(h.epoch.x)+mixed(ordinal));
+        let sample=vec2<f32>(chance(),chance());
+        goes=vec4<f32>(way_out(face,sample),1.0);
+        v2_admit(tile,vec4<u32>(it.thing,it.cluster,who&127u,pixel.y*view.size.x+pixel.x),place,folded(goes.xyz),folded(face),seed);
+      }
+    }else{
+      goes = way_from(place, normal, u);
+      let below = dot(goes.xyz, face);
+      if (below < 0.0) {
+        goes = vec4<f32>(goes.xyz - 2.0 * below * face, goes.w);
+      }
     }
   }
   // How far it has gone on the screen; which way light is looked for from there, if the tile has its turn, and by how much that counts; and how

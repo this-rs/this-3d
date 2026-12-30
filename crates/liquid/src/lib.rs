@@ -24,6 +24,7 @@ pub mod film;
 pub mod liquids;
 pub mod math;
 pub mod medium;
+pub mod optical_path;
 pub mod scene;
 pub mod shapes;
 pub mod sides;

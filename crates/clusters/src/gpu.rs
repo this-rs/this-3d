@@ -6,7 +6,10 @@
 pub const FRAME: &str = include_str!("../gpu/frame.json");
 
 /// The WGSL that the programs of the frame are made of, by name.
-pub const MODULES: [(&str, &str); 51] = [
+pub const MODULES: [(&str, &str); 54] = [
+    ("gi_ledger.wgsl", include_str!("../gpu/gi_ledger.wgsl")),
+    ("gi_path.wgsl", include_str!("../gpu/gi_path.wgsl")),
+    ("gi_v2_frame.wgsl", include_str!("../gpu/gi_v2_frame.wgsl")),
     ("common.wgsl", include_str!("../gpu/common.wgsl")),
     ("down.wgsl", include_str!("../gpu/down.wgsl")),
     ("cull.wgsl", include_str!("../gpu/cull.wgsl")),
@@ -59,3 +62,8 @@ pub const MODULES: [(&str, &str); 51] = [
     ("look.wgsl", include_str!("../gpu/look.wgsl")),
     ("show.wgsl", include_str!("../gpu/show.wgsl")),
 ];
+
+/// Explicit opt-in smooth dielectric helper. It is not in the ordinary
+/// frame's `MODULES`: the existing first-opaque-hit passes cannot admit water.
+/// A transport-capable pipeline must link it with its geometry provider.
+pub const OPTICAL_BOUNDARY_V1: &str = include_str!("../gpu/optical_boundary_v1.wgsl");

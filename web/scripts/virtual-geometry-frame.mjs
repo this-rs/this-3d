@@ -132,13 +132,18 @@ passes.push(
   {name: 'near, unfold', if: 'unfold', compute: [{program: 'unfold', times: 'lumps', binds: {0: nearNext, 1: lumps, 2: matters, 3: hung[11]}}]},
   {name: 'light, follow', if: 'bounced', compute: [
     {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow, 4: cells, 5: fronts}},
-    {program: 'set_walks', times: 'tiles', by: [8, 4], binds: {0: near, 4: glow, 5: cells}},
-    {program: 'follow', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
-    {program: 'back', indirect: met, binds: {0: near, 1: book, 2: {sheet: 'shadows'}, 3: lamps, 4: glow, 5: cells, 6: hung[12], 7: hung[16]}},
-    {program: 'settle_cells', groups: [2048], binds: {4: glow, 5: cells}},
-    {program: 'settle_guides', groups: [16384], binds: {4: glow, 5: cells}}]},
-  {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
-    binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
+    {program: 'set_walks', if: 'gi_legacy', times: 'tiles', by: [8, 4], binds: {0: near, 4: glow, 5: cells}},
+    {program: 'follow', if: 'gi_legacy', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
+    {program: 'back', if: 'gi_legacy', indirect: met, binds: {0: near, 1: book, 2: {sheet: 'shadows'}, 3: lamps, 4: glow, 5: cells, 6: hung[12], 7: hung[16]}},
+    {program: 'follow_v2', if: 'gi_v2', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
+    {program: 'back_v2', if: 'gi_v2', times: 'tiles', by: 8, binds: {0: near, 1: book, 2: {sheet: 'shadows'}, 3: lamps, 4: glow, 5: cells, 6: hung[12], 7: hung[16]}},
+    {program: 'settle_cells', if: 'gi_legacy', groups: [2048], binds: {4: glow, 5: cells}},
+    {program: 'settle_guides', if: 'gi_legacy', groups: [16384], binds: {4: glow, 5: cells}}]},
+  {name: 'light, settle', if: 'bounced', compute: [
+    {program: 'go_on_from', if: 'gi_legacy', times: 'tiles', by: 8, binds: {0: glow}},
+    {program: 'settle_v2', if: 'gi_v2', times: 'tiles', by: 8, binds: {0: glow}},
+    ...['smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
+      binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))]},
   {name: 'reflect', if: 'mirrored', compute: [
     {program: 'glance', times: 'pixels', by: [32, 16], binds: {0: drawn_, 1: {texture: 'seen'}, 3: matters, 4: fronts, 5: near, 8: {texture: 'glint'}, 9: {texture: 'glint_way'}, 10: {texture: 'glossy'}, 11: {texture: 'glossy', before: true}, 12: {texture: 'glint_way', before: true}}},
     {program: 'shine', times: 'pixels', by: 16, binds: {0: near, 1: book, 2: {sheet: 'shadows'}, 3: lamps, 5: cells, 6: hung[12], 7: hung[16], 8: {texture: 'glint'}, 9: {texture: 'glint_way'}, 10: {texture: 'glossy'}}}]},
@@ -159,6 +164,7 @@ passes.push(
  * out; the program as it stands does for all of them. `sorted`: where it begins to draw the tiles of one sort of pixels alone.
  */
 const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
+const giV2Modules = 'gi_ledger.wgsl gi_path.wgsl gi_v2_frame.wgsl';
 /**
  * What a frame is drawn on: as large as what is drawn, or, `outer`, as the screen; `twice`, as it is and as it was in the frame before;
  * and of what is only used where fewer pixels are drawn than the screen has, one pixel otherwise.
@@ -223,6 +229,7 @@ const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 're
 const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
 export const frame = {
   edition: 1,
+  staticGiV2: {version:2, flag:1024, drainFlag:2048, headerAt:7211012, words:10618900, slotWords:32, tiles:65536},
   apart: APART,
   ways: WAYS,
   // For so many frames after it last moved a thing counts as one that moves: what stands is drawn again when that begins and when it ends.
@@ -255,15 +262,15 @@ export const frame = {
       program('sun.wgsl lamps.wgsl down.wgsl cast.wgsl', name === 'descend_cast' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 || key === 6 ? 'read' : 'write'])))])),
     ...Object.fromEntries(Object.entries({begin_near: [4], stand_near: [0, 2, 4], descend_near: [0, 1, 2, 3, 4], choose_near: [0, 1, 2, 4]}).map(([name, keys]) => [name,
       {...program('near.wgsl down.wgsl gather.wgsl', name === 'descend_near' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 ? 'read' : 'write']))), room: 'near'}])),
-    leave: {...program('glow.wgsl guide.wgsl borne.wgsl corner.wgsl leave.wgsl', 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write', 4: 'write', 5: 'read'}), room: 'near'},
+    leave: {...program(`glow.wgsl guide.wgsl borne.wgsl corner.wgsl ${giV2Modules} leave.wgsl`, 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write', 4: 'write', 5: 'read'}), room: 'near'},
     set_walks: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl walk.wgsl', 'set_walks', {0: 'read', 4: 'write', 5: 'write'}), room: 'near'},
-    follow: {...program('near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl follow.wgsl', 'follow', {0: 'read', 4: 'write', 5: 'write', 6: 'write'}), room: 'near'},
-    back: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl pictures.wgsl hit.wgsl back.wgsl', 'back', {0: 'read', 1: 'write', 2: 'numbers', 3: 'write', 4: 'write', 5: 'write', 6: 'layers', 7: 'sampler'}), room: 'near', without: [['LAMPS']]},
+    ...Object.fromEntries(['follow','follow_v2'].map(name => [name, {...program(`near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl ${giV2Modules} follow.wgsl`, name, {0: 'read', 4: 'write', 5: 'write', 6: 'write'}), room: 'near'}])),
+    ...Object.fromEntries(['back','back_v2'].map(name => [name, {...program(`sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl pictures.wgsl hit.wgsl ${giV2Modules} back.wgsl`, name, {0: 'read', 1: 'write', 2: 'numbers', 3: 'write', 4: 'write', 5: 'write', 6: 'layers', 7: 'sampler'}), room: 'near', without: [['LAMPS']]}])),
     glance: {...program('near.wgsl meet.wgsl matter.wgsl pictures.wgsl borne.wgsl corner.wgsl glance.wgsl', 'glance', {0: 'read', 1: 'numbers', 3: 'read', 4: 'read', 5: 'read', 8: 'told', 9: 'pairs', 10: 'shines', 11: 'light', 12: 'numbers'}), room: 'near'},
     shine: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl pictures.wgsl air.wgsl hit.wgsl shine.wgsl', 'shine', {0: 'read', 1: 'write', 2: 'numbers', 3: 'write', 5: 'write', 6: 'layers', 7: 'sampler', 8: 'numbers', 9: 'numbers', 10: 'shines'}), room: 'near', without: [['LAMPS']]},
     settle_cells: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_cells', {4: 'write', 5: 'write'}), room: 'near'},
     settle_guides: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_guides', {4: 'write', 5: 'write'}), room: 'near'},
-    ...Object.fromEntries(['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program('glow.wgsl settle.wgsl', name, {0: 'write', ...name === 'smooth_four' && {1: 'told'}}), room: 'near'}])),
+    ...Object.fromEntries(['go_on_from', 'settle_v2', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program(`glow.wgsl ${giV2Modules} settle.wgsl`, name, {0: 'write', ...name === 'smooth_four' && {1: 'told'}}), room: 'near'}])),
     ask: {...program('matter.wgsl pictures.wgsl borne.wgsl ask.wgsl', 'ask', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write', 4: 'read'}), room: 'leaves'},
     open: {...program('open.wgsl', 'open', {0: 'read', 1: 'write', 2: 'write', 3: 'uniform'}), room: 'leaves'},
     spread_out: {...program('plain.wgsl spread.wgsl', 'spread_out', {0: 'read', 1: 'write'}), room: 'leaves', if: 'plain'},

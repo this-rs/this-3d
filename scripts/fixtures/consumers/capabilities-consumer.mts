@@ -6,11 +6,11 @@ import {AnimationClip, Group, Object3D, PerspectiveCamera, VectorKeyframeTrack} 
 import {createAssetAnimator} from '@this-rs/3d/asset-animation';
 import {createAssetLod} from '@this-rs/3d/asset-lod';
 import {assetLevels, createAssetCatalog, placeAsset, type AssetMetadata, type AssetRecord, type PlacedAsset} from '@this-rs/3d/assets';
-import {createCatchment} from '@this-rs/3d/catchment';
-import {hailJourney} from '@this-rs/3d/hail';
-import {hydrometeor} from '@this-rs/3d/hydrometeors';
-import {hailImpact} from '@this-rs/3d/material-impact';
 import {combustion} from '@this-rs/3d/combustion';
+import {hailImpact, surfaceMaterials} from '@this-rs/3d/material-impact';
+import {hailJourney} from '@this-rs/3d/hail';
+import {createCatchment} from '@this-rs/3d/catchment';
+import {advanceSurface, hydrometeor} from '@this-rs/3d/hydrometeors';
 import {createFireView} from '@this-rs/3d/fire';
 import {createHydrostaticPlate1D} from '@this-rs/3d/hydrostatic-plate';
 import {replayTrial, runPairedExperiment} from '@this-rs/3d/lab';
@@ -29,6 +29,27 @@ import {createViscousChannel1D} from '@this-rs/3d/viscous-channel';
 import {createWorld, type WorldDocument} from '@this-rs/3d/world';
 
 const near = (value: number, expected: number, within: number, what: string) => ok(Math.abs(value - expected) <= within, `${what}: ${value}, not ${expected}`);
+
+// Normal kinetic energy, an actual bounded hail journey, a calm flat catchment,
+// and the latent heat of fusion. Each comes from its own public package entry.
+{
+  const body = {diameter: .02, speed: 10, density: 800, roughness: .5, ice: .003, water: .001};
+  const hit = hailImpact(body, 'rock');
+  near(hit.energy, .2, 1e-12, 'normal impact energy');
+  near(hit.coreMass + hit.fragmentMass, body.ice, 1e-12, 'ice mass');
+  near(hit.reboundEnergy + hit.fractureEnergy + hit.fragmentEnergy + hit.dissipatedEnergy, .2, 1e-12, 'impact balance');
+  ok(surfaceMaterials.rock.modulus > surfaceMaterials.soil.modulus);
+  const journey = hailJourney({base: 5000, top: 9500, freezing: 1030, updraft: 29, supercooled: 1}, true);
+  ok(journey.formed && journey.release && journey.ground && journey.history.length > 0);
+  const first = journey.history[0]!, last = journey.ground;
+  near(first.ice + last.caught, last.ice + last.water + last.shed, 1e-12, 'hail water balance');
+  const grid = createCatchment({nx: 3, nz: 1, dx: 1, bed: [.125, 0, .0625], depth: [0, .125, .0625]});
+  grid.advance(60);
+  deepEqual([...grid.depth], [0, .125, .0625]);
+  near(grid.ledger().residual, 0, 1e-12, 'catchment water balance');
+  near(hydrometeor('rain', .004).mass, Math.PI / 6 * .004 ** 3 * 1000, 1e-12, 'drop mass');
+  near(advanceSurface({ice: .4}, {netRadiation: 334, temperature: 0}, 100).melted, .1, 1e-12, 'surface fusion heat');
+}
 
 // The same meridian bounds both sides of the map. A 5 m drop across a 10 m
 // cell entrains 1% of the drop over 100 square metres at half hardness.

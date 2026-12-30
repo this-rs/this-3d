@@ -112,13 +112,13 @@ fn wipe(@builtin(global_invocation_id) id: vec3<u32>) {
     // and half as much is drawn at once; as long as nothing is, a little more each time.
     let short = atomicLoad(&book.doubt) != 0u;
     atomicStore(&book.doubt, 0u);
-    book.anew = select(3u, select(1u, 0u, all(book.sun == view.sun)), (view.flags & ANEW) == 0u) | select(0u, 4u, short);
+    book.anew = select(3u, select(1u, 0u, all(book.sun == sun_shadow_key())), (view.flags & ANEW) == 0u) | select(0u, 4u, short);
     book.most = select(min(book.most + book.most / 4u + 1u, next.room), max(min(atomicLoad(&book.taken), book.most) / 2u, 1u), short);
     if (all(book.sun == vec4<f32>(0.0))) {
       // The first frame of all.
       book.most = next.room;
     }
-    book.sun = view.sun;
+    book.sun = sun_shadow_key();
     // By what the frame before asked for; and by what those of the last moment did, as long as nothing got coarser meanwhile, for each may
     // ask for something else. The sun is seen everywhere: what the lamps ask for never takes its half.
     let room = f32(next.room);
@@ -224,8 +224,11 @@ fn want(@builtin(global_invocation_id) id: vec3<u32>) {
   let sun = the_sun();
   let at = from_sun(sun, spot_at(vec2<f32>(pixel) + 0.5, deep)).xy;
   // A sun that is no point has a shadow with a soft edge, which is looked for in coarser levels too.
-  let first = level_at(deep, book.coarser);
-  let last = min(first + select(0u, SOFTER, view.sun.w > 0.0), LEVELS - 1u);
+  let nominal = level_at(deep, book.coarser);
+  // One bounded extra level supplies smaller support for subtexel receivers.
+  // Existing atlas budget/coarser feedback remains authoritative.
+  let first = select(nominal, nominal - min(nominal, 1u), exact_sun());
+  let last = min(nominal + select(0u, SOFTER, view.sun.w > 0.0), LEVELS - 1u);
   for (var level = first; level <= last; level++) {
     let page = vec2<i32>(floor(at / (f32(OWN) * texel_of(level)))) - corner_page(sun, level);
     if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {

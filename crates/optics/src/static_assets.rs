@@ -2881,3 +2881,11 @@ mod tests {
         assert!(verdict(1, 1, 33).unwrap().ends_with("assets"));
     }
 }
+
+#[cfg(test)]
+#[path = "heterogeneous_geometry_identity_witness.rs"]
+mod heterogeneous_geometry_identity_witness;
+
+#[cfg(test)]
+#[path = "microrelief_native_identity_witness.rs"]
+mod microrelief_native_identity_witness;

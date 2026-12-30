@@ -20,3 +20,12 @@ png = "=0.18.1"
 [features]
 web = []
 gpu = []
+spectral = []
+
+[[example]]
+name = "spectral_lines"
+required-features = ["spectral"]
+
+[[example]]
+name="spectral_daylight"
+required-features=["spectral"]

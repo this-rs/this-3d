@@ -10,6 +10,7 @@ publish = false
 default = ["glb", "pictures"]
 glb = ["dep:serde_json"]
 pictures = ["dep:png", "dep:zune-jpeg"]
+ground-material-witness = ["glb", "pictures", "serde_json/float_roundtrip"]
 
 [dependencies]
 png = { version = "0.18.1", optional = true }
@@ -22,3 +23,8 @@ jpeg-encoder = "0.7.1"
 [[bin]]
 name = "clusters"
 required-features = ["glb", "pictures"]
+
+# Opt-in qualification only: exact round-trip of preexisting scene camera/lamp JSON.
+[[example]]
+name = "nadir_ground_material"
+required-features = ["ground-material-witness"]

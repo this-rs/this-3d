@@ -233,6 +233,33 @@ fn some_of(above: vec4<f32>, it: Sixteen, k: u32, counts: u32, loose: u32, exact
   let bits = bits_of(k);
   return weighed(above, select(vec4<f32>(0.0), weight_of(it, k), (vec4<u32>(counts) & bits) != vec4<u32>(0u)), select(vec4<f32>(exact), vec4<f32>(slack), (vec4<u32>(loose) & bits) != vec4<u32>(0u)));
 }
+// Depth is quantized in 2^-17 m increments (sun.wgsl::height_of).
+// Exact casters do not have positive LOD error. Forgive only the receiving
+// cluster's LOD and numeric error, not a whole shadow texel.
+fn exact_solar_slack(rough: f32, steep: f32) -> f32 {
+  return (2.0 * rough + 2.0 / 131072.0) * steep;
+}
+// Conditional support: receiver-interior texels and coplanar continuation.
+// A sliver with no interior texel and no two-by-two continuation is unknown.
+fn exact_solar_support(it: Sixteen, above: mat4x4<f32>, own: Reach, exact: f32) -> vec4<f32> {
+  let a = above[0];
+  let b = above[1];
+  let c = above[2];
+  let d = above[3];
+  let marks = marks_of(a, own, exact, 0u) | marks_of(b, own, exact, 1u) | marks_of(c, own, exact, 2u) | marks_of(d, own, exact, 3u);
+  let planar = marks.z & ~marks.x;
+  let pairs = planar & (planar >> 1u) & 0x7777u;
+  let joined = (pairs & (pairs >> 4u)) != 0u;
+  // A blocked interior must not be diluted by an illuminated neighbor.
+  let counts = select(select(0u, planar, joined), marks.x, marks.x != 0u);
+  let sum = some_of(a, it, 0u, counts, 0u, exact, exact) + some_of(b, it, 1u, counts, 0u, exact, exact)
+    + some_of(c, it, 2u, counts, 0u, exact, exact) + some_of(d, it, 3u, counts, 0u, exact, exact);
+  let whole = sum.x + sum.y;
+  if (whole <= 0.0) {
+    return vec4<f32>(0.0);
+  }
+  return vec4<f32>(sum / whole, 1.0);
+}
 // The same where some of them may lie beyond the triangle. `exact` is by how much one that lies on it may be higher than it, and `slack`
 // by how much any may be. Where two walls meet, some are on the other side of what covers it: under a ceiling the plane of a wall comes
 // out on top of it, and the wall does not. So if none that lies on the triangle is in the light, the others count only as a piece of
@@ -287,6 +314,11 @@ fn looked_at(sun: Sun, level: u32, spot: Spot, own: Own) -> vec4<f32> {
   let exact = slack_of(texel, own.rough) * spot.steep;
   let slack = 1.5 * texel * spot.steep;
   let above = mat4x4<f32>(above_of(it, 0u), above_of(it, 1u), above_of(it, 2u), above_of(it, 3u));
+  if (exact_sun()) {
+    let more = more_of(own.world);
+    let reach = reach_of(share_of(own, more), (sun.right + sun.toward * spot.slope.x) * texel * more, (sun.up + sun.toward * spot.slope.y) * texel * more, it.part);
+    return exact_solar_support(it, above, reach, exact_solar_slack(own.rough, spot.steep));
+  }
   let edged = is_edged(own, texel, spot.steep);
   if (are_all_under(above, exact) && !(edged && spot.steep > 12.5)) {
     return vec4<f32>(1.0, 0.0, 0.0, 1.0);
@@ -326,6 +358,14 @@ fn sunshine(pixel: vec2<f32>, deep: f32, own: Own) -> f32 {
   for (; level < LEVELS; level++) {
     let seen = looked_at(sun, level, spot, own);
     if (seen.w == 0.0) {
+      // Absent receiver support is distinct from an absent page. Try the
+      // finer level requested by want() before the usual coarser fallback.
+      if (exact_sun() && level > 0u) {
+        let finer = looked_at(sun, level - 1u, spot, own);
+        if (finer.w > 0.0) {
+          return finer.x;
+        }
+      }
       continue;
     }
     let part = fract(soft);
@@ -335,7 +375,8 @@ fn sunshine(pixel: vec2<f32>, deep: f32, own: Own) -> f32 {
     let next = looked_at(sun, level + 1u, spot, own);
     return select(seen.x, mix(seen.x, next.x, part), next.w > 0.0);
   }
-  return 1.0;
+  // No supported visibility sample is not proof of sunlight.
+  return select(1.0, 0.0, exact_sun());
 }
 
 // Whether something moved in this frame where the shadow of a pixel is looked for.
@@ -494,7 +535,7 @@ struct Around {
 fn both(a: Around, b: Around) -> Around {
   return Around(a.light + b.light, a.mirrored + b.mirrored, a.share + b.share);
 }
-fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, wide: f32) -> Around {
+fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, surface: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, wide: f32) -> Around {
   let nobody = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
   if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
     return nobody;
@@ -505,14 +546,25 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, m
   }
   let it = opened_out(told.x);
   let off = abs(dot(it, place - view.eye) - bitcast<f32>(told.y)) / wide;
-  let agree = max(dot(it, normal), 0.0);
+  // Compare the unperturbed surface normal, as leave.wgsl does when it
+  // records the tile. The material normal affects angular shading below,
+  // not whether the tile lies on this surface.
+  let agree = clamp(dot(it, surface), 0.0, 1.0);
+  // 16-bit octahedral coordinate half-step h: unfold error <=2*sqrt(3)*h;
+  // norm of unfolded vector >=1/sqrt(3), normalize error <=12*h.
+  // Eight f32 unit-scale ulps cover dot/unfold arithmetic. In particular a
+  // perpendicular face or a geometrically out-of-reach plane has zero weight.
+  let normal_error = 6.0 / 32767.0 + 8.0 * 1.1920929e-7;
+  if (share <= 0.0 || off >= 1.0 || agree <= normal_error) {
+    return nobody;
+  }
   let a2 = agree * agree;
   let a4 = a2 * a2;
-  let own = (share + 1e-3) * (max(1.0 - off, 0.0) + 1e-4) * (a4 * a4 + 1e-3);
+  let own = share * (1.0 - off) * a4 * a4;
   let falls = falling_from(told, it, normal, mirror);
   return Around(falls.light * own, falls.mirrored * own, own);
 }
-fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, otherwise: vec3<f32>) -> Around {
+fn from_around(at: vec2<f32>, place: vec3<f32>, surface: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, otherwise: vec3<f32>) -> Around {
   let t = at / f32(view.tile) - 0.5;
   let wide = 0.5 * tile_wide(distance(place, view.eye));
   var sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
@@ -520,17 +572,17 @@ fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<
     // One tile by chance, as often as it is near: from many frames that comes to the same.
     let c = at + 5.588238 * f32(view.count % 64u);
     let u = fract(52.9829189 * fract(vec2<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)))));
-    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, normal, mirror, wide);
+    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, surface, normal, mirror, wide);
   }
   if (sum.share <= 0.25) {
     // It lies elsewhere, or a single frame has to do: all four around.
     sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     let first = vec2<i32>(floor(t));
     let part = t - floor(t);
-    sum = told_by_tile(first, (1.0 - part.x) * (1.0 - part.y), place, normal, mirror, wide);
-    sum = both(sum, told_by_tile(first + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, normal, mirror, wide));
-    sum = both(sum, told_by_tile(first + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, normal, mirror, wide));
-    sum = both(sum, told_by_tile(first + vec2<i32>(1, 1), part.x * part.y, place, normal, mirror, wide));
+    sum = told_by_tile(first, (1.0 - part.x) * (1.0 - part.y), place, surface, normal, mirror, wide);
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, surface, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, surface, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 1), part.x * part.y, place, surface, normal, mirror, wide));
   }
   if (sum.share == 0.0) {
     return Around(otherwise, otherwise, 0.0);
@@ -722,7 +774,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
   var mirrored = vec3<f32>(0.0);
   if ((view.flags & BOUNCED) != 0u) {
-    let around = from_around(at.xy, point, normal, reflect(-eye, normal), sky);
+    let around = from_around(at.xy, point, round_, normal, reflect(-eye, normal), sky);
     sky = around.light;
     mirrored = around.mirrored;
   }
@@ -732,7 +784,17 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   var lit = vec2<f32>(1.0, 0.0);
   if (slant > 0.0 && (view.flags & BRIGHT) == 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
-    lit = vec2<f32>(sunshine(at.xy, deep, seen_as), select(0.0, 1.0, is_stirred(at.xy, deep)));
+    var own_sun = seen_as;
+    if (exact_sun()) {
+      // Receiver bound belongs to its actual cluster, not mesh-wide MAX.
+      // Keep the legacy lamp tolerance untouched.
+      let thing = things[it.thing];
+      let mesh = mesh_of(thing.mesh);
+      let receiver_error = off_by(mesh.step, word(cluster_at(mesh, it.cluster) + 3u)) * thing.scale;
+      let magnitude = max(1.0, max(length(point), max(length(face.world[0]), max(length(face.world[1]), length(face.world[2])))));
+      own_sun.rough = receiver_error + 8.0 * 0.00000011920928955078125 * magnitude;
+    }
+    lit = vec2<f32>(sunshine(at.xy, deep, own_sun), select(0.0, 1.0, is_stirred(at.xy, deep)));
   }
   if (show == 4u) {
     return Told(vec4<f32>(sky / PI, 1.0), moved, lit);

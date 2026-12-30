@@ -1,0 +1,18 @@
+[package]
+name = "resolver-stair-witness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Isolated qualification. The harness must not become a runtime places dependency.
+[workspace]
+
+[dependencies]
+serde_json = "1"
+this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "9cbe04d2dd7fbd438987c12bd2fa24ac36daf2da", default-features = false, features = ["harness"] }
+this-3d-places = { path = "../../crates/places" }
+glam = "0.33"
+sha2 = "0.10"
+
+[dev-dependencies]
+this-3d-native-world = { path = "../../crates/native-world" }

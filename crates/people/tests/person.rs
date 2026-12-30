@@ -507,7 +507,10 @@ fn json_of(file: &[u8]) -> (serde_json::Value, &[u8]) {
     )
 }
 
-/// Independent exported-geometry ray witness; sampled Scene LOD gate, not a proof of perfect occlusion.
+/// Independent ray witness of the *exported* scene's actual face and eyes,
+/// rather than inferring closure from only the largest vertex displacement.
+/// This is a Scene LOD gate (no exposed sample above 0.1 mm), not a claim
+/// of the exact full-resolution lid topology or perfect occlusion.
 fn scene_lid_witness(doc: &serde_json::Value, bin: &[u8]) -> Result<(), String> {
     use this_3d_people::rays::Tree;
     let data = |ix: &serde_json::Value| {

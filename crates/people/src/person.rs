@@ -311,6 +311,33 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> {
 
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
 pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
+    make_internal(g, wears, finish, false).0
+}
+
+/// Same native production, retaining the original skin attachment support.
+/// The legacy draw and export are not changed. The separately returned
+/// witness must never be treated as a qualified visible/hair render asset.
+pub fn make_with_support(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+) -> Result<(Person, crate::source_support::SupportAtlas), crate::source_support::SupportRefusal> {
+    let (person, support) = make_internal(g, wears, finish, true);
+    let support = support.ok_or(crate::source_support::SupportRefusal::Identity)?;
+    Ok((person, support?))
+}
+
+type CapturedSupport =
+    Option<Result<crate::source_support::SupportAtlas, crate::source_support::SupportRefusal>>;
+
+type SkinWithSupport = ((Mesh, Maps, Vec<Strand>), Vec<Long>, Option<Vec<[u32; 3]>>);
+
+fn make_internal(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+    capture: bool,
+) -> (Person, CapturedSupport) {
     let m = Model::shipped();
     let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
@@ -718,143 +745,143 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
     let points = std::cell::RefCell::new(Vec::new());
-    let skin =
-        |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
-            let (mut mesh, who, _) = mesh(&[part]);
-            points.borrow_mut().push(who.clone());
-            // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
-            if finish.body {
-                let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
-                let mut to: HashMap<u32, u32> = HashMap::new();
-                for t in mesh
-                    .indices
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .filter(|t| t[0] != t[1])
-                {
-                    for a in t {
-                        for b in t {
-                            if far[*a as usize] < body::EDGE
-                                && far[*b as usize] > body::EDGE
-                                && to
-                                    .get(a)
-                                    .is_none_or(|c| far[*c as usize] < far[*b as usize])
-                            {
-                                to.insert(*a, *b);
-                            }
+    let skin = |part: Part, side: usize, dice: &mut Dice| -> SkinWithSupport {
+        let (mut mesh, who, _) = mesh(&[part]);
+        points.borrow_mut().push(who.clone());
+        // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
+        if finish.body {
+            let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
+            let mut to: HashMap<u32, u32> = HashMap::new();
+            for t in mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| t[0] != t[1])
+            {
+                for a in t {
+                    for b in t {
+                        if far[*a as usize] < body::EDGE
+                            && far[*b as usize] > body::EDGE
+                            && to
+                                .get(a)
+                                .is_none_or(|c| far[*c as usize] < far[*b as usize])
+                        {
+                            to.insert(*a, *b);
                         }
                     }
                 }
-                let was = (mesh.places.clone(), mesh.uv.clone());
-                for (a, b) in to {
-                    let (a, b) = (a as usize, b as usize);
-                    let (mut low, mut high) = (0.0f32, 1.0f32);
-                    for _ in 0..12 {
-                        let t = 0.5 * (low + high);
-                        if body::seam(was.0[a].lerp(was.0[b], t)) < body::EDGE {
-                            low = t;
-                        } else {
-                            high = t;
-                        }
-                    }
-                    mesh.places[a] = was.0[a].lerp(was.0[b], high);
-                    mesh.uv[a] = was.1[a].lerp(was.1[b], high);
-                }
             }
-            mesh.follows = who
-                .iter()
-                .map(|a| neck::follows(neutral[*a as usize]))
-                .collect();
-            let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
-            let of: Vec<[[usize; 2]; 3]> = triangles(&quads).collect();
-            let (corners, uv): (Vec<[u32; 3]>, Vec<[Vec2; 3]>) = of
-                .iter()
-                .map(|t| (t.map(|v| v[0] as u32), t.map(|v| s.uv[v[1]])))
-                .unzip();
-            let ground = Ground {
-                part,
-                triangles: &corners,
-                uv: &uv,
-                places: &p,
-                normals: &n,
-                neutral: &neutral,
-                seen: &seen,
-            };
-            let mut strands = hair::grow(g, &ground, &m.eyes().map(|i| m.neutral[i]), part as u64);
-            if finish.hair < 1.0 {
-                let mut d = Dice(7); // (Brows and lashes are too few to be thinned.)
-                let few = |s: &Strand| {
-                    part == Part::Face
-                        && s.on != u32::MAX
-                        && neutral[corners[s.on as usize][0] as usize].y > 0.018
-                        && neutral[corners[s.on as usize][0] as usize].z > 0.06
-                };
-                strands.retain(|s| few(s) || d.one() < finish.hair);
-                for s in &mut strands {
-                    if !few(s) {
-                        s.wide *= finish.hair.powf(-0.5);
+            let was = (mesh.places.clone(), mesh.uv.clone());
+            for (a, b) in to {
+                let (a, b) = (a as usize, b as usize);
+                let (mut low, mut high) = (0.0f32, 1.0f32);
+                for _ in 0..12 {
+                    let t = 0.5 * (low + high);
+                    if body::seam(was.0[a].lerp(was.0[b], t)) < body::EDGE {
+                        low = t;
+                    } else {
+                        high = t;
                     }
                 }
+                mesh.places[a] = was.0[a].lerp(was.0[b], high);
+                mesh.uv[a] = was.1[a].lerp(was.1[b], high);
             }
-            if part == Part::Face {
-                let mut on: HashMap<u32, u32> = HashMap::new();
-                for (k, t) in corners.iter().enumerate() {
-                    for a in t {
-                        on.entry(*a).or_insert(k as u32);
-                    }
-                }
-                let dark = dyes * 0.22 + Vec3::new(0.004, 0.003, 0.002);
-                for side in [1.0, -1.0] {
-                    for above in [true, false] {
-                        let mut touches: Vec<Vec3> = rim(s, side, above, false)
-                            .into_iter()
-                            .map(|i| p[i as usize])
-                            .collect();
-                        smooth(&mut touches, 6);
-                        // (They leave from the thickness of the lid, not from over it.)
-                        let line: Vec<(Vec3, u32)> = rim(s, side, above, true)
-                            .into_iter()
-                            .filter_map(|i| {
-                                let q = p[i as usize];
-                                let low = read(&touches, q.x).unwrap_or(q.y);
-                                Some((Vec3::new(q.x, q.y + (low - q.y) * 0.85, q.z), *on.get(&i)?))
-                            })
-                            .collect();
-                        strands.extend(eyes::lashes(
-                            &line,
-                            above,
-                            side,
-                            dark.min(Vec3::splat(if g.sex < 0.0 { 0.014 } else { 0.05 })),
-                            if g.sex < 0.0 { 1.28 } else { 0.92 },
-                            dice,
-                        ));
-                    }
-                }
-            }
-            // (In any order: a part of them, taken from the start, is a part of them everywhere.)
-            for i in (1..strands.len()).rev() {
-                let j = (dice.one() * (i + 1) as f32) as usize;
-                strands.swap(i, j.min(i));
-            }
-            let mut long = if g.hair.top >= hair::LONG {
-                locks::grow(g, &ground, &is_skin, part as u64)
-            } else {
-                Vec::new()
-            };
-            if finish.hair < 1.0 {
-                let mut d = Dice(9);
-                long.retain(|_| d.one() < finish.hair);
-                for l in &mut long {
-                    l.wide *= finish.hair.powf(-0.5);
-                }
-            }
-            (
-                (mesh, paint(g, part, &quads, &s.uv, &body, side), strands),
-                long,
-            )
+        }
+        mesh.follows = who
+            .iter()
+            .map(|a| neck::follows(neutral[*a as usize]))
+            .collect();
+        let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
+        let of: Vec<[[usize; 2]; 3]> = triangles(&quads).collect();
+        let (corners, uv): (Vec<[u32; 3]>, Vec<[Vec2; 3]>) = of
+            .iter()
+            .map(|t| (t.map(|v| v[0] as u32), t.map(|v| s.uv[v[1]])))
+            .unzip();
+        let ground = Ground {
+            part,
+            triangles: &corners,
+            uv: &uv,
+            places: &p,
+            normals: &n,
+            neutral: &neutral,
+            seen: &seen,
         };
-    let ((face, over_face), (head, over_head)) = (
+        let mut strands = hair::grow(g, &ground, &m.eyes().map(|i| m.neutral[i]), part as u64);
+        if finish.hair < 1.0 {
+            let mut d = Dice(7); // (Brows and lashes are too few to be thinned.)
+            let few = |s: &Strand| {
+                part == Part::Face
+                    && s.on != u32::MAX
+                    && neutral[corners[s.on as usize][0] as usize].y > 0.018
+                    && neutral[corners[s.on as usize][0] as usize].z > 0.06
+            };
+            strands.retain(|s| few(s) || d.one() < finish.hair);
+            for s in &mut strands {
+                if !few(s) {
+                    s.wide *= finish.hair.powf(-0.5);
+                }
+            }
+        }
+        if part == Part::Face {
+            let mut on: HashMap<u32, u32> = HashMap::new();
+            for (k, t) in corners.iter().enumerate() {
+                for a in t {
+                    on.entry(*a).or_insert(k as u32);
+                }
+            }
+            let dark = dyes * 0.22 + Vec3::new(0.004, 0.003, 0.002);
+            for side in [1.0, -1.0] {
+                for above in [true, false] {
+                    let mut touches: Vec<Vec3> = rim(s, side, above, false)
+                        .into_iter()
+                        .map(|i| p[i as usize])
+                        .collect();
+                    smooth(&mut touches, 6);
+                    // (They leave from the thickness of the lid, not from over it.)
+                    let line: Vec<(Vec3, u32)> = rim(s, side, above, true)
+                        .into_iter()
+                        .filter_map(|i| {
+                            let q = p[i as usize];
+                            let low = read(&touches, q.x).unwrap_or(q.y);
+                            Some((Vec3::new(q.x, q.y + (low - q.y) * 0.85, q.z), *on.get(&i)?))
+                        })
+                        .collect();
+                    strands.extend(eyes::lashes(
+                        &line,
+                        above,
+                        side,
+                        dark.min(Vec3::splat(if g.sex < 0.0 { 0.014 } else { 0.05 })),
+                        if g.sex < 0.0 { 1.28 } else { 0.92 },
+                        dice,
+                    ));
+                }
+            }
+        }
+        // (In any order: a part of them, taken from the start, is a part of them everywhere.)
+        for i in (1..strands.len()).rev() {
+            let j = (dice.one() * (i + 1) as f32) as usize;
+            strands.swap(i, j.min(i));
+        }
+        let mut long = if g.hair.top >= hair::LONG {
+            locks::grow(g, &ground, &is_skin, part as u64)
+        } else {
+            Vec::new()
+        };
+        if finish.hair < 1.0 {
+            let mut d = Dice(9);
+            long.retain(|_| d.one() < finish.hair);
+            for l in &mut long {
+                l.wide *= finish.hair.powf(-0.5);
+            }
+        }
+        (
+            (mesh, paint(g, part, &quads, &s.uv, &body, side), strands),
+            long,
+            capture.then_some(corners),
+        )
+    };
+    let ((face, over_face, original_face), (head, over_head, original_head)) = (
         skin(Part::Face, finish.side, &mut dice),
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
@@ -990,37 +1017,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         let corner = base[LANDMARKS[mark] as usize];
         let to = (c - corner) * Vec3::new(1.0, 1.0, 0.0);
         let at = corner + to.normalize_or(Vec3::X) * 0.0036 + Vec3::NEG_Z * back;
-        let first = inner.places.len() as u32;
-        const RINGS: u32 = 9;
-        const TURNS: u32 = 18;
-        for j in 0..=RINGS {
-            for i in 0..TURNS {
-                let (a, b) = (
-                    i as f32 / TURNS as f32 * std::f32::consts::TAU,
-                    j as f32 / RINGS as f32 * std::f32::consts::PI,
-                );
-                let d = Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-                // (It spreads towards the ball, in a fold.)
-                let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
-                inner.places.push(
-                    at + d
-                        * Vec3::new(size.x * spread, size.y, size.z)
-                        * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, g.seed as u32 + e as u32)),
-                );
-                inner.normals.push((d / size).normalize());
-                inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
-                inner.colours.push([colour[0], colour[1], colour[2], 0.8]);
-                inner.kinds.push(Matter::Lining as u8);
-            }
-        }
-        for j in 0..RINGS {
-            for i in 0..TURNS {
-                let (a, b) = (first + j * TURNS + i, first + j * TURNS + (i + 1) % TURNS);
-                inner
-                    .indices
-                    .extend([a, b, a + TURNS, b, b + TURNS, a + TURNS]);
-            }
-        }
+        append_eye_corner(&mut inner, at, side, size, colour, g.seed as u32 + e as u32);
     }
     // (Where gum meets lining, or tongue, a triangle is of one of them.)
     inner.dental = who
@@ -1307,7 +1304,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
     }
-    Person {
+    let person = Person {
         genes: g.clone(),
         names: m.expressions.iter().map(|e| e.0.clone()).collect(),
         skins,
@@ -1317,6 +1314,77 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         joints,
         body: dressed,
         became,
+    };
+    let support = capture.then(|| {
+        let (Some(face), Some(head)) = (original_face, original_head) else {
+            return Err(crate::source_support::SupportRefusal::Identity);
+        };
+        crate::source_support::capture(
+            crate::source_support::SourceInput {
+                positions: &p,
+                normals: &n,
+                neutral: &neutral,
+                morphs: &bent,
+                corners: [&face, &head],
+            },
+            &person,
+        )
+    });
+    (person, support)
+}
+
+/// A caruncle has one vertex per physical pole, then its unchanged rings.
+/// Joining a fan rather than a quadrilateral strip at a pole keeps the
+/// original outward winding and material/UV on the nondegenerate faces.
+fn append_eye_corner(
+    inner: &mut Mesh,
+    at: Vec3,
+    side: f32,
+    size: Vec3,
+    colour: [f32; 3],
+    seed: u32,
+) {
+    const RINGS: u32 = 9;
+    const TURNS: u32 = 18;
+    let first = inner.places.len() as u32;
+    let mut add = |d: Vec3| {
+        let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
+        inner.places.push(
+            at + d
+                * Vec3::new(size.x * spread, size.y, size.z)
+                * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, seed)),
+        );
+        inner.normals.push((d / size).normalize());
+        inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
+        inner.colours.push([colour[0], colour[1], colour[2], 0.8]);
+        inner.kinds.push(Matter::Lining as u8);
+    };
+    add(Vec3::Y);
+    for j in 1..RINGS {
+        for i in 0..TURNS {
+            let (a, b) = (
+                i as f32 / TURNS as f32 * std::f32::consts::TAU,
+                j as f32 / RINGS as f32 * std::f32::consts::PI,
+            );
+            add(Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin()));
+        }
+    }
+    let south = first + 1 + (RINGS - 1) * TURNS;
+    add(Vec3::NEG_Y);
+    let at = |j: u32, i: u32| first + 1 + (j - 1) * TURNS + i % TURNS;
+    for i in 0..TURNS {
+        inner.indices.extend([first, at(1, i + 1), at(1, i)]);
+    }
+    for j in 1..RINGS - 1 {
+        for i in 0..TURNS {
+            let (a, b, c, d) = (at(j, i), at(j, i + 1), at(j + 1, i), at(j + 1, i + 1));
+            inner.indices.extend([a, b, c, b, d, c]);
+        }
+    }
+    for i in 0..TURNS {
+        inner
+            .indices
+            .extend([at(RINGS - 1, i), at(RINGS - 1, i + 1), south]);
     }
 }
 
@@ -1364,4 +1432,109 @@ fn teeth(s: &Surface, p: &[Vec3], base: &[Vec3], seed: u64) -> HashMap<usize, mo
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod corner_topology_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn actual_model_landmarks_make_four_nondegenerate_pole_fans_without_remaking_the_surface() {
+        let m = Model::shipped();
+        for seed in [1u64, 5, 11, 23] {
+            let g = Genes::drawn(seed, 1.0, 35.0, 0.3).settled(m, &[]).unwrap();
+            let mut base = m.neutral.clone();
+            for (k, x) in g.shape.iter().enumerate() {
+                for (p, d) in base.iter_mut().zip(&m.modes[k]) {
+                    *p += *d * *x;
+                }
+            }
+            for (e, side, mark, back, size, colour) in [
+                (0usize, 1.0f32, 42, 0.0026, MOUND, [0.47, 0.215, 0.18]),
+                (1, -1.0, 39, 0.0026, MOUND, [0.47, 0.215, 0.18]),
+                (0, -1.0, 45, 0.0034, FILLS, [0.41, 0.29, 0.25]),
+                (1, 1.0, 36, 0.0034, FILLS, [0.41, 0.29, 0.25]),
+            ] {
+                let centre = base[m.eyes()[e]] - Vec3::new(0.0, 0.0, 0.0021);
+                let corner = base[LANDMARKS[mark] as usize];
+                let to = (centre - corner) * Vec3::new(1.0, 1.0, 0.0);
+                let at = corner + to.normalize_or(Vec3::X) * 0.0036 + Vec3::NEG_Z * back;
+                let noise_seed = g.seed as u32 + e as u32;
+                let mut fixed = Mesh::default();
+                append_eye_corner(&mut fixed, at, side, size, colour, noise_seed);
+                // Independent parameterized witness of the old source. The two
+                // pole rings are singular in the parameterization; compare all
+                // its real triangles, not numerically tiny artificial slots.
+                let mut legacy = Mesh::default();
+                const T: u32 = 18;
+                const R: u32 = 9;
+                for j in 0..=R {
+                    for i in 0..T {
+                        let a = i as f32 / T as f32 * std::f32::consts::TAU;
+                        let b = j as f32 / R as f32 * std::f32::consts::PI;
+                        let d = Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
+                        let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
+                        legacy.places.push(
+                            at + d
+                                * Vec3::new(size.x * spread, size.y, size.z)
+                                * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, noise_seed)),
+                        );
+                        legacy.normals.push((d / size).normalize());
+                        legacy
+                            .uv
+                            .push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
+                    }
+                }
+                for j in 0..R {
+                    for i in 0..T {
+                        let a = j * T + i;
+                        let b = j * T + (i + 1) % T;
+                        if j > 0 {
+                            legacy.indices.extend([a, b, a + T]);
+                        }
+                        if j < R - 1 {
+                            legacy.indices.extend([b, b + T, a + T]);
+                        }
+                    }
+                }
+                assert_eq!(fixed.indices.len(), legacy.indices.len());
+                assert_eq!(fixed.places.len(), 146);
+                let mut largest_p = 0.0f32;
+                let mut largest_n = 0.0f32;
+                let mut largest_uv = 0.0f32;
+                for (a, b) in fixed.indices.iter().zip(&legacy.indices) {
+                    let (a, b) = (*a as usize, *b as usize);
+                    largest_p = largest_p.max(fixed.places[a].distance(legacy.places[b]));
+                    largest_n = largest_n.max(fixed.normals[a].distance(legacy.normals[b]));
+                    largest_uv = largest_uv.max(fixed.uv[a].distance(legacy.uv[b]));
+                    assert_eq!(fixed.kinds[a], Matter::Lining as u8);
+                    assert_eq!(fixed.colours[a], [colour[0], colour[1], colour[2], 0.8]);
+                }
+                assert!(
+                    largest_p <= 1e-8 && largest_n <= 2e-6 && largest_uv <= 1e-7,
+                    "{seed} {side}: {largest_p} {largest_n} {largest_uv}"
+                );
+                let mut edges = BTreeMap::new();
+                for t in fixed.indices.as_chunks::<3>().0 {
+                    let [a, b, c] = t.map(|i| fixed.places[i as usize]);
+                    assert!((b - a).cross(c - a).length_squared() > 0.0);
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        let (count, orientation) =
+                            edges.entry((a.min(b), a.max(b))).or_insert((0, 0));
+                        *count += 1;
+                        *orientation += if a < b { 1 } else { -1 };
+                    }
+                }
+                assert!(
+                    edges
+                        .values()
+                        .all(|(count, orientation)| *count == 2 && *orientation == 0)
+                );
+                println!(
+                    "seed {seed} side {side}: 288 triangles, max errors (m/normal/uv) {largest_p:e} {largest_n:e} {largest_uv:e}"
+                );
+            }
+        }
+    }
 }

@@ -157,3 +157,92 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec3<f32> {
   }
   return sum;
 }
+
+// V2 distinguishes unavailable shadow lookup from a physically zero result.
+// Same native coarse fallback and page requests; no change to legacy functions.
+fn sun_on_v2(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec2<f32> {
+  let sun = the_sun();
+  let slant = dot(face, sun.toward);
+  if (slant <= 0.0) {
+    return vec2<f32>(0.0,1.0);
+  }
+  if ((view.flags & BRIGHT) != 0u) {
+    return vec2<f32>(slant,1.0);
+  }
+  let first = u32(clamp(ceil(log2(foot / FINEST) + book.coarser), 0.0, f32(LEVELS) - 1.0));
+  for (var level = first; level < LEVELS; level++) {
+    let texel = texel_of(level);
+    let here = from_sun(sun, p);
+    let at = here.xy / texel;
+    let whole = floor(at / f32(OWN));
+    let page = vec2<i32>(whole) - corner_page(sun, level);
+    if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+      continue;
+    }
+    if (level == first) {
+      atomicOr(&book.asked[word_of(level, vec2<u32>(page))], bit_of(vec2<u32>(page)));
+    }
+    let held = book.held[entry_of(level, vec2<u32>(page))] & 0xffffu;
+    if (held == 0u) {
+      continue;
+    }
+    let place = vec2<u32>(at - whole * f32(OWN) + f32(RIM));
+    let high = high_of(textureLoad(sheet, sheet_at(held - 1u) + place, 0).x);
+    // The surface itself, in the middle of that texel, as high as it may be: what is higher is in the way.
+    let off = (floor(at) + 0.5 - at) * texel;
+    let own = here.z + (slack_of(foot, texel, rough) - dot(face, sun.right) * off.x - dot(face, sun.up) * off.y) / max(slant, 0.05);
+    return vec2<f32>(select(slant,0.0,high>own),1.0);
+  }
+  return vec2<f32>(0.0,0.0);
+}
+fn lamps_on_v2(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec4<f32> {
+  var sum = vec3<f32>(0.0);
+  var known=true;
+  for (var k = 0u; k < lamp_count(); k++) {
+    let at = 16u + 16u * k;
+    let way = p - lamp_triple(at);
+    if (dot(way, way) >= lamp_number(at + 3u) * lamp_number(at + 3u)) {
+      continue;
+    }
+    let lamp = lamp_of(k);
+    let far = length(way);
+    let slant = -dot(face, way) / far;
+    let share = sent(lamp, -way, far) * slant;
+    if (slant <= 0.0 || share <= 0.0) {
+      continue;
+    }
+    if ((lamp.flags & CASTS) == 0u || (view.flags & BRIGHT) != 0u) {
+      sum += lamp.light * share;
+      continue;
+    }
+    let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * far)) + book.lamps_coarser), 0.0, f32(STEPS_OF_LAMP) - 1.0));
+    var found=false;
+    for (var level = first; level < STEPS_OF_LAMP; level++) {
+      let wide = texels_of_lamp(level);
+      let which = face_of(way);
+      let on = on_face(which, way);
+      let spot = clamp((on.xy / on.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
+      let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
+      let row = lamp_row(which, level, page.y);
+      if (level == first) {
+        atomicOr(&lamps[block_of(k) + ASKED + row], 1u << page.x);
+      }
+      let held = lamp_word(block_of(k) + HELD + row * 32u + page.x) & 0xffffu;
+      if (held == 0u) {
+        continue;
+      }
+      found=true;
+      let place = vec2<u32>(spot - vec2<f32>(page * OWN) + f32(RIM));
+      let nearest = bitcast<f32>(textureLoad(sheet, sheet_at(held - 1u) + place, 0).x);
+      // The surface itself, in the middle of that texel, as near as it may be: what is nearer is in the way.
+      let plane = dot(face, way) + slack_of(foot, 2.0 * on.z / wide, rough);
+      let toward = dot(on_face(which, face), vec3<f32>((floor(spot) + 0.5) / wide * 2.0 - 1.0, 1.0));
+      if (max(plane, toward) > -1e-4 || nearest * plane >= toward) {
+        sum += lamp.light * share;
+      }
+      break;
+    }
+    known=known&&found;
+  }
+  return vec4<f32>(sum,f32(u32(known)));
+}
