@@ -16,6 +16,51 @@ const BESIDE: f64 = 0.10;
 /// The radius of the thickest wood that is on it, in metres. What is thicker is left to a model without leaves.
 pub const THIN: f32 = 0.05;
 
+/// Two perpendicular views per bake. Draw one pair at a time: drawing both
+/// makes the canopy too dense. The camera azimuth is in tree-local radians,
+/// with screen right (cos(azimuth), 0, sin(azimuth)).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PortraitAxes {
+    Cardinal,
+    Diagonal,
+}
+
+impl PortraitAxes {
+    /// Pick the nearest pair, up to 22.5 degrees away. Both opposite views
+    /// share a two-sided card. No allocation, re-baking or mesh rotation.
+    pub fn nearest(azimuth: f32) -> Self {
+        let (s, c) = azimuth.sin_cos();
+        // Ties (22.5 degrees, etc.) use the cheaper cardinal geometry.
+        if (2.0 * s * c).abs() > std::f32::consts::FRAC_1_SQRT_2 + 8.0 * f32::EPSILON {
+            Self::Diagonal
+        } else {
+            Self::Cardinal
+        }
+    }
+
+    /// Hysteresis for a moving camera. Keep the previous pair within two
+    /// degrees of a sector boundary so small camera jitter cannot toggle it.
+    pub fn follow(self, azimuth: f32) -> Self {
+        let alignment = (2.0 * azimuth).sin().abs();
+        if alignment > 49_f32.to_radians().sin() {
+            Self::Diagonal
+        } else if alignment < 41_f32.to_radians().sin() {
+            Self::Cardinal
+        } else {
+            self
+        }
+    }
+
+    fn sides(self) -> [Vec3; 2] {
+        match self {
+            Self::Cardinal => [Vec3::X, -Vec3::Z],
+            Self::Diagonal => {
+                [Vec3::X + Vec3::Z, Vec3::X - Vec3::Z].map(|v| v * std::f32::consts::FRAC_1_SQRT_2)
+            }
+        }
+    }
+}
+
 /// What is seen of a tree, row after row from its lower left corner.
 pub struct Picture {
     pub wide: usize,
@@ -151,6 +196,14 @@ impl Tree {
     /// Its leaves and its thin wood from the south and from the east, one picture beside the other ([`PORTRAIT`]), and the two cards that they go on. `twig` is the picture of
     /// a twig of its family.
     pub fn portrait(&self, family: usize, twig: &[u8]) -> (Picture, Mesh) {
+        self.portrait_on(family, twig, PortraitAxes::Cardinal)
+    }
+
+    /// Bake a pair from the actual limbs and sprays in the given directions.
+    /// For moving cameras cache both pairs per distinct tree and use
+    /// [`PortraitAxes::follow`] to select the mesh *and* its matching picture.
+    /// For a fixed view only the selected pair needs to be baked.
+    pub fn portrait_on(&self, family: usize, twig: &[u8], axes: PortraitAxes) -> (Picture, Mesh) {
         let (sprays, mut wood) = (self.sprays(), self.wood());
         for w in &mut wood {
             // One point more, so that it starts inside what is left out.
@@ -189,13 +242,21 @@ impl Tree {
             }
         }
         let mut mesh = Mesh::default();
-        let seen = [Vec3::X, -Vec3::Z].map(|side| {
+        let seen = axes.sides().map(|side| {
             // The orthogonal strips must physically intersect even if a bare
             // part of the stem lies outside the foliage's projected extent.
             let (low, high) = stem.iter().fold(reach(side), |(low, high), p| {
                 let x = p.dot(side);
                 (low.min(x), high.max(x))
             });
+            // The centre column of a diagonal strip needs a distinct U even
+            // when a bare part of the stem defines a lateral extremum.
+            let (low, high) = if axes == PortraitAxes::Diagonal {
+                let pad = (high - low).max(1.0) * 1.0e-5;
+                (low - pad, high + pad)
+            } else {
+                (low, high)
+            };
             let view = View {
                 corner: low * side,
                 side,
@@ -206,13 +267,19 @@ impl Tree {
             };
             // As deep everywhere as the stem is at that height: from the side too, its crown is around it.
             let first = mesh.at.len() as u32;
+            let columns = if axes == PortraitAxes::Diagonal { 3 } else { 2 };
             for (row, (middle, &t)) in stem.iter().zip(&v).enumerate() {
                 let deep = view.up * middle.dot(view.up);
-                for x in [0.0, 1.0] {
-                    // Use the original endpoints instead of low + (high - low),
-                    // which can round inward at the right boundary.
-                    let across = if x == 0.0 { low } else { high };
-                    let p = across * side + middle.y * Vec3::Y + deep;
+                for column in 0..columns {
+                    // In a rotated basis projecting and unprojecting the centre
+                    // rounds it twice. Put the original point on BOTH strips,
+                    // so their common edge is exactly the certified polyline.
+                    let (p, x) = if columns == 3 && column == 1 {
+                        (*middle, (middle.dot(side) - low) / view.wide)
+                    } else {
+                        let (across, x) = if column == 0 { (low, 0.0) } else { (high, 1.0) };
+                        (across * side + middle.y * Vec3::Y + deep, x)
+                    };
                     let away = (p - core).normalize_or(Vec3::Y);
                     mesh.at.push(p);
                     mesh.normal
@@ -222,8 +289,11 @@ impl Tree {
                     mesh.open.push(1.0);
                 }
                 if row > 0 {
-                    let i = first + 2 * row as u32;
-                    mesh.index.extend([i - 2, i - 1, i + 1, i - 2, i + 1, i]);
+                    for column in 0..columns - 1 {
+                        let i = first + columns * row as u32 + column;
+                        let j = i - columns;
+                        mesh.index.extend([j, j + 1, i + 1, j, i + 1, i]);
+                    }
                 }
             }
             look(&view, PORTRAIT, 3, &wood, &sprays, &sky, family, twig)
@@ -456,6 +526,66 @@ mod tests {
                 assert!(side[2].y < side[4].y);
                 assert!(1.0 - side[2].y > 1.0 - side[4].y, "GLB at {y} m");
                 assert_eq!(side[6].y, 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn view_sectors_are_symmetric_and_stable() {
+        use PortraitAxes::{Cardinal as c, Diagonal as d};
+        for k in -4..=4 {
+            let at = |a: f32| (90.0 * k as f32 + a).to_radians();
+            for a in [-22.5, 0.0, 22.5] {
+                assert_eq!(PortraitAxes::nearest(at(a)), c);
+            }
+            for a in [-45.0, 30.0, 45.0, 60.0] {
+                assert_eq!(PortraitAxes::nearest(at(a)), d);
+            }
+            for a in [21.0, 22.5, 24.0] {
+                assert_eq!(c.follow(at(a)), c);
+                assert_eq!(d.follow(at(a)), d);
+            }
+            assert_eq!(c.follow(at(25.0)), d);
+            assert_eq!(d.follow(at(20.0)), c);
+        }
+    }
+
+    #[test]
+    fn diagonal_strips_share_the_certified_edge() {
+        let small = crate::twig::leaves().map(|l| l.picture(64, 96));
+        let twigs = [0, 1, 2].map(|i| crate::twig::twig(i).picture(&small));
+        for one in stand() {
+            let tree = one.grown();
+            let (p, mesh) =
+                tree.portrait_on(one.family, &twigs[one.family], PortraitAxes::Diagonal);
+            assert_eq!([p.wide, p.tall], [2 * PORTRAIT[0], PORTRAIT[1]]);
+            let half = mesh.at.len() / 2;
+            let rows: Vec<_> = mesh.at[..half]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|row| row[1])
+                .collect();
+            assert_eq!(mesh.index.len(), 24 * (rows.len() - 1));
+            certify(&tree.axes[0].points, &rows);
+            for (j, group) in mesh.at.chunks(half).enumerate() {
+                let side = PortraitAxes::Diagonal.sides()[j];
+                for (i, row) in group.as_chunks::<3>().0.iter().enumerate() {
+                    assert_eq!(row[1], rows[i]);
+                    let v = row[2] - row[0];
+                    assert!(v.normalize().dot(side) > 0.99999);
+                    assert!(v.x.abs() > 0.1 && v.z.abs() > 0.1);
+                }
+            }
+            for ids in mesh.index.as_chunks::<3>().0 {
+                let [a, b, c] = ids.map(|i| {
+                    let uv = mesh.uv[i as usize];
+                    let left = (i as usize / half) as f32 * 0.5;
+                    assert!((left..=left + 0.5).contains(&uv.x));
+                    assert!((0.0..=1.0).contains(&uv.y));
+                    Vec2::new(uv.x, 1.0 - uv.y)
+                });
+                assert!((b - a).perp_dot(c - a) < 0.0);
             }
         }
     }

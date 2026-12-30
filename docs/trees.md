@@ -76,6 +76,43 @@ The crossed cards can miss parts of the silhouette, particularly on the diagonal
 or the effect of GPU filtering. Timings exclude growth, twig texture preparation and mask rasterisation. Each portrait time is repeated for all rows
 of an individual and each model time for its four angles.
 
+### Seeing a crown obliquely
+
+`Tree::portrait` still gives the original cardinal pair. For a known sight line, use
+`tree.portrait_on(family, twig, PortraitAxes::nearest(azimuth))`. The angle is in tree-local radians with screen right
+`(cos(azimuth), 0, sin(azimuth))`. The diagonal pair is baked at 45° and 135° from the same wood and sprays.
+Both strips contain an explicit central edge through the original adaptive rows. This doubles the card triangles only for
+the diagonal geometry. It keeps the same texture dimensions, the same material count and the certified shared edge.
+
+For several instances cache both bakes once per distinct tree. Bind a matched mesh and picture for each instance.
+Drawing all four cards together overfills the crown. Each additional raw picture takes 1.25 MiB including openness.
+Start with `PortraitAxes::nearest` and update with `axes = axes.follow(azimuth)` to keep the current pair within
+2° of a sector boundary. This limits chatter. Crossing the band can still change the silhouette in one frame.
+A single GLB keeps one pair. Its optional final argument selects the viewing angle in **degrees** at export time.
+Nadir uses its own impostors. Its pack format and browser path are unchanged.
+
+```sh
+cargo run --release --locked -p this-3d-flora --example qualify_lod -- --oblique > oblique.csv
+cargo run --release --locked -p this-3d-flora --features glb --example tree -- . 7 3 45
+```
+
+The first command compares the original and nearest pairs against the same LOD0 mask at twenty angles,
+including sector boundaries and intermediate views, for both distant levels. The extra bake time repeats for each tree.
+The second writes a fixed diagonal GLB. On an Apple Metal machine, measure the alpha-tested depth pass separately:
+
+```sh
+out=$(mktemp -d)
+cargo run --release --locked -p this-3d-flora --example portrait_gpu -- "$out/scenes.bin"
+swiftc -O scripts/flora-gpu.swift -o "$out/flora-gpu"
+"$out/flora-gpu" "$out/scenes.bin" > "$out/metal.json"
+```
+
+The 1536 × 1024 target contains 18 trees in a single indexed draw, with 18 alpha layers. Each timed command buffer
+holds 16 independently cleared passes. The report uses completed Metal GPU timestamps, four warm-up pairs then
+30 alternating pairs. It excludes baking, uploads, CPU submission time, shading and presentation. The 0° pair
+uses identical inputs as a noise control. The 30°, 45° and 135° pairs compare the cardinal bake with the selected
+one. The figures describe this pass only, not the frame cost of a lit forest.
+
 ## Checked against
 
 | What | Known answer | Kept within |

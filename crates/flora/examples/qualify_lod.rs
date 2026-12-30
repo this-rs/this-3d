@@ -4,6 +4,7 @@
 use glam::{Vec2, Vec3};
 use std::time::Instant;
 use this_3d_flora::{
+    far::{Picture, PortraitAxes},
     model::{DETAILS, Mesh},
     stand::stand,
     twig,
@@ -101,16 +102,86 @@ fn radial_error(points: &[Vec3], cards: &Mesh) -> f64 {
     worst
 }
 
+/// Intersection over union and signed relative area, each against the
+/// *same* near reference. Counting opaque pixels alone misses shifted branches.
+fn compare(reference: &[bool], mask: &[bool]) -> (f64, f64) {
+    let n = reference.iter().filter(|&&b| b).count();
+    let m = mask.iter().filter(|&&b| b).count();
+    let common = reference
+        .iter()
+        .zip(mask)
+        .filter(|(a, b)| **a && **b)
+        .count();
+    assert!(n > 0);
+    (common as f64 / (n + m - common) as f64, m as f64 / n as f64)
+}
+
+fn oblique(selected: &[usize], twigs: &[Vec<u8>; 3]) {
+    println!(
+        "tree,family,seed,level,azimuth,diagonal,old_iou,new_iou,old_area,new_area,old_triangles,new_triangles,diagonal_us"
+    );
+    for (which, one) in stand().iter().enumerate() {
+        if !selected.is_empty() && !selected.contains(&which) {
+            continue;
+        }
+        let tree = one.grown();
+        let twig = &twigs[one.family];
+        let span = (tree.height() * 1.7 + 1.0).max(8.0);
+        let cardinal = tree.portrait(one.family, twig);
+        let start = Instant::now();
+        let diagonal = tree.portrait_on(one.family, twig, PortraitAxes::Diagonal);
+        let cost = start.elapsed().as_micros();
+        let near = tree.model(one.family, one.seed, &DETAILS[0]);
+        let far = [2, 3].map(|level| tree.model(one.family, one.seed, &DETAILS[level]));
+        for degrees in (0..16)
+            .map(|k| k as f32 * 11.25)
+            .chain([30., 60., 120., 150.])
+        {
+            let angle = degrees.to_radians();
+            let use_diagonal = PortraitAxes::nearest(angle) == PortraitAxes::Diagonal;
+            let reference = mask(
+                &near.wood,
+                &near.leaves,
+                twig,
+                [twig::WIDE, twig::TALL],
+                angle,
+                span,
+            );
+            for (model, level) in far.iter().zip([2, 3]) {
+                let score = |(p, m): &(Picture, Mesh)| {
+                    let silhouette = mask(&model.wood, m, &p.texels, [p.wide, p.tall], angle, span);
+                    let (iou, area) = compare(&reference, &silhouette);
+                    (iou, area, (model.wood.index.len() + m.index.len()) / 3)
+                };
+                let (i, a, t) = score(&cardinal);
+                let (j, b, u) = if use_diagonal {
+                    score(&diagonal)
+                } else {
+                    (i, a, t)
+                };
+                println!(
+                    "{which},{},{},{level},{degrees},{use_diagonal},{i:.6},{j:.6},{a:.6},{b:.6},{t},{u},{cost}",
+                    one.family, one.seed
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     let small = twig::leaves().map(|l| l.picture(64, 96));
     let twigs = [0, 1, 2].map(|i| twig::twig(i).picture(&small));
+    let selected: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter(|s| s != "--oblique")
+        .map(|s| s.parse().expect("tree index"))
+        .collect();
+    if std::env::args().any(|a| a == "--oblique") {
+        return oblique(&selected, &twigs);
+    }
     println!(
         "tree,family,seed,level,azimuth,radial_m,portrait_us,model_us,cards_triangles,total_triangles,area_ratio,iou"
     );
-    let selected: Vec<usize> = std::env::args()
-        .skip(1)
-        .map(|s| s.parse().expect("tree index"))
-        .collect();
     let trees = stand();
     for (which, one) in trees.iter().enumerate() {
         if !selected.is_empty() && !selected.contains(&which) {
@@ -164,6 +235,46 @@ fn main() {
                     (model.wood.index.len() + leaves.index.len()) / 3,
                     count as f64 / original as f64,
                     both as f64 / either as f64
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn oblique_bakes_recover_the_near_outline() {
+    let trees = stand();
+    let small = twig::leaves().map(|l| l.picture(64, 96));
+    for which in [3, 7, 17] {
+        let one = &trees[which];
+        let tree = one.grown();
+        let twig = twig::twig(one.family).picture(&small);
+        let span = (tree.height() * 1.7 + 1.0).max(8.0);
+        let near = tree.model(one.family, one.seed, &DETAILS[0]);
+        let old = tree.portrait(one.family, &twig);
+        let new = tree.portrait_on(one.family, &twig, PortraitAxes::Diagonal);
+        for degrees in [45.0_f32, 135.0] {
+            let angle = degrees.to_radians();
+            let reference = mask(
+                &near.wood,
+                &near.leaves,
+                &twig,
+                [twig::WIDE, twig::TALL],
+                angle,
+                span,
+            );
+            for detail in &DETAILS[2..] {
+                let far = tree.model(one.family, one.seed, detail);
+                let iou = |(p, m): &(Picture, Mesh)| {
+                    compare(
+                        &reference,
+                        &mask(&far.wood, m, &p.texels, [p.wide, p.tall], angle, span),
+                    )
+                    .0
+                };
+                assert!(
+                    iou(&new) > iou(&old) + 0.1,
+                    "tree {which} at {degrees} degrees"
                 );
             }
         }
