@@ -1,0 +1,34 @@
+name: Multiscale perception witness
+on:
+  pull_request:
+    paths:
+      - 'crates/kinematics/**'
+      - 'experiments/multiscale-perception/**'
+      - '.github/workflows/multiscale-perception-witness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-perception:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this
+          ref: 5c0be16368eefbdc3a93372a1c806121bfb79d2e
+          path: .perception-this-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native fixture and source receipts
+        run: sh experiments/multiscale-perception/run.sh "$PWD/.perception-this-source" "$RUNNER_TEMP/perception-receipt"
+      - name: Preserve receipt
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiscale-perception-receipt
+          path: ${{ runner.temp }}/perception-receipt
+          if-no-files-found: error
