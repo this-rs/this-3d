@@ -83,8 +83,86 @@ impl Grid {
         0.5 * (right + normal[self.face_index(a, q)])
     }
 
-    /// Advance velocity through one physical step. Conservative donor-cell advection
-    /// and second-order central diffusion use the old field in one forward Euler
+    // Value of component `c` at `q` shifted by `offset` along axis `a`.
+    // Periodic axes wrap; wall axes return `None` outside the active range
+    // so the caller falls back to the donor value there.
+    fn offset_value(
+        &self,
+        field: &[f64],
+        c: usize,
+        mut q: [usize; 3],
+        a: usize,
+        offset: isize,
+    ) -> Option<f64> {
+        let n = [self.nx, self.ny, self.nz][a] as isize;
+        let coord = q[a] as isize + offset;
+        q[a] = match self.axes[a] {
+            // `offset` is in -2..=2, so at most two conditional wraps
+            // replace the integer division of `rem_euclid`.
+            Axis::Periodic => {
+                let mut wrapped = coord;
+                if wrapped < 0 {
+                    wrapped += n;
+                    if wrapped < 0 {
+                        wrapped += n;
+                    }
+                } else if wrapped >= n {
+                    wrapped -= n;
+                    if wrapped >= n {
+                        wrapped -= n;
+                    }
+                }
+                wrapped as usize
+            }
+            Axis::Walls { .. } => {
+                if !(0..n).contains(&coord) {
+                    return None;
+                }
+                coord as usize
+            }
+        };
+        Some(field[self.face_index(c, q)])
+    }
+
+    // MUSCL face value with the minmod limiter (second order, TVD) for the
+    // side of the control volume at `q` facing `plus` along axis `a`, where
+    // `nb` is the neighbour across that side and `outward` the signed
+    // outward advecting speed. Falls back to the donor value near walls.
+    // The neighbouring control volume reconstructs the identical face value
+    // from the same three stencil values, so the flux stays shared.
+    #[allow(clippy::too_many_arguments)]
+    fn face_value(
+        &self,
+        field: &[f64],
+        c: usize,
+        q: [usize; 3],
+        a: usize,
+        plus: bool,
+        center: f64,
+        nb: f64,
+        outward: f64,
+    ) -> f64 {
+        let (up, down, behind_offset) = if outward >= 0.0 {
+            (center, nb, if plus { -1 } else { 1 })
+        } else {
+            (nb, center, if plus { 2 } else { -2 })
+        };
+        let Some(behind) = self.offset_value(field, c, q, a, behind_offset) else {
+            return up;
+        };
+        let slope = up - behind;
+        let denom = down - up;
+        if denom == 0.0 {
+            return up;
+        }
+        // Minmod limiter in Sweby form: psi(r) = max(0, min(1, r)).
+        let psi = (slope / denom).clamp(0.0, 1.0);
+        up + 0.5 * psi * slope
+    }
+
+    /// Advance velocity through one physical step. Conservative MUSCL-minmod
+    /// (second-order TVD) advection and second-order central diffusion use
+    /// the old field in one forward Euler
     /// predictor. The projection follows. No density or scalar is advected.
     ///
     /// The local outgoing advective Courant number may not exceed `max_cfl`;
@@ -162,7 +240,8 @@ impl Grid {
                                     self.transverse_speed(normal, c, q, a, plus)
                                 };
                                 let outward = if plus { speed } else { -speed };
-                                transport += outward * if outward >= 0.0 { center } else { nb };
+                                transport += outward
+                                    * self.face_value(old[c], c, q, a, plus, center, nb, outward);
                                 outgoing += outward.max(0.0);
                                 lap += nb - center;
                                 loss += weight;
