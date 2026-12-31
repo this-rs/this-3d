@@ -13,6 +13,8 @@
 //! The JavaScript twin lives in `web/presentation/inverse-kinematics.js`;
 //! `scripts/check-kinematics-parity.mjs` compares both on a shared corpus.
 
+pub mod observation;
+
 use std::f64::consts::PI;
 use std::fmt;
 

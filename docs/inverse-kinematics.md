@@ -155,3 +155,5 @@ by `node scripts/check-kinematics-parity.mjs`:
 ground given by a height function, then tilt it onto the slope with a bounded
 aim. Both print the same lines. It is a headless example: no browser scene
 drives a rendered rig with it yet.
+
+See [bounded inverse observation](inverse-observation.md) for calibrated feature hypotheses and retargeting.
