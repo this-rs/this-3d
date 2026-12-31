@@ -1,0 +1,18 @@
+name: Iris native skin exact-identity qualification
+on:
+  pull_request:
+    paths:
+      - 'crates/people/src/skin.rs'
+      - 'crates/people/Cargo.toml'
+      - '.github/workflows/iris-native-skin.yml'
+permissions:
+  contents: read
+jobs:
+  native-skin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native exact recipe, anatomy and physical map comparison (strict refusal on identity mismatch)
+        run: cargo test --locked --release -p this-3d-people iris_skin_native_v55_identity_and_maps -- --ignored --nocapture

@@ -39,4 +39,5 @@ required-features = ["make"]
 
 
 [dev-dependencies]
+sha2 = "0.11.3"
 naga = { version = "31", default-features = false, features = ["wgsl-in", "stderr"] }
