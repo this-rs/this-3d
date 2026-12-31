@@ -882,8 +882,10 @@ fn a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two() {
         let from = v["byteOffset"].as_u64().unwrap() as usize;
         let size = v["byteLength"].as_u64().unwrap() as usize;
         bin[from..from + size]
-            .chunks_exact(4)
-            .map(|p| f32::from_le_bytes(p.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| f32::from_le_bytes(*p))
             .collect::<Vec<_>>()
     };
     let mut retained = 0;
