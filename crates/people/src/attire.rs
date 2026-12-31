@@ -713,6 +713,7 @@ pub fn dress(
             maps: Some(maps),
             weave: *weave,
             native_cloth,
+            fitted_cloth: None,
         });
     }
     if !barefoot {
@@ -936,6 +937,7 @@ pub fn dress(
             maps: Some(put.maps),
             weave: Weave::Jersey,
             native_cloth: None,
+            fitted_cloth: Some(put.fitted),
         });
     }
     for ((q, n), x) in mesh.places.iter_mut().zip(&mesh.normals).zip(&press) {
@@ -1044,6 +1046,7 @@ fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
         maps: None,
         weave: Weave::Leather,
         native_cloth: None,
+        fitted_cloth: None,
     }
 }
 
