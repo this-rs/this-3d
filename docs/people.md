@@ -248,3 +248,5 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 | Drawn by a scene of this-3d | tried by hand in Chromium with a software renderer; no browser test in CI |
 | Graphics processor | the three texts are validated by naga; drawn by `this-game` on Vulkan |
 | Making one in a browser or in Node | absent |
+
+See [retained native sewn cloth state](people-cloth-state.md) for the optional Portrait physical record; its runtime consumer is not yet qualified.

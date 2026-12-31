@@ -588,6 +588,7 @@ impl Bench {
                 })
                 .collect(),
             cloth,
+            history: None,
         }
     }
 }
@@ -597,6 +598,7 @@ pub struct Garment {
     pub name: &'static str,
     pub stuff: Stuff,
     pub cloth: Cloth,
+    pub history: Option<crate::drape::History>,
     pub spread: Vec<Vec3>,
     pub part: Vec<u8>,
     pub free: Vec<Vec<u32>>,
@@ -1371,7 +1373,7 @@ pub fn wear(mut g: Garment, s: &Stand, shoes: &Shoes, under: &[&Garment]) -> Gar
         })
     };
     let (first, rest) = (s.moves(0.0, &[]), s.spread_joints());
-    let pins = std::mem::take(&mut g.pins);
+    let pins = g.pins.clone();
     let pin = |d: &mut Drape, t: f32, bent: f32| {
         let to = s.moves(t, &lived(bent, legs));
         d.cloth.levels = pins
@@ -1431,6 +1433,7 @@ pub fn wear(mut g: Garment, s: &Stand, shoes: &Shoes, under: &[&Garment]) -> Gar
     d.keep(g.stuff.keeps);
     d.run(&last, 90, 1.0, 0.03);
     d.run(&last, 25, 1.0, 0.25);
+    g.history = Some(d.history());
     g.cloth = d.cloth;
     g
 }
