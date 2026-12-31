@@ -320,7 +320,29 @@ impl File {
         for i in [nodes, colours] {
             self.reads[i]["normalized"] = json!(true);
         }
-        json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
+        let mut result = json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for});
+        if h.points == 20 {
+            let count = h.colours.len();
+            result["rootAnchors"] = if let Some((ints, floats)) =
+                crate::hair_anchor::encode(&h.root_anchors, count)
+            {
+                let ids = self.read(ints, 5125, count * 8, "SCALAR");
+                let fields = self.read(floats, 5126, count * 8, "SCALAR");
+                let eligible = h
+                    .root_anchors
+                    .iter()
+                    .filter(|a| a.locally_eligible())
+                    .count();
+                json!({"version":2,"status":"source-ground-only","count":count,"locallyEligibleCount":eligible,"localMaskRejectedCount":count-eligible,"ids":ids,"fields":fields,
+                    "idLayout":["part","triangle","vertex0","vertex1","vertex2","seedLo","seedHi","sourceOrdinal"],
+                    "fieldLayout":["bary0","bary1","bary2","normalX","normalY","normalZ","scalpMaskAtTriangleCentre","scalpMaskAtBarycentricRoot"],
+                    "sourceDomain":"Ground.triangles before skin export; requires verified correspondence",
+                    "rootOffsetM":-0.0004,"rootMaskProfile":"continuous-74-88-v1","physicalAttachmentQualified":false})
+            } else {
+                json!({"version":2,"status":"invalid-or-missing-source-anchor","physicalAttachmentQualified":false})
+            };
+        }
+        result
     }
     /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
@@ -833,6 +855,19 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     }
     if let Some(v) = living {
         doc["extras"] = json!({"this": {"live": v}});
+    }
+    if let Some(receipts) = &p.hair_admission {
+        doc["extras"]["this"]["longHairAdmission"] = json!({
+            "status":"source-ground-only",
+            "rootMaskProfile":"continuous-74-88-v1",
+            "parts": receipts.iter().map(|r| json!({
+                "sourceCount":r.source_count,"keptCount":r.kept_count,
+                "rejectedCount":r.rejected.len(),"widthAdjusted":r.width_adjusted,
+                "outsideMask":r.rejected.iter().filter(|(_,why)|*why == crate::locks::RootRejection::OutsideMask).count(),
+                "densityTransition":r.rejected.iter().filter(|(_,why)|*why == crate::locks::RootRejection::DensityTransition).count(),
+                "invalidAnchor":r.rejected.iter().filter(|(_,why)|*why == crate::locks::RootRejection::InvalidAnchor).count(),
+            })).collect::<Vec<_>>(),
+        });
     }
     if animations.is_empty() {
         doc.as_object_mut().map(|o| o.remove("animations"));

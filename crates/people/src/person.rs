@@ -129,6 +129,8 @@ pub struct Person {
     pub skins: [(Mesh, Maps, Vec<Strand>); 2],
     /// The long hair of each skin.
     pub locks: [Vec<Long>; 2],
+    /// Explicit source admission receipts; absent for the unchanged legacy generation.
+    pub hair_admission: Option<[locks::AdmissionReceipt; 2]>,
     pub mouth: Mesh,
     pub eyes: [(Vec3, Ball); 2],
     /// Where the joints of its neck are (`neck::NAMES`).
@@ -290,7 +292,15 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> {
 }
 
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
+/// Legacy generation remains unchanged by the experimental source admission.
 pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
+    make_impl(g, wears, finish, false)
+}
+/// Opt-in continuous anatomical root admission; source geometry only.
+pub fn make_with_root_admission(g: &Genes, wears: &Attire, finish: Finish) -> Person {
+    make_impl(g, wears, finish, true)
+}
+fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
     let m = Model::shipped();
     let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
@@ -817,7 +827,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         skin(Part::Face, finish.side, &mut dice),
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
-    let (mut skins, locks) = ([face, head], [over_face, over_head]);
+    let (mut skins, mut locks) = ([face, head], [over_face, over_head]);
+    let hair_admission = admit.then(|| locks.each_mut().map(locks::admit_long));
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -1271,6 +1282,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         names: m.expressions.iter().map(|e| e.0.clone()).collect(),
         skins,
         locks,
+        hair_admission,
         mouth: inner,
         eyes: [(centres[0], left), (centres[1], right)],
         joints,
