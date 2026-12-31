@@ -657,107 +657,231 @@ mod tests {
 fn iris_skin_native_v55_identity_and_maps() {
     use crate::{design::Design, glb, skin::Maps};
     use serde_json::Value;
-    use sha2::{Digest,Sha256};
-    use std::{collections::BTreeMap,path::Path};
+    use sha2::{Digest, Sha256};
+    use std::{collections::BTreeMap, path::Path};
     const RECIPE: &str = r###"{"seed":31,"sex":"woman","age":26,"height":1.72,"skin":0.30,"eyes":"hazel","face":{"jaw width":-0.07,"chin width":-0.02,"chin forward":0.26,"eye opening":0.24,"eye width":0.30,"mouth corners":0.30,"nose width":-0.39},"hair":{"top":0.42,"sides":0.32,"curl":0.14,"grey":0,"red":0.19,"brown":0.61},"wears":{"top":"sports top","top_colour":"#23242b","bottom":"leggings","bottom_colour":"#232329","shoes":"trainers","shoes_colour":"#efece8"},"for":"lead"}"###;
     // Exact V55 bytes are private. Compare strict SHA256 geometry fingerprints, not an uploaded GLB.
-    const EXPECT: [(&str,&str);3] = [
-        ("face","8f5f63b1e8eb84e83b212031f092bfe902158674817a91ba54771a73c255ed93"),
-        ("head","140bd13ab566326c3e348f8f75e7ef7307fe4e1df0f353b4ae19fc32df3961ae"),
-        ("body","7cf1d414356a1e5543083653e9c22bf9480095cc212fff6c17545991306a5694")];
-    fn u32le(b:&[u8])->usize {u32::from_le_bytes(b.try_into().unwrap()) as usize}
-    fn val(v:&Value)->usize {v.as_u64().unwrap() as usize}
-    fn opt(v:&Value,key:&str)->usize {v.get(key).map(val).unwrap_or(0)}
-    fn fingerprints(glb:&[u8])->BTreeMap<String,String> {
-        assert_eq!(&glb[..4],b"glTF");
-        let size=u32le(&glb[12..16]);
-        assert_eq!(&glb[16..20],b"JSON");
-        let doc:Value=serde_json::from_slice(&glb[20..20+size]).unwrap();
-        assert_eq!(&glb[24+size..28+size],b"BIN\0");
-        let bin=&glb[28+size..];
-        let mut out=BTreeMap::new();
+    const EXPECT: [(&str, &str); 3] = [
+        (
+            "face",
+            "8f5f63b1e8eb84e83b212031f092bfe902158674817a91ba54771a73c255ed93",
+        ),
+        (
+            "head",
+            "140bd13ab566326c3e348f8f75e7ef7307fe4e1df0f353b4ae19fc32df3961ae",
+        ),
+        (
+            "body",
+            "7cf1d414356a1e5543083653e9c22bf9480095cc212fff6c17545991306a5694",
+        ),
+    ];
+    fn u32le(b: &[u8]) -> usize {
+        u32::from_le_bytes(b.try_into().unwrap()) as usize
+    }
+    fn val(v: &Value) -> usize {
+        v.as_u64().unwrap() as usize
+    }
+    fn opt(v: &Value, key: &str) -> usize {
+        v.get(key).map(val).unwrap_or(0)
+    }
+    fn fingerprints(glb: &[u8]) -> BTreeMap<String, String> {
+        assert_eq!(&glb[..4], b"glTF");
+        let size = u32le(&glb[12..16]);
+        assert_eq!(&glb[16..20], b"JSON");
+        let doc: Value = serde_json::from_slice(&glb[20..20 + size]).unwrap();
+        assert_eq!(&glb[24 + size..28 + size], b"BIN\0");
+        let bin = &glb[28 + size..];
+        let mut out = BTreeMap::new();
         for mesh in doc["meshes"].as_array().unwrap() {
             for primitive in mesh["primitives"].as_array().unwrap() {
-                let name=doc["materials"][val(&primitive["material"])]["name"].as_str().unwrap();
-                if !["face","head","body"].contains(&name) {continue}
-                let mut fields=BTreeMap::new();
-                fields.insert("indices".to_owned(), val(&primitive["indices"]));
-                for (key,idx) in primitive["attributes"].as_object().unwrap(){fields.insert(key.clone(),val(idx));}
-                if let Some(targets)=primitive["targets"].as_array() {
-                    for (t,target) in targets.iter().enumerate() {for (key,idx) in target.as_object().unwrap() { fields.insert(format!("target{t}.{key}"),val(idx)); }}
+                let name = doc["materials"][val(&primitive["material"])]["name"]
+                    .as_str()
+                    .unwrap();
+                if !["face", "head", "body"].contains(&name) {
+                    continue;
                 }
-                let mut digest=Sha256::new();
-                for (key,index) in fields {
-                    let a=&doc["accessors"][index]; assert!(a.get("sparse").is_none(),"sparse identity needs separate decoder");
-                    let v=&doc["bufferViews"][val(&a["bufferView"])];
-                    let scalar=match val(&a["componentType"]){5120|5121=>1,5122|5123=>2,5125|5126=>4,_=>panic!("scalar")};
-                    let cols=match a["type"].as_str().unwrap(){"SCALAR"=>1,"VEC2"=>2,"VEC3"=>3,"VEC4"=>4,"MAT4"=>16,_=>panic!("shape")};
-                    let width=scalar*cols;
-                    let count=val(&a["count"]);
-                    let start=opt(v,"byteOffset")+opt(a,"byteOffset");
-                    let stride=v.get("byteStride").map(val).unwrap_or(width);
+                let mut fields = BTreeMap::new();
+                fields.insert("indices".to_owned(), val(&primitive["indices"]));
+                for (key, idx) in primitive["attributes"].as_object().unwrap() {
+                    fields.insert(key.clone(), val(idx));
+                }
+                if let Some(targets) = primitive["targets"].as_array() {
+                    for (t, target) in targets.iter().enumerate() {
+                        for (key, idx) in target.as_object().unwrap() {
+                            fields.insert(format!("target{t}.{key}"), val(idx));
+                        }
+                    }
+                }
+                let mut digest = Sha256::new();
+                for (key, index) in fields {
+                    let a = &doc["accessors"][index];
+                    assert!(
+                        a.get("sparse").is_none(),
+                        "sparse identity needs separate decoder"
+                    );
+                    let v = &doc["bufferViews"][val(&a["bufferView"])];
+                    let scalar = match val(&a["componentType"]) {
+                        5120 | 5121 => 1,
+                        5122 | 5123 => 2,
+                        5125 | 5126 => 4,
+                        _ => panic!("scalar"),
+                    };
+                    let cols = match a["type"].as_str().unwrap() {
+                        "SCALAR" => 1,
+                        "VEC2" => 2,
+                        "VEC3" => 3,
+                        "VEC4" => 4,
+                        "MAT4" => 16,
+                        _ => panic!("shape"),
+                    };
+                    let width = scalar * cols;
+                    let count = val(&a["count"]);
+                    let start = opt(v, "byteOffset") + opt(a, "byteOffset");
+                    let stride = v.get("byteStride").map(val).unwrap_or(width);
                     if key == "POSITION" {
                         let mut profile = [None::<f32>; 17];
                         assert_eq!(width, 12);
                         for i in 0..count {
-                            let b=&bin[start+i*stride..start+i*stride+width];
-                            let f=|k| f32::from_le_bytes(b[k..k+4].try_into().unwrap());
-                            let (x,y,z)=(f(0),f(4),f(8));
-                            if x.abs()<0.006 && (1.43..1.60).contains(&y) {
-                                let j=((y-1.43)/0.01).floor() as usize;
-                                if j<profile.len(){profile[j]=Some(profile[j].map_or(z,|old|old.max(z)));}
+                            let b = &bin[start + i * stride..start + i * stride + width];
+                            let f = |k| f32::from_le_bytes(b[k..k + 4].try_into().unwrap());
+                            let (x, y, z) = (f(0), f(4), f(8));
+                            if x.abs() < 0.006 && (1.43..1.60).contains(&y) {
+                                let j = ((y - 1.43) / 0.01).floor() as usize;
+                                if j < profile.len() {
+                                    profile[j] = Some(profile[j].map_or(z, |old| old.max(z)));
+                                }
                             }
                         }
-                        println!("{name} exported sagittal front profile 10mm bins [1.43,1.60)m z(m): {profile:?}");
+                        println!(
+                            "{name} exported sagittal front profile 10mm bins [1.43,1.60)m z(m): {profile:?}"
+                        );
                     }
-                    digest.update(key.as_bytes());digest.update([0]);digest.update(((width*count) as u64).to_le_bytes());
-                    for i in 0..count{digest.update(&bin[start+i*stride..start+i*stride+width]);}
+                    digest.update(key.as_bytes());
+                    digest.update([0]);
+                    digest.update(((width * count) as u64).to_le_bytes());
+                    let mut component = Sha256::new();
+                    for i in 0..count {
+                        let bytes = &bin[start + i * stride..start + i * stride + width];
+                        digest.update(bytes);
+                        component.update(bytes);
+                    }
+                    let component: String = component
+                        .finalize()
+                        .iter()
+                        .map(|x| format!("{x:02x}"))
+                        .collect();
+                    println!("{name}.{key} count={count} sha256={component}");
                 }
-                assert!(out.insert(name.to_owned(),digest.finalize().iter().map(|x|format!("{x:02x}")).collect()).is_none());
+                assert!(
+                    out.insert(
+                        name.to_owned(),
+                        digest
+                            .finalize()
+                            .iter()
+                            .map(|x| format!("{x:02x}"))
+                            .collect()
+                    )
+                    .is_none()
+                );
             }
         }
         out
     }
-    fn quant(mut v:Vec<f32>,p:f32)->f32{
-        assert!(!v.is_empty() && v.iter().all(|v|v.is_finite()));
-        v.sort_unstable_by(f32::total_cmp);v[((v.len()-1) as f32*p).round() as usize]
+    fn quant(mut v: Vec<f32>, p: f32) -> f32 {
+        assert!(!v.is_empty() && v.iter().all(|v| v.is_finite()));
+        v.sort_unstable_by(f32::total_cmp);
+        v[((v.len() - 1) as f32 * p).round() as usize]
     }
-    fn metrics(name:&str,m:&Maps,side:usize){
-        assert_eq!(m.height_m.len(),m.height_valid.len());
-        let h:Vec<_>=m.height_m.iter().zip(&m.height_valid).filter_map(|(&h,&ok)|ok.then_some(h)).collect();
-        assert!(h.iter().all(|h|h.is_finite()));
-        let angle:Vec<_>=m.normal.pixels().map(|p|{
-            let x=p[0] as f32/127.5-1.;let y=p[1] as f32/127.5-1.;let z=p[2] as f32/127.5-1.;
-            (x*x+y*y).sqrt().atan2(z).to_degrees()
-        }).collect();
-        let rough:Vec<_>=m.sheet.pixels().map(|p|p[1] as f32/255.).collect();
-        let hq=[quant(h.clone(),0.05),quant(h.clone(),0.5),quant(h,0.95)].map(|x|x*1_000_000.);
-        println!("{name} finish={side} normal={}x{} height_um={hq:?} tilt_deg_med_q95=[{},{}] rough_med_q95=[{},{}]",m.normal.width(),m.normal.height(),quant(angle.clone(),0.5),quant(angle,0.95),quant(rough.clone(),0.5),quant(rough,0.95));
-        if let Some(path)=std::env::var_os("IRIS_SKIN_OUT"){
-            let dir=Path::new(&path); std::fs::create_dir_all(dir).unwrap();
-            for (tag,img) in [("colour",&m.colour),("normal",&m.normal),("sheet",&m.sheet),("flesh",&m.flesh)] {
-                img.save(dir.join(format!("{name}-{side}-{tag}.png"))).unwrap();
+    fn metrics(name: &str, m: &Maps, side: usize) {
+        assert_eq!(m.height_m.len(), m.height_valid.len());
+        let h: Vec<_> = m
+            .height_m
+            .iter()
+            .zip(&m.height_valid)
+            .filter_map(|(&h, &ok)| ok.then_some(h))
+            .collect();
+        assert!(h.iter().all(|h| h.is_finite()));
+        let angle: Vec<_> = m
+            .normal
+            .pixels()
+            .map(|p| {
+                let x = p[0] as f32 / 127.5 - 1.;
+                let y = p[1] as f32 / 127.5 - 1.;
+                let z = p[2] as f32 / 127.5 - 1.;
+                (x * x + y * y).sqrt().atan2(z).to_degrees()
+            })
+            .collect();
+        let rough: Vec<_> = m.sheet.pixels().map(|p| p[1] as f32 / 255.).collect();
+        let hq = [
+            quant(h.clone(), 0.05),
+            quant(h.clone(), 0.5),
+            quant(h, 0.95),
+        ]
+        .map(|x| x * 1_000_000.);
+        println!(
+            "{name} finish={side} normal={}x{} height_um={hq:?} tilt_deg_med_q95=[{},{}] rough_med_q95=[{},{}]",
+            m.normal.width(),
+            m.normal.height(),
+            quant(angle.clone(), 0.5),
+            quant(angle, 0.95),
+            quant(rough.clone(), 0.5),
+            quant(rough, 0.95)
+        );
+        if let Some(path) = std::env::var_os("IRIS_SKIN_OUT") {
+            let dir = Path::new(&path);
+            std::fs::create_dir_all(dir).unwrap();
+            for (tag, img) in [
+                ("colour", &m.colour),
+                ("normal", &m.normal),
+                ("sheet", &m.sheet),
+                ("flesh", &m.flesh),
+            ] {
+                img.save(dir.join(format!("{name}-{side}-{tag}.png")))
+                    .unwrap();
             }
-            let mut raw=Vec::with_capacity(m.height_m.len()*5);
-            for (&h,&ok) in m.height_m.iter().zip(&m.height_valid){raw.extend(h.to_le_bytes());raw.push(u8::from(ok));}
-            std::fs::write(dir.join(format!("{name}-{side}-height-f32le-plus-valid.u8")),raw).unwrap();
+            let mut raw = Vec::with_capacity(m.height_m.len() * 5);
+            for (&h, &ok) in m.height_m.iter().zip(&m.height_valid) {
+                raw.extend(h.to_le_bytes());
+                raw.push(u8::from(ok));
+            }
+            std::fs::write(
+                dir.join(format!("{name}-{side}-height-f32le-plus-valid.u8")),
+                raw,
+            )
+            .unwrap();
         }
     }
-    let mut verified=None;
-    for side in [2048,4096]{
-        let mut design=Design::read(RECIPE).unwrap();design.finish.side=side;
-        let person=design.person().unwrap();
-        let clips=design.plays(&person);
-        let glb=glb::write_as(&person,&clips.iter().map(|(n,p)|(n.as_str(),p.clone())).collect::<Vec<_>>(),design.form).unwrap();
-        let signatures=fingerprints(&glb);println!("V55 identity candidate {side}: {signatures:?}");
-        metrics("face",&person.skins[0].1,side);metrics("head",&person.skins[1].1,side);
-        metrics("body",&person.body.as_ref().unwrap().skin.2,side);
-        if let Some(old)=verified.as_ref(){assert_eq!(old,&signatures,"map resolution changed geometry");}
-        verified=Some(signatures);
+    let mut verified = None;
+    for side in [2048, 4096] {
+        let mut design = Design::read(RECIPE).unwrap();
+        design.finish.side = side;
+        let person = design.person().unwrap();
+        let clips = design.plays(&person);
+        let glb = glb::write_as(
+            &person,
+            &clips
+                .iter()
+                .map(|(n, p)| (n.as_str(), p.clone()))
+                .collect::<Vec<_>>(),
+            design.form,
+        )
+        .unwrap();
+        let signatures = fingerprints(&glb);
+        println!("V55 identity candidate {side}: {signatures:?}");
+        metrics("face", &person.skins[0].1, side);
+        metrics("head", &person.skins[1].1, side);
+        metrics("body", &person.body.as_ref().unwrap().skin.2, side);
+        if let Some(old) = verified.as_ref() {
+            assert_eq!(old, &signatures, "map resolution changed geometry");
+        }
+        verified = Some(signatures);
     }
-    let final_sig=verified.unwrap();
-    for (name,expected) in EXPECT{
-        assert_eq!(final_sig.get(name).map(String::as_str),Some(expected),"V55 exact identity refusal; recipe/native pipeline not equivalent");
+    let final_sig = verified.unwrap();
+    for (name, expected) in EXPECT {
+        assert_eq!(
+            final_sig.get(name).map(String::as_str),
+            Some(expected),
+            "V55 exact identity refusal; recipe/native pipeline not equivalent"
+        );
     }
 }
-

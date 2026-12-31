@@ -15,4 +15,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Native exact recipe, anatomy and physical map comparison (strict refusal on identity mismatch)
-        run: cargo test --locked --release -p this-3d-people iris_skin_native_v55_identity_and_maps -- --ignored --nocapture
+        env:
+          IRIS_SKIN_OUT: ${{ runner.temp }}/iris-skin-generated
+        run: |
+          set -o pipefail
+          mkdir -p "$IRIS_SKIN_OUT"
+          { git rev-parse HEAD; rustc --version; cargo --version; } > "$IRIS_SKIN_OUT/provenance.txt"
+          cargo test --locked --release -p this-3d-people iris_skin_native_v55_identity_and_maps -- --ignored --nocapture 2>&1 | tee "$IRIS_SKIN_OUT/receipt.txt"
+      - name: Hash generated recipe maps only
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/iris-skin-generated"
+          find . -maxdepth 1 -type f ! -name sha256sums.txt -print0 | sort -z | xargs -0 sha256sum > sha256sums.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iris-native-skin-generated-recipe-only
+          path: ${{ runner.temp }}/iris-skin-generated
+          retention-days: 1
+          if-no-files-found: error
