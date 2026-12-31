@@ -91,6 +91,8 @@ pub mod survey;
 #[cfg(feature = "make")]
 pub mod tailor;
 #[cfg(feature = "make")]
+pub mod timed_speech;
+#[cfg(feature = "make")]
 pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
