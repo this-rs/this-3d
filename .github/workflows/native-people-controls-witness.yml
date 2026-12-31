@@ -1,0 +1,54 @@
+name: Native People controls witness
+on:
+  pull_request:
+    paths:
+      - 'experiments/native-people-controls-witness/**'
+      - '.github/workflows/native-people-controls-witness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: Anchored adult profile native regeneration and revisions
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/native-people-controls-witness
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record exact source and environment
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          git rev-parse HEAD | tee receipts/checkout.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/tree.txt
+          rustc -Vv | tee receipts/rustc.txt
+          cargo -V | tee receipts/cargo.txt
+          lscpu | tee receipts/machine.txt
+          cargo generate-lockfile
+          cp Cargo.lock receipts/Cargo.lock
+          sha256sum Cargo.toml src/main.rs Cargo.lock | tee receipts/inputs.sha256
+      - name: Native anchored People controls test
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -- --nocapture |& tee receipts/tests.log
+      - name: Fresh actual People GLB regeneration
+        run: |
+          set -euo pipefail
+          cargo run --release --locked -- --export | tee receipts/witness.json
+          jq -e '(.negative_controls == 7) and .revision_fence.stale_rejected and .revision_fence.cancelled_rejected and .revision_fence.wrong_profile_rejected and .revision_fence.prior_visible_model_retained and (.native_artifacts|length == 3)' receipts/witness.json
+          sha256sum receipts/*.glb | tee receipts/glbs.sha256
+          jq '{identity_scope,quality,native_cpu_ms,cosmetic_surface_max_drift_m,native_trait_interval_m,native_trait_measured_m,revision_fence,native_artifacts}' receipts/witness.json
+      - name: Retain evidence including failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-people-controls-${{ github.sha }}
+          path: experiments/native-people-controls-witness/receipts/
+          if-no-files-found: warn
