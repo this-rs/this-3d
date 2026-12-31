@@ -1,0 +1,108 @@
+name: Historical rich People reconstruction witness
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-rich-people-witness.yml'
+      - 'experiments/historical-rich-people-witness/**'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      BASE: e83de63117d3949bf02a92d9b9497b233a92ecab
+      BASE_TREE: b12ce08b33327348a4d446762a84ff4d979011fb
+      GAME: eb039b7912490246c88ac42d80afa060b11cd552
+      GAME_TREE: 1e8cee6eb1d62b10369464e8a1ee82e43fdb4326
+      READER: 45babd877bfb75e78e9b24eb3e2cb50882bf20fd
+      READER_TREE: bed4721b5129b190410bd823bc4fd6bba5955ce7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Pin historical sources without changing their refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          git rev-parse HEAD | tee receipts/head.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/tree.txt
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          git diff --name-only "$BASE" HEAD | sort > receipts/changed-paths.txt
+          printf '%s\n' '.github/workflows/historical-rich-people-witness.yml' 'experiments/historical-rich-people-witness/README.md' 'experiments/historical-rich-people-witness/probe.mjs' | sort > receipts/expected-paths.txt
+          diff -u receipts/expected-paths.txt receipts/changed-paths.txt
+          git cat-file -e "$READER^{commit}" 2>/dev/null || git fetch --no-tags origin "$READER"
+          test "$(git rev-parse "$READER^{tree}")" = "$READER_TREE"
+          git worktree add --detach "$RUNNER_TEMP/rich-reader" "$READER"
+          git init "$RUNNER_TEMP/rich-game"
+          git -C "$RUNNER_TEMP/rich-game" remote add origin https://github.com/this-rs/this-game
+          git -C "$RUNNER_TEMP/rich-game" fetch --no-tags --depth=1 origin "$GAME"
+          git -C "$RUNNER_TEMP/rich-game" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/rich-game" rev-parse HEAD)" = "$GAME"
+          test "$(git -C "$RUNNER_TEMP/rich-game" rev-parse 'HEAD^{tree}')" = "$GAME_TREE"
+          printf '%s\n' "$GAME $GAME_TREE" "$READER $READER_TREE" > receipts/source-trees.txt
+          cd "$RUNNER_TEMP/rich-game"
+          test "$(git hash-object runtime/banc/quartier/personne.json)" = b7d7a29ff60b10a4d97ee7541ad02396927f86d4
+          test "$(git hash-object tools/people-banc/prepare.mjs)" = e37663ea599913e62104484c152905f88c114a4e
+          test "$(git hash-object tools/people-banc/people.patch)" = 0af3b1409227821e8916c9ffc47370a295732092
+          test "$(git hash-object tools/people-banc/src/main.rs)" = 81451d97de6aed65358f3f2ea020e4f82853edbc
+          test "$(git hash-object tools/people-banc/src/neck.rs)" = 6f6f946e1f3d015c6cb8cca9f92d403330eb2186
+          test "$(git hash-object tools/people-banc/check-movement.mjs)" = b615e6c8eacccabdc68b6cfe9ca3b8ddc0d8d798
+      - name: Generate the actual historical lead and anatomical companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/receipts"
+          cd "$RUNNER_TEMP/rich-game"
+          rustc -Vv | tee "$out/rustc.txt"
+          cargo -V | tee "$out/cargo.txt"
+          node -v | tee "$out/node.txt"
+          manifest="$(node tools/people-banc/prepare.mjs)"
+          cp "$manifest" "$out/prepared-Cargo.toml"
+          cp "$(dirname "$manifest")/Cargo.lock" "$out/prepared-Cargo.lock"
+          cargo run --release --locked --manifest-path "$manifest" -- "$out" 2>&1 | tee "$out/native-generator.log"
+          test -s "$out/lead.glb" && test -s "$out/lead.anatomy.bin" && test -s "$out/lead.anatomy.json"
+          sha256sum "$out/"lead* > "$out/generated.sha256"
+      - name: Check native anatomy ABI on generated data
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/receipts"
+          cd "$RUNNER_TEMP/rich-game/tools/people-live"
+          cargo build --locked --release --target wasm32-unknown-unknown 2>&1 | tee "$out/live-build.log"
+          node check.mjs "$out/lead.anatomy.bin" 2>&1 | tee "$out/live-abi.log"
+          grep -F 'lead.anatomy.bin' "$out/live-abi.log"
+      - name: Reconstruct rich entry floor and bounded contact diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix "$RUNNER_TEMP/rich-reader/web"
+          test "$(git -C "$RUNNER_TEMP/rich-reader" hash-object web/examples/descent/prepare/lead-thickness.mjs)" = 7ceaa7c1da4d75b4d8f12c9e3bf4fb9432b5f264
+          node experiments/historical-rich-people-witness/probe.mjs "$PWD/receipts" "$RUNNER_TEMP/rich-reader" | tee receipts/reconstruction.log
+          grep -F 'RICH_RECONSTRUCTION_RECEIPT' receipts/reconstruction.log
+      - name: Exercise actual historical rich deformation reader (not GPU)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/receipts"
+          cd "$RUNNER_TEMP/rich-game"
+          npm ci --prefix runtime
+          THIS_3D_DIR="$RUNNER_TEMP/rich-reader" node tools/people-banc/check-movement.mjs tools/people-live/target/wasm32-unknown-unknown/release/people_live.wasm "$out/lead.glb" 2>&1 | tee "$out/rich-reader-motion.log"
+          grep -F 'lead.glb;' "$out/rich-reader-motion.log"
+      - name: Retain native artifacts including diagnostic refusal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-rich-people-reconstruction
+          path: receipts/
+          if-no-files-found: error
