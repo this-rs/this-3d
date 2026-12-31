@@ -1,0 +1,54 @@
+name: Native People adult age witness
+on:
+  pull_request:
+    paths:
+      - 'experiments/native-people-adult-age-witness/**'
+      - '.github/workflows/native-people-adult-age-witness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: Anchored adult age regeneration and explicit range refusal
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/native-people-adult-age-witness
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record exact source and environment
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          git rev-parse HEAD | tee receipts/checkout.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/tree.txt
+          rustc -Vv | tee receipts/rustc.txt
+          cargo -V | tee receipts/cargo.txt
+          lscpu | tee receipts/machine.txt
+          cargo generate-lockfile
+          cp Cargo.lock receipts/Cargo.lock
+          sha256sum Cargo.toml src/main.rs Cargo.lock | tee receipts/inputs.sha256
+      - name: Native anchored adult age controls test
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -- --nocapture |& tee receipts/tests.log
+      - name: Actual adult age GLB regeneration
+        run: |
+          set -euo pipefail
+          cargo run --release --locked -- --export | tee receipts/witness.json
+          jq -e '(.native_supported_adult_years == [18,95]) and .anchor_exact_replayed and .nan_refused and (.stages|length == 5) and (.refusals|length == 7) and ([.stages[]|select(.native_artifact!=null)]|length == 3)' receipts/witness.json
+          sha256sum receipts/*.glb | tee receipts/glbs.sha256
+          jq '{profile,native_supported_adult_years,anchor_exact_replayed,limits,stages:[.stages[]|{age,metrics,generation_cpu_ms,native_artifact}]}' receipts/witness.json
+      - name: Retain evidence including failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-people-adult-age-${{ github.sha }}
+          path: experiments/native-people-adult-age-witness/receipts/
+          if-no-files-found: warn
