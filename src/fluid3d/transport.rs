@@ -152,11 +152,12 @@ impl Grid {
         };
         let slope = up - behind;
         let denom = down - up;
-        if denom == 0.0 {
+        if slope == 0.0 || slope * denom <= 0.0 {
             return up;
         }
-        // Minmod limiter in Sweby form: psi(r) = max(0, min(1, r)).
-        let psi = (slope / denom).clamp(0.0, 1.0);
+        // Minmod-limited slope: minmod(slope, denom), so the face value
+        // never extrapolates past the downwind value.
+        let psi = (denom / slope).clamp(0.0, 1.0);
         up + 0.5 * psi * slope
     }
 
