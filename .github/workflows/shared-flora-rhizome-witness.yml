@@ -1,0 +1,61 @@
+name: Shared Flora rhizome witness
+on:
+  pull_request:
+    paths:
+      - "experiments/shared-flora-rhizome-witness/**"
+      - ".github/workflows/shared-flora-rhizome-witness.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Collective Flora tree and isolated persona continuity
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/shared-flora-rhizome-witness
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record exact source and environment
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          git rev-parse HEAD | tee receipts/checkout.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/tree.txt
+          rustc -Vv | tee receipts/rustc.txt
+          cargo -V | tee receipts/cargo.txt
+          uname -a | tee receipts/machine.txt
+          lscpu | tee -a receipts/machine.txt
+          cargo generate-lockfile
+          cp Cargo.lock receipts/Cargo.lock
+          sha256sum Cargo.toml src/main.rs Cargo.lock | tee receipts/inputs.sha256
+      - name: Native collective tree test
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -- --nocapture |& tee receipts/tests.log
+          sed -n 's/^WORLD_WITNESS_TEST=//p' receipts/tests.log > receipts/test-world.json
+          test -s receipts/test-world.json
+      - name: Independent fresh world demonstration
+        run: |
+          set -euo pipefail
+          cargo run --release --locked | tee receipts/world.json
+          jq -e '(.authors == [101,102]) and .private_isolated and .reopen_verified and .foreign_identity_refused and .stale_revision_refused and (.near.tree_id == .far.tree_id) and (.near.state_digest == .merged_digest) and (.far.state_digest == .merged_digest) and (.near.mesh_digest != .far.mesh_digest) and (.near.triangles > .far.triangles) and (.far.radial_m <= 0.1)' receipts/world.json
+          jq -Sc . receipts/test-world.json > receipts/test-canonical.json
+          jq -Sc . receipts/world.json > receipts/world-canonical.json
+          diff -u receipts/test-canonical.json receipts/world-canonical.json
+      - name: Retain evidence including failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shared-flora-rhizome-${{ github.sha }}
+          path: experiments/shared-flora-rhizome-witness/receipts/
+          if-no-files-found: warn

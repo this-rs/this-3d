@@ -14,6 +14,7 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       BASE: e83de63117d3949bf02a92d9b9497b233a92ecab
       BASE_TREE: b12ce08b33327348a4d446762a84ff4d979011fb
+      REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
       HELD: 45babd877bfb75e78e9b24eb3e2cb50882bf20fd
       HELD_TREE: bed4721b5129b190410bd823bc4fd6bba5955ce7
       SUPPORT: 4a426bd8cd9b0fc3ae54ea07787db3445f8b1add
@@ -38,9 +39,11 @@ jobs:
           test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
           test "$(git rev-parse "$HELD^{tree}")" = "$HELD_TREE"
           test "$(git rev-parse "$SUPPORT^{tree}")" = "$SUPPORT_TREE"
-          git merge-base --is-ancestor "$BASE" HEAD
+          git merge-base --is-ancestor "$BASE" "$REVIEW_BASE"
+          git merge-base --is-ancestor "$REVIEW_BASE" HEAD
+          printf '%s %s\n' "$REVIEW_BASE" "$(git rev-parse "$REVIEW_BASE^{tree}")" > receipts/review-base-tree.txt
           printf '%s\n' "$BASE $BASE_TREE" "$HELD $HELD_TREE" "$SUPPORT $SUPPORT_TREE" > receipts/source-trees.txt
-          git diff --name-only "$BASE" HEAD | sort > receipts/changed-paths.txt
+          git diff --name-only "$REVIEW_BASE" HEAD | sort > receipts/changed-paths.txt
           printf '%s\n' '.github/workflows/capability-reuse-source-witness.yml' 'experiments/capability-reuse-source-witness/Cargo.toml' 'experiments/capability-reuse-source-witness/README.md' 'experiments/capability-reuse-source-witness/src/lib.rs' | sort > receipts/expected-paths.txt
           diff -u receipts/expected-paths.txt receipts/changed-paths.txt
           git show "$BASE:docs/capabilities.json" > receipts/fixtures/main.json
