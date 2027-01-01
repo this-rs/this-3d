@@ -541,6 +541,7 @@ struct Solid<'a> {
     rank: usize,
     groups: [u16; 2],
     collider: Option<ColliderHandle>,
+    hierarchy_part: Option<usize>,
     geometry: Geometry,
 }
 
@@ -604,10 +605,47 @@ impl<'a> Solids<'a> {
                 continue;
             }
             let colliders = self.physics.bodies[life.handle].colliders();
+            if let Shape::ConvexHierarchyV1 { parts } = &body.shape {
+                let handle = colliders[0];
+                let collider = &self.physics.colliders[handle];
+                let actual = collider
+                    .shape()
+                    .as_compound()
+                    .expect("admitted exact hierarchy");
+                assert_eq!(actual.shapes().len(), parts.len());
+                for (part, ((local, _), source)) in actual.shapes().iter().zip(parts).enumerate() {
+                    let Shape::ConvexCellV1 { points, .. } = &source.shape else {
+                        unreachable!("admitted owner cell")
+                    };
+                    let pose = *collider.position() * *local;
+                    let position = pose.translation.to_array().map(f64::from);
+                    let rotation = pose.rotation.to_array().map(f64::from);
+                    let points = super::hull(points).expect("validated owner cell");
+                    solids.push(Solid {
+                        family: Family::Bodies,
+                        id,
+                        limb: None,
+                        mode: Some(body.mode),
+                        part,
+                        rank,
+                        groups,
+                        collider: Some(handle),
+                        hierarchy_part: Some(part),
+                        geometry: Geometry::Convex(Piece::new(
+                            &Form::Hull(points),
+                            position,
+                            rotation,
+                        )),
+                    });
+                }
+                continue;
+            }
             for (part, &collider) in colliders.iter().enumerate() {
                 let (position, rotation) = pose(collider);
                 let shape = match &body.shape {
-                    Shape::Compound { parts } => &parts[part].shape,
+                    Shape::Compound { parts } | Shape::ConvexCellsV1 { parts } => {
+                        &parts[part].shape
+                    }
                     shape => shape,
                 };
                 let geometry = match shape {
@@ -617,6 +655,14 @@ impl<'a> Solids<'a> {
                         let faces = own.unwrap_or_else(|| self.surfaces[surface.as_str()]);
                         let laid = laid(faces, position, rotation).into_iter();
                         Geometry::Sheet(laid.map(Piece::triangle).collect())
+                    }
+                    Shape::ConvexCellV1 { points, .. }
+                        if matches!(body.shape, Shape::ConvexCellsV1 { .. }) =>
+                    {
+                        // Same f32 coordinates as those admitted to Rapier, not
+                        // the pre-rounded JSON values.
+                        let points = super::hull(points).expect("validated owner cell");
+                        Geometry::Convex(Piece::new(&Form::Hull(points), position, rotation))
                     }
                     shape => match shape.form() {
                         Some(form) => Geometry::Convex(Piece::new(&form, position, rotation)),
@@ -632,6 +678,7 @@ impl<'a> Solids<'a> {
                     rank,
                     groups,
                     collider: Some(collider),
+                    hierarchy_part: None,
                     geometry,
                 });
             }
@@ -662,6 +709,7 @@ impl<'a> Solids<'a> {
                     rank,
                     groups: EVERY,
                     collider: Some(walker.collider),
+                    hierarchy_part: None,
                     geometry: Geometry::Convex(Piece::new(&form, position, rotation)),
                 });
             }
@@ -700,6 +748,7 @@ impl<'a> Solids<'a> {
                     rank,
                     groups: EVERY,
                     collider: None,
+                    hierarchy_part: None,
                     geometry: Geometry::Convex(Piece::new(&form, plus(at, position), rotation)),
                 });
                 rank += 1;
@@ -722,6 +771,7 @@ impl<'a> Solids<'a> {
                 rank: usize::MAX,
                 groups: EVERY,
                 collider: Some(self.ground),
+                hierarchy_part: None,
                 geometry: Geometry::Sheet(faces.map(Piece::triangle).collect()),
             });
         }
@@ -764,6 +814,19 @@ impl<'a> Solids<'a> {
             let (distance, normal) = match (solid.collider, &solid.geometry) {
                 (Some(handle), _) => {
                     let collider = &self.physics.colliders[handle];
+                    if let Some(part) = solid.hierarchy_part {
+                        // Cast on the original real child and retain its ordinal,
+                        // exactly like V1. Do not assign an owner's closest hit
+                        // to every child in the compound.
+                        let (local, shape) = collider.shape().as_compound()?.shapes().get(part)?;
+                        let pose = *collider.position() * *local;
+                        let met = shape.cast_ray_and_get_normal(&pose, &ray, most as f32, false)?;
+                        return hit(
+                            solid,
+                            f64::from(met.time_of_impact),
+                            met.normal.to_array().map(f64::from),
+                        );
+                    }
                     if let Some(met) = self.fields.ray(handle, origin, unit, most) {
                         let met = met?;
                         return hit(solid, met.distance, met.normal);
