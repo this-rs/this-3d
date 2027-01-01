@@ -1,9 +1,13 @@
-name: Resolver-designed stair witness
+name: Measured stairs and door traversal
 on:
   pull_request:
     paths:
       - '.github/workflows/resolver-stair-witness.yml'
       - 'experimental/resolver-stair/**'
+      - 'Cargo.lock'
+      - 'crates/generation/**'
+      - 'crates/measured-asset/**'
+      - 'crates/mesh-edit/**'
       - 'crates/places/**'
       - 'crates/native-world/**'
   workflow_dispatch:
@@ -20,3 +24,17 @@ jobs:
         run: git rev-parse HEAD && git rev-parse 'HEAD^{tree}'
       - name: Run native solver, shaped geometry and physical walker tests
         run: cargo test --locked --manifest-path experimental/resolver-stair/Cargo.toml -- --nocapture
+
+  measured-door-traversal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Replay both source doors with the native actor and exact collision cells
+        run: |
+          export THIS_NATIVE_DOOR_CELLS="$RUNNER_TEMP/opening-first.json"
+          export THIS_NATIVE_SECOND_DOOR_CELLS="$RUNNER_TEMP/opening-second.json"
+          cargo run --quiet --locked --release -p this-3d-places --example opening_compound_fixture > "$THIS_NATIVE_DOOR_CELLS"
+          cargo run --quiet --locked --release -p this-3d-places --example opening_second_compound_fixture > "$THIS_NATIVE_SECOND_DOOR_CELLS"
+          cargo test --locked --release -p this-3d-native-world --lib convex_cells_tests -- --include-ignored --nocapture
