@@ -47,6 +47,26 @@ impl File {
         self.bin.extend(bytes);
         self.views.len() - 1
     }
+    fn put_shared_fit(
+        &mut self,
+        shares: &mut std::collections::BTreeMap<[u8; 32], usize>,
+        key: [u8; 32],
+        bytes: Vec<u8>,
+    ) -> Result<usize, &'static str> {
+        if let Some(&v) = shares.get(&key) {
+            let view = &self.views[v];
+            let start = view["byteOffset"].as_u64().ok_or("shared fit offset")? as usize;
+            let len = view["byteLength"].as_u64().ok_or("shared fit length")? as usize;
+            let end = start.checked_add(len).ok_or("shared fit range")?;
+            if self.bin.get(start..end) != Some(bytes.as_slice()) {
+                return Err("shared fit digest collision");
+            }
+            return Ok(v);
+        }
+        let v = self.put(bytes);
+        shares.insert(key, v);
+        Ok(v)
+    }
     fn read(&mut self, bytes: Vec<u8>, kind: u32, many: usize, of: &str) -> usize {
         let v = self.put(bytes);
         self.reads
@@ -747,6 +767,7 @@ fn write_impl(
     }
     // What it wears and the skin that shows, on the same joints.
     if let Some(b) = &p.body {
+        let mut fitted_supports = std::collections::BTreeMap::new();
         let mut primitives = Vec::new();
         for (k, (m, follows)) in [(&b.skin.0, &b.skin.1)]
             .into_iter()
@@ -774,6 +795,23 @@ fn write_impl(
                         }
                     };
                     v["extras"]["this"]["cloth"] = state;
+                }
+                if k > 0
+                    && let Some(fit) = &b.worn[k - 1].fitted_cloth
+                {
+                    let state = match fit.write_bound(m, follows, Vec3::Y * b.lift).and_then(|bytes|{
+                        let raw_hex=crate::close_fit::digest_hex(&bytes);
+                        let packed=crate::close_fit::Packed::from_raw(&bytes)?;
+                        let support_sha=crate::close_fit::digest(&packed.support);
+                        let support_hex=crate::close_fit::digest_hex(&packed.support);
+                        let garment_hex=crate::close_fit::digest_hex(&packed.garment);
+                        let shared=f.put_shared_fit(&mut fitted_supports,support_sha,packed.support)?;
+                        Ok(json!({"status":"retained","schema":"THISFIT2-PACK1","sha256":raw_hex,"packedSha256":garment_hex,"supportSha256":support_hex,"supportBufferView":shared,"bufferView":f.put(packed.garment),"rawBytes":packed.raw_bytes,"renderVertices":fit.render_rank.len(),"semantics":"static-native-fit-only"}))
+                    }) {
+                        Ok(state)=>state,
+                        Err(reason)=>json!({"status":"refused","reason":reason}),
+                    };
+                    v["extras"]["this"]["fittedCloth"] = state;
                 }
             }
             primitives.push(v);
@@ -1293,5 +1331,20 @@ mod lead_transition_tests {
         let g = Genes::drawn(31, -1.0, 26.0, 0.4);
         let wear = Attire::drawn(31);
         assert!(write_lead_transition_pair(&g, &wear, Finish::default(), &[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod shared_fit_tests {
+    use super::*;
+    #[test]
+    fn exact_share_and_forced_collision_refused() {
+        let mut f = File::default();
+        let mut shared = std::collections::BTreeMap::new();
+        let key = [42; 32];
+        let first = f.put_shared_fit(&mut shared, key, vec![1, 2, 3]).unwrap();
+        assert_eq!(f.put_shared_fit(&mut shared, key, vec![1, 2, 3]), Ok(first));
+        assert!(f.put_shared_fit(&mut shared, key, vec![1, 9, 3]).is_err());
+        assert_eq!(f.views.len(), 1);
     }
 }

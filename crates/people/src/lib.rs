@@ -20,6 +20,8 @@ pub mod breast;
 #[cfg(feature = "make")]
 pub mod close;
 #[cfg(feature = "make")]
+pub mod close_fit;
+#[cfg(feature = "make")]
 pub mod cloth_state;
 #[cfg(feature = "make")]
 pub mod cut;

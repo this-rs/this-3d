@@ -45,6 +45,7 @@ pub struct Worn {
     pub maps: Option<Maps>,
     pub weave: Weave,
     pub native_cloth: Option<crate::cloth_state::Record>,
+    pub fitted_cloth: Option<crate::close_fit::Record>,
 }
 
 fn along(p: Vec2, line: &[Vec2]) -> (f32, f32) {
