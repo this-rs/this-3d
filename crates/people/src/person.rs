@@ -301,7 +301,10 @@ pub fn make_with_render_topology(
     g: &Genes,
     wears: &Attire,
     finish: Finish,
-) -> (Person, Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>) {
+) -> (
+    Person,
+    Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
+) {
     let (p, render) = make_internal(g, wears, finish, true);
     (p, render.expect("render topology requested"))
 }
@@ -1301,7 +1304,8 @@ fn make_internal(
         body: dressed,
         became,
     };
-    let render = conform.then(|| crate::render_topology::RenderTopology::from_person(&person, s, &points));
+    let render =
+        conform.then(|| crate::render_topology::RenderTopology::from_person(&person, s, &points));
     (person, render)
 }
 

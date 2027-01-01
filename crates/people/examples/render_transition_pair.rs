@@ -1,11 +1,16 @@
 //! Reproducible, public synthetic head-only Lead pair. No default
 //! destination: the caller must provide a new disposable output directory.
 use std::{env, fs, path::PathBuf};
-use this_3d_people::{attire::Attire, genes::Genes, glb::write_lead_transition_pair, person::Finish};
+use this_3d_people::{
+    attire::Attire, genes::Genes, glb::write_lead_transition_pair, person::Finish,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
-    let path = PathBuf::from(args.next().ok_or("provide a new disposable output directory")?);
+    let path = PathBuf::from(
+        args.next()
+            .ok_or("provide a new disposable output directory")?,
+    );
     if args.next().is_some() || path.exists() {
         return Err("output directory must be new; no existing data overwritten".into());
     }
@@ -34,6 +39,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "rendererQualified":false,
         "note":"Record exact checkout and SHA-256 files independently in artifact harness."
     });
-    fs::write(path.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    fs::write(
+        path.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
     Ok(())
 }
