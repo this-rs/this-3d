@@ -99,8 +99,11 @@ mod tests {
         assert_eq!(i.len(), 64);
         assert_eq!(f.len(), 64);
         let id = i
-            .chunks_exact(4)
-            .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes)
             .collect::<Vec<_>>();
         assert_eq!(&id[..8], &[1, 19, 8, 2, 7, 0x78abcdef, 0x123456, 0]);
         assert_eq!(&id[8..16], &[0, 19, 8, 2, 7, 0x78abcdef, 0x123456, 0]);

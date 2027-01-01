@@ -351,7 +351,7 @@ fn full_people_opt_in_same_person() {
         .collect::<BTreeMap<_, _>>();
     assert_eq!(count, expected.len());
     let mut observed = BTreeSet::new();
-    for (id, field) in ids.chunks_exact(32).zip(fields.chunks_exact(32)) {
+    for (id, field) in ids.as_chunks::<32>().0.iter().zip(fields.as_chunks::<32>().0.iter()) {
         let at = |j: usize| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
         let ft = |j: usize| f32::from_le_bytes(field[4 * j..4 * j + 4].try_into().unwrap());
         let k = ((at(6) as u64) << 32 | at(5) as u64, at(0), at(7));
