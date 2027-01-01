@@ -139,10 +139,17 @@ impl Patch {
             }
             lo
         };
-        let absorbed = (inventory.absorbed + requested).min(self.capacity);
-        let transferred = absorbed - inventory.absorbed;
-        // An update smaller than the representable inventory may round up.
-        // Do not debit more than the reservoir contains.
+        let mut absorbed = (inventory.absorbed + requested).min(self.capacity);
+        let mut transferred = absorbed - inventory.absorbed;
+        if transferred > inventory.available {
+            // requested <= available, so only an upward-rounded credit can
+            // overdraw the supply. Its predecessor is at or below the exact
+            // sum and at least the old balance. Recompute the same debit from
+            // that credit, leaving any unrepresentable residue in the supply.
+            absorbed = absorbed.next_down();
+            transferred = absorbed - inventory.absorbed;
+        }
+        // Never credit the patch if the reservoir cannot record the debit.
         let available = inventory.available - transferred;
         if transferred > inventory.available
             || (transferred > 0. && available == inventory.available)

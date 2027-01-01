@@ -156,3 +156,58 @@ fn observer_only_sees_committed_transfers_and_cannot_change_advancement() {
         assert_eq!(observer_result, Err("unavailable sink"));
     }
 }
+
+#[test]
+fn prewetted_finite_reserves_do_not_disappear_on_rounding() {
+    // SI values for the two supply-limited coupons in the paired reserve run.
+    // The full reserve satisfies the implicit inequality with room to spare.
+    let mut observed_nl = Vec::new();
+    for (area, thickness, phi, k, suction, viscosity, dt, start, supply) in [
+        (
+            25e-6, 2700e-6, 0.4, 720e-15, 1200., 2700e-6, 0.072, 3000e-12, 525e-12,
+        ),
+        (
+            18e-6, 2950e-6, 0.25, 975e-15, 1700., 1920e-6, 0.130, 3600e-12, 300e-12,
+        ),
+    ] {
+        let p = Patch::new(area, thickness, phi, k, suction, viscosity).unwrap();
+        assert!(start + supply < p.capacity());
+        assert!(supply * (start + supply) < area * area * phi * k * suction * dt / viscosity);
+        assert!((start + supply) - start > supply);
+        let mut state = Inventory::new(supply, start).unwrap();
+        let (step, t) = p.advance_observed(&mut state, dt, |t| t).unwrap();
+        assert_eq!(t.after, state);
+        assert_eq!(step.transferred, state.absorbed() - start);
+        assert!(step.transferred <= supply);
+        assert_eq!(state.available(), supply - step.transferred);
+        assert_eq!(step.wet_depth, state.absorbed() / (area * phi));
+        observed_nl.push((step.transferred * 1e12).round() as u32);
+    }
+    assert_eq!(observed_nl, [525, 300]);
+}
+
+#[test]
+fn supply_limited_steps_keep_sub_ulp_residue_in_the_reservoir() {
+    // At powers of two the upward spacing is known exactly. Supplies in
+    // quarter-spacing units exercise both tie directions and sub-ULP steps.
+    let p = Patch::new(1., 1., 1., 0.01, 1., 0.001).unwrap();
+    for exponent in [-1, -8, -24, -48, -96] {
+        let start = 2_f64.powi(exponent);
+        let spacing = start * f64::EPSILON;
+        for quarters in 1..=128 {
+            let supply = f64::from(quarters) * (spacing / 4.);
+            let mut state = Inventory::new(supply, start).unwrap();
+            let step = p.advance(&mut state, 1.).unwrap();
+            let debit = f64::from(quarters / 4) * spacing;
+            let residue = f64::from(quarters % 4) * (spacing / 4.);
+            assert_eq!(step.transferred, debit);
+            assert_eq!(state.absorbed(), start + debit);
+            assert_eq!(state.available(), residue);
+            assert_eq!(step.transferred + state.available(), supply);
+            assert_eq!(step.wet_depth, state.absorbed());
+            let after = state;
+            assert_eq!(p.advance(&mut state, 1.).unwrap().transferred, 0.);
+            assert_eq!(state, after);
+        }
+    }
+}

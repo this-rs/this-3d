@@ -42,6 +42,33 @@ no publication on bad input, tiny-debit protection and exact resumed replay.
 
     cargo test --locked --test porous_imbibition -- --nocapture
 
+## Finite supply at a rounding boundary
+
+A prewetted patch can still have ample pore space when the supply runs out.
+For initial pore volume B and remaining supply S, check that B + S fits and
+that S(B + S) ≤ A² phi k pc dt / mu. Both regression coupons satisfy these
+inequalities. At the instrument's nL resolution the expected transfers are
+therefore the entire supplies.
+
+| B (nL) | S (nL) | Transfer at 5277b59 (nL) | Corrected (nL) |
+| ---: | ---: | ---: | ---: |
+| 3000 | 525 | 0 | 525 |
+| 3600 | 300 | 0 | 300 |
+
+Adding the request to B can round up. Recomputing the debit as the difference
+of the new and old pore balances then exceeds S in these cases. The former
+overdraft guard rejected the whole step. Since the request is bounded by S,
+the predecessor of that rounded sum is no greater than the exact sum. It is
+at least B because B is representable. The kernel uses this predecessor only
+on overdraft and recomputes the debit from the corrected credit. The guards
+against overdraft and an unrepresentable change in the supply still apply.
+
+This keeps tiny residuals in the supply, approximately 3.10 × 10⁻²⁵ and
+6.20 × 10⁻²⁵ m³ here. A second step can legitimately leave those untouched.
+The regression also uses 640 exactly representable inputs at quarter-spacing
+intervals on five scales and checks both balances and the following step.
+This tests floating-point accounting within the existing horizontal model.
+
 ## Composition target
 
 Use separate ports for water at the liquid surface, water leaving through an
