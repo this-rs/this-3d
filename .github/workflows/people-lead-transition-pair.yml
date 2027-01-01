@@ -1,0 +1,55 @@
+name: Public People Lead transition pair
+on:
+  pull_request:
+    paths:
+      - 'crates/people/**'
+      - '.github/workflows/people-lead-transition-pair.yml'
+permissions:
+  contents: read
+jobs:
+  public-lead-pair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - name: Verify the exact pull request head
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
+      - name: Exercise the actual paired native producer
+        run: cargo test --locked --release -p this-3d-people --lib lead_transition_tests -- --nocapture
+      - name: Produce only the public synthetic head pair
+        run: |
+          set -eu
+          test ! -e "$RUNNER_TEMP/pair"
+          cargo run --locked --release -p this-3d-people --example render_transition_pair -- "$RUNNER_TEMP/pair"
+          git rev-parse HEAD > "$RUNNER_TEMP/pair/checkout.txt"
+          git rev-parse HEAD^{tree} > "$RUNNER_TEMP/pair/tree.txt"
+          cd "$RUNNER_TEMP/pair"
+          sha256sum source.glb conforming.glb receipt.json checkout.txt tree.txt > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Preserve the candidate native GLB pair and exact provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-people-lead-transition-pair
+          path: |
+            ${{ runner.temp }}/pair/source.glb
+            ${{ runner.temp }}/pair/conforming.glb
+            ${{ runner.temp }}/pair/receipt.json
+            ${{ runner.temp }}/pair/checkout.txt
+            ${{ runner.temp }}/pair/tree.txt
+            ${{ runner.temp }}/pair/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - name: Strict native lint
+        run: cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
+      - name: Rust formatting gate
+        run: cargo fmt -p this-3d-people -- --check

@@ -33,6 +33,10 @@ required-features = ["make"]
 name = "pack_flesh"
 required-features = ["make"]
 
+[[example]]
+name = "render_transition_pair"
+required-features = ["make"]
+
 [[test]]
 name = "person"
 required-features = ["make"]
