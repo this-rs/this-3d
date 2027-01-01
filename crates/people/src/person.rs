@@ -139,6 +139,34 @@ pub struct Person {
     pub became: Vec<[Vec<Vec3>; 2]>,
 }
 
+/// Opt-in read-only owner of the source-root sidecar. Discarding the sidecar
+/// restores the old standalone Person; no mutable access can detach its ranks.
+#[derive(Clone)]
+pub struct PersonWithRootAnchors {
+    person: Person,
+    sidecar: RootSidecarV2,
+}
+#[derive(Clone)]
+struct RootSidecarV2 {
+    roots: [Vec<crate::hair_anchor::RootAnchor>; 2],
+    admission: Option<[locks::AdmissionReceipt; 2]>,
+}
+impl PersonWithRootAnchors {
+    pub fn person(&self) -> &Person { &self.person }
+    pub fn into_person(self) -> Person { self.person }
+    pub fn root_anchors(&self) -> &[Vec<crate::hair_anchor::RootAnchor>; 2] { &self.sidecar.roots }
+    pub fn hair_admission(&self) -> Option<&[locks::AdmissionReceipt; 2]> { self.sidecar.admission.as_ref() }
+    /// A detached snapshot of one part for inspection; never modifies the owner.
+    pub fn source_guides(&self, part: usize) -> Option<Vec<locks::AnchoredLong>> {
+        let guides = self.person.locks.get(part)?;
+        let roots = self.sidecar.roots.get(part)?;
+        if guides.len() != roots.len() { return None; }
+        Some(guides.iter().zip(roots).map(|(long, anchor)| locks::AnchoredLong {
+            long: long.clone(), anchor: *anchor, admission_applied: self.sidecar.admission.is_some(),
+        }).collect())
+    }
+}
+
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
 /// its lids and its nostrils are cut finer still, to be seen from a hand away (the file then doubles: they are what moves the most).
 #[derive(Debug, Clone, Copy)]
@@ -291,7 +319,17 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> {
 
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
 pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
-    make_internal(g, wears, finish, false).0
+    make_internal(g, wears, finish, false, false).0.into_person()
+}
+
+/// Opt-in provenance without changing the legacy guide population.
+pub fn make_with_root_anchors(g: &Genes, wears: &Attire, finish: Finish) -> PersonWithRootAnchors {
+    make_internal(g, wears, finish, false, false).0
+}
+
+/// Opt-in continuous anatomical root admission; source geometry only.
+pub fn make_with_root_admission(g: &Genes, wears: &Attire, finish: Finish) -> PersonWithRootAnchors {
+    make_internal(g, wears, finish, false, true).0
 }
 
 /// Produce the original Person and an independent conforming render candidate.
@@ -305,7 +343,22 @@ pub fn make_with_render_topology(
     Person,
     Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
 ) {
-    let (p, render) = make_internal(g, wears, finish, true);
+    let (p, render) = make_internal(g, wears, finish, true, false);
+    (p.into_person(), render.expect("render topology requested"))
+}
+
+/// Combined native source owner, used only by the explicit paired exporter.
+/// Both optional products come from the same generation, not a second Person.
+pub(crate) fn make_with_root_anchors_and_render_topology(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+    admit: bool,
+) -> (
+    PersonWithRootAnchors,
+    Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
+) {
+    let (p, render) = make_internal(g, wears, finish, true, admit);
     (p, render.expect("render topology requested"))
 }
 
@@ -314,8 +367,9 @@ fn make_internal(
     wears: &Attire,
     finish: Finish,
     conform: bool,
+    admit: bool,
 ) -> (
-    Person,
+    PersonWithRootAnchors,
     Option<Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>>,
 ) {
     let m = Model::shipped();
@@ -705,7 +759,7 @@ fn make_internal(
     let mut dice = Dice(g.seed ^ 0x1A5);
     let points = std::cell::RefCell::new(Vec::new());
     let skin =
-        |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
+        |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<locks::AnchoredLong>) {
             let (mut mesh, who, _) = mesh(&[part]);
             points.borrow_mut().push(who.clone());
             // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
@@ -824,7 +878,7 @@ fn make_internal(
                 strands.swap(i, j.min(i));
             }
             let mut long = if g.hair.top >= hair::LONG {
-                locks::grow(g, &ground, &is_skin, part as u64)
+                locks::grow_anchored(g, &ground, &is_skin, part as u64)
             } else {
                 Vec::new()
             };
@@ -832,7 +886,7 @@ fn make_internal(
                 let mut d = Dice(9);
                 long.retain(|_| d.one() < finish.hair);
                 for l in &mut long {
-                    l.wide *= finish.hair.powf(-0.5);
+                    l.long.wide *= finish.hair.powf(-0.5);
                 }
             }
             (
@@ -844,7 +898,10 @@ fn make_internal(
         skin(Part::Face, finish.side, &mut dice),
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
-    let (mut skins, locks) = ([face, head], [over_face, over_head]);
+    let (mut skins, mut anchored) = ([face, head], [over_face, over_head]);
+    let hair_admission = admit.then(|| anchored.each_mut().map(locks::admit_long));
+    let roots = anchored.each_ref().map(|part| part.iter().map(|l| l.anchor).collect());
+    let locks = anchored.map(|part| part.into_iter().map(locks::AnchoredLong::into_long).collect());
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -1306,7 +1363,16 @@ fn make_internal(
     };
     let render =
         conform.then(|| crate::render_topology::RenderTopology::from_person(&person, s, &points));
-    (person, render)
+    (
+        PersonWithRootAnchors {
+            person,
+            sidecar: RootSidecarV2 {
+                roots,
+                admission: hair_admission,
+            },
+        },
+        render,
+    )
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
