@@ -71,6 +71,26 @@ The batch emits 144 independent responses in ascending coupon order,
 probes 0 through 5 within each coupon. The runtime CI job checks its
 length and compares the last line to the same probe bought separately.
 
+## Fresh cohort
+
+The [next 24 coupons](fresh.json) use six additional synthetic material
+families. The [frozen protocol and generation procedure](FRESH.md) are
+available at `6fac1f1`, before evaluation. Each family has two dry
+coupons and two prewetted coupons. The cuts, analytical control and
+discrete physical law are shared across cohorts.
+
+Use the same zero-based addressing with `--fresh`. The two commands below
+request one measurement and the full 144-record audit respectively.
+
+```sh
+cargo run --locked -p this-3d-monitor --example capacity -- --fresh 10 2
+cargo run --locked -p this-3d-monitor --example capacity -- --fresh > fresh.jsonl
+```
+
+Each frame uses object and stream `3d/fresh-{index}-{probe}`. The batch
+orders addresses exactly as `--holdout` does. Keep the audit file and
+the raw input parameters outside the host's probe selection process.
+
 ## Reproduce the producer checks
 
 ```sh
@@ -79,7 +99,7 @@ cargo clippy --locked -p this-3d-monitor --all-targets -- -D warnings
 cargo test --locked -p this-3d-monitor --all-targets
 ```
 
-The example tests explicitly exercise both grids outside the adaptive
+The example tests explicitly exercise all three grids outside the adaptive
 study. Each call produces its own independent reference. After all six
 calls per coupon they also compare the binary readings to the independently
 acquired excess-supply reading and check for collisions in stream identity.

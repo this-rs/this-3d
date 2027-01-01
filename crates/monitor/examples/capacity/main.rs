@@ -1,5 +1,5 @@
 //! Independently initialized capillary challenges, each with a detached reference.
-//! See PROTOCOL.md and HOLDOUT.md for the frozen splits and reference limits.
+//! See PROTOCOL.md, HOLDOUT.md and FRESH.md for the frozen inputs and limits.
 use serde::Deserialize;
 use serde_json::{Value, json};
 use this_3d_monitor::{Input, Readings, Stamp};
@@ -19,6 +19,10 @@ fn cases() -> Result<[Case; 18], String> {
 
 fn holdout() -> Result<[Case; 24], String> {
     serde_json::from_str(include_str!("holdout.json")).map_err(|e| e.to_string())
+}
+
+fn fresh() -> Result<[Case; 24], String> {
+    serde_json::from_str(include_str!("fresh.json")).map_err(|e| e.to_string())
 }
 
 impl Case {
@@ -118,7 +122,7 @@ fn run(bank: &[Case], namespace: &str, index: usize, probe: usize) -> Result<Val
 }
 
 fn main() -> Result<(), String> {
-    const USAGE: &str = "usage: capacity <index 0..17> <probe 0..5> | capacity --holdout [<index 0..23> <probe 0..5>]";
+    const USAGE: &str = "usage: capacity <index 0..17> <probe 0..5> | capacity (--holdout | --fresh) [<index 0..23> <probe 0..5>]";
     let args: Vec<_> = std::env::args().skip(1).collect();
     let address = |bank: &[Case], namespace: &str, index: &str, probe: &str| {
         run(
@@ -128,16 +132,21 @@ fn main() -> Result<(), String> {
             probe.parse().map_err(|_| USAGE)?,
         )
     };
-    match args.as_slice() {
-        [index, probe] => println!("{}", address(&cases()?, "run", index, probe)?),
-        [flag, index, probe] if flag == "--holdout" => {
-            println!("{}", address(&holdout()?, "holdout", index, probe)?);
+    let (bank, namespace, tail) = match args.as_slice() {
+        [flag, rest @ ..] if flag == "--holdout" => (holdout()?, "holdout", rest),
+        [flag, rest @ ..] if flag == "--fresh" => (fresh()?, "fresh", rest),
+        [index, probe] => {
+            println!("{}", address(&cases()?, "run", index, probe)?);
+            return Ok(());
         }
-        [flag] if flag == "--holdout" => {
-            let bank = holdout()?;
+        _ => return Err(USAGE.into()),
+    };
+    match tail {
+        [index, probe] => println!("{}", address(&bank, namespace, index, probe)?),
+        [] => {
             for index in 0..bank.len() {
                 for probe in 0..6 {
-                    println!("{}", run(&bank, "holdout", index, probe)?);
+                    println!("{}", run(&bank, namespace, index, probe)?);
                 }
             }
         }
@@ -186,6 +195,27 @@ mod tests {
             ])
         );
         check_grid(&bank, "holdout");
+    }
+
+    #[test]
+    fn fresh_panel_is_disjoint_and_checks_every_address() {
+        let bank = fresh().unwrap();
+        let mut stimuli = BTreeSet::new();
+        let mut families = BTreeSet::new();
+        for case in cases().unwrap().into_iter().chain(holdout().unwrap()) {
+            stimuli.insert(serde_json::to_string(&case.coupon).unwrap());
+            families.insert(case.family);
+        }
+        let mut conditions = BTreeMap::new();
+        for case in &bank {
+            assert!(stimuli.insert(serde_json::to_string(&case.coupon).unwrap()));
+            assert!(!families.contains(&case.family));
+            let counts = conditions.entry(&case.family).or_insert([0; 2]);
+            counts[usize::from(case.coupon.absorbed_nl > 0)] += 1;
+        }
+        assert_eq!(conditions.len(), 6);
+        assert!(conditions.values().all(|n| *n == [2, 2]));
+        check_grid(&bank, "fresh");
     }
 
     fn check_grid(bank: &[Case], namespace: &str) {
