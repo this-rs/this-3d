@@ -864,6 +864,81 @@ fn a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two() {
     let long = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
     let doc: serde_json::Value = serde_json::from_slice(&file[20..20 + long]).unwrap();
     let bin = &file[28 + long..];
+    // This existing public generated adult wears a sewn top and trousers.
+    // The exported optional native cloth record must match the final render
+    // vertex ranks, UVs and bind geometry without making a second person.
+    let body = p.body.as_ref().unwrap();
+    let node = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["name"] == "body")
+        .unwrap();
+    let mesh = &doc["meshes"][node["mesh"].as_u64().unwrap() as usize];
+    let read_f32 = |accessor: &serde_json::Value| {
+        let a = &doc["accessors"][accessor.as_u64().unwrap() as usize];
+        assert_eq!(a["componentType"], 5126);
+        let v = &doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+        let from = v["byteOffset"].as_u64().unwrap() as usize;
+        let size = v["byteLength"].as_u64().unwrap() as usize;
+        bin[from..from + size]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| f32::from_le_bytes(*p))
+            .collect::<Vec<_>>()
+    };
+    let mut retained = 0;
+    for (i, w) in body.worn.iter().enumerate() {
+        let primitive = &mesh["primitives"][i + 1];
+        let Some(native) = &w.native_cloth else {
+            continue;
+        };
+        let ref_ = &primitive["extras"]["this"]["cloth"];
+        assert_eq!(ref_["status"], "retained");
+        assert_eq!(ref_["schema"], "THISCLT1");
+        let v = &doc["bufferViews"][ref_["bufferView"].as_u64().unwrap() as usize];
+        let from = v["byteOffset"].as_u64().unwrap() as usize;
+        let size = v["byteLength"].as_u64().unwrap() as usize;
+        let saved = this_3d_people::cloth_state::Record::read(&bin[from..from + size]).unwrap();
+        assert_eq!(saved.cloth.flat, native.cloth.flat);
+        assert_eq!(saved.cloth.triangles, native.cloth.triangles);
+        assert_eq!(saved.stuff, native.stuff);
+        assert_eq!(saved.history, native.history);
+        assert_eq!(saved.pins, native.pins);
+        assert_eq!(saved.render, native.render);
+        let bind = saved.bind.as_ref().unwrap();
+        assert_eq!(bind.cloth_to_export_translation, Vec3::Y * body.lift);
+        let positions = read_f32(&primitive["attributes"]["POSITION"]);
+        let normals = read_f32(&primitive["attributes"]["NORMAL"]);
+        let uv = read_f32(&primitive["attributes"]["TEXCOORD_0"]);
+        assert_eq!(
+            positions,
+            bind.positions
+                .iter()
+                .flat_map(|p| p.to_array())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            normals,
+            bind.normals
+                .iter()
+                .flat_map(|p| p.to_array())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            uv,
+            saved
+                .render
+                .iter()
+                .flat_map(|r| r.uv.to_array())
+                .collect::<Vec<_>>()
+        );
+        assert!(saved.render.iter().any(|r| r.row > 0));
+        retained += 1;
+    }
+    assert!(retained >= 2, "native sewn top and trousers retained");
+
     // (Numbers as they are written: floats, or whole ones of one, two or four bytes.)
     let read = |i: &serde_json::Value| -> (Vec<f32>, u64) {
         let a = &doc["accessors"][i.as_u64().unwrap() as usize];

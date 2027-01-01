@@ -289,6 +289,15 @@ struct Hinge {
     kept: f32,
 }
 
+/// Non-derived state of a running drape. Rest metric, seam constraints,
+/// thickness, and material are in its Cloth and Stuff. Hinge identities
+/// guard against resuming memory on a changed topology or solver revision.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct History {
+    pub speed: Vec<Vec3>,
+    pub hinges: Vec<([u32; 4], f32)>,
+}
+
 /// The cloth in motion.
 pub struct Drape {
     pub cloth: Cloth,
@@ -404,6 +413,74 @@ impl Drape {
             cloth,
             stuff,
         }
+    }
+
+    /// The non-derived state after this step, in the deterministic native hinge order.
+    pub fn history(&self) -> History {
+        History {
+            speed: self.speed.clone(),
+            hinges: self.hinges.iter().map(|h| (h.who, h.kept)).collect(),
+        }
+    }
+
+    /// Resume the same cloth, rather than deriving rest lengths from a rendered mesh.
+    /// A changed topology or missing/lost hinge state is a refusal.
+    pub fn resume(cloth: Cloth, stuff: Stuff, history: History) -> Result<Self, &'static str> {
+        let n = cloth.places.len();
+        let rank = |i: u32| (i as usize) < n;
+        let scalar = |x: f32| x.is_finite() && x >= 0.0;
+        if n == 0
+            || n > 1_000_000
+            || cloth.triangles.len() > 2_000_000
+            || cloth.triangles.len() != cloth.flat.len()
+            || !cloth.places.iter().all(|p| p.is_finite())
+            || !cloth.triangles.iter().all(|t| t.iter().copied().all(rank))
+            || !cloth.flat.iter().flatten().all(|p| p.is_finite())
+            || !cloth.stiff.iter().copied().all(scalar)
+            || !cloth.drawn.iter().all(|(a, b)| rank(*a) && rank(*b))
+            || !cloth
+                .tethers
+                .iter()
+                .all(|(a, b, l)| rank(*a) && rank(*b) && scalar(*l))
+            || !cloth.levels.iter().all(|(i, way, far, give)| {
+                rank(*i) && way.is_finite() && far.is_finite() && scalar(*give)
+            })
+            || !cloth
+                .holds
+                .iter()
+                .all(|(i, p, give)| rank(*i) && p.is_finite() && scalar(*give))
+            || ![
+                stuff.weight,
+                stuff.threads,
+                stuff.bias,
+                stuff.fold,
+                stuff.thick,
+            ]
+            .into_iter()
+            .all(scalar)
+            || stuff.weight <= 0.0
+            || stuff.fold <= 0.0
+            || !(0.0..=1.0).contains(&stuff.grip)
+            || !(0.0..=1.0).contains(&stuff.keeps)
+            || history.speed.len() != n
+            || !history.speed.iter().all(|v| v.is_finite())
+        {
+            return Err("invalid cloth state");
+        }
+        let mut d = Self::new(cloth, stuff);
+        if d.hinges.len() != history.hinges.len()
+            || d.hinges
+                .iter()
+                .zip(&history.hinges)
+                .any(|(a, (who, kept))| a.who != *who || !kept.is_finite())
+        {
+            return Err("incompatible hinge memory");
+        }
+        d.speed = history.speed;
+        for (h, (_, kept)) in d.hinges.iter_mut().zip(history.hinges) {
+            h.kept = kept;
+        }
+        Ok(d)
     }
 
     /// A sixtieth of a second later, `frames` times: `weight`, how much of its weight it has, `still`, how much of its speed it loses in each.

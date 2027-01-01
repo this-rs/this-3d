@@ -757,6 +757,24 @@ fn write_impl(
             if !stage {
                 let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
                 f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
+                if k > 0
+                    && let Some(cloth) = &b.worn[k - 1].native_cloth
+                {
+                    let state = if cloth.render.len() != m.places.len()
+                        || m.uv.len() != cloth.render.len()
+                        || cloth.render.iter().zip(&m.uv).any(|(r, u)| r.uv != *u)
+                    {
+                        json!({"status":"refused","reason":"native cloth embedding rank mismatch"})
+                    } else {
+                        match cloth.write_bound(&m.places, &m.normals, Vec3::Y * b.lift) {
+                            Ok(bytes) => {
+                                json!({"status":"retained","schema":"THISCLT1","bufferView":f.put(bytes),"renderVertices":cloth.render.len()})
+                            }
+                            Err(reason) => json!({"status":"refused","reason":reason}),
+                        }
+                    };
+                    v["extras"]["this"]["cloth"] = state;
+                }
             }
             primitives.push(v);
         }
