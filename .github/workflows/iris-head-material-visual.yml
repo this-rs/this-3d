@@ -1,0 +1,52 @@
+name: Shared People head material visual inputs
+on:
+  push:
+    branches: [witness/iris-head-material-visual]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native same-generation material pair and exact evidence
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = 9cd66821ef077fe44983f362ceda2dde615add54
+          test "$(git rev-parse HEAD^1^{tree})" = 9a5e15852c88ed2740a366dc2dce8e0e21d9a09d
+          results="$RUNNER_TEMP/head-material-visual"
+          test ! -e "$results"
+          export THIS_HEAD_MATERIAL_VISUAL_OUTPUT="$results"
+          cargo test --locked --release -p this-3d-people --test shared_head_material -- --nocapture --test-threads=1 |& tee "$RUNNER_TEMP/head-material-test.txt"
+          grep -E '^test result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/head-material-test.txt"
+          grep -F 'native material visual inputs written after qualification' "$RUNNER_TEMP/head-material-test.txt"
+          test -s "$results/baseline.glb"
+          test -s "$results/candidate.glb"
+          test -s "$results/receipt.json"
+          test "$(find "$results" -maxdepth 1 -type f | wc -l)" -eq 3
+          cp "$RUNNER_TEMP/head-material-test.txt" "$results/test.txt"
+          {
+            git rev-parse HEAD HEAD^{tree} HEAD^1
+            rustc -Vv
+            sha256sum Cargo.lock crates/people/tests/shared_head_material.rs
+          } > "$results/source.txt"
+          (
+            cd "$results"
+            sha256sum baseline.glb candidate.glb receipt.json test.txt source.txt > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared-head-material-visual-inputs
+          path: ${{ runner.temp }}/head-material-visual
+          if-no-files-found: error
+          retention-days: 7

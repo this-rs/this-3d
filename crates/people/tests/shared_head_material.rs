@@ -87,6 +87,40 @@ fn actual_material_pair_keeps_every_nonimage_payload_and_reference() {
     assert!(changed_images > 0);
     // Includes all meshes, skin/morph references, material/texture IDs,
     // hair extras and every accessor (including sparse accessors).
+    let nonimage_views = av.len() - images.len();
     assert_eq!(strip_offsets(ad, &images), strip_offsets(bd, &images));
     println!("native GLB pair: {changed_images} changed image payloads; every nonimage view and reference unchanged");
+
+    // Optional artifact only AFTER all original assertions succeeded. No second
+    // producer, new draw or texture/raster transformation.
+    if let Some(output) = std::env::var_os("THIS_HEAD_MATERIAL_VISUAL_OUTPUT") {
+        let path = std::path::PathBuf::from(output);
+        std::fs::create_dir(&path).expect("new disposable output directory");
+        std::fs::write(path.join("baseline.glb"), &aa).unwrap();
+        std::fs::write(path.join("candidate.glb"), &bb).unwrap();
+        let receipt = serde_json::json!({
+            "producer": "this_3d_people::person::make_with_shared_head_material_pair",
+            "identity": "one public synthetic Person, not private Iris V55 or a real person",
+            "seed": 31,
+            "sex": -1.0,
+            "age": 26.0,
+            "melanin": 0.4,
+            "finish": {"side": 256, "rounds": 0, "hair": 0.03, "close": false, "body": false},
+            "form": "Lead",
+            "baselineBytes": aa.len(),
+            "candidateBytes": bb.len(),
+            "changedImagePayloads": changed_images,
+            "identicalNonimageViews": nonimage_views,
+            "defaultRouteByteEquality": true,
+            "nonimageReferencesUnchanged": true,
+            "rendererQualified": false,
+            "perceivedSeamQualified": false,
+            "physicalAttachmentQualified": false
+        });
+        std::fs::write(
+            path.join("receipt.json"),
+            serde_json::to_vec_pretty(&receipt).unwrap(),
+        ).unwrap();
+        println!("native material visual inputs written after qualification");
+    }
 }
