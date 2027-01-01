@@ -1,7 +1,8 @@
 //! Constant-density incompressible flow on a uniform staggered 3D MAC grid.
 //!
-//! [`Grid::step`] advances face momenta using shared first-order upwind fluxes
-//! (conservative but numerically diffusive), explicit centred viscous diffusion,
+//! [`Grid::step`] advances face momenta using shared MUSCL-minmod fluxes
+//! (second-order TVD reconstruction, donor fallback near walls), explicit
+//! centred viscous diffusion,
 //! a uniform body acceleration and a pressure projection. Time integration and
 //! splitting are first order. This is not a turbulence or free-surface model.
 //! A separate [passive fraction transport](Grid::advect_fraction) reads prescribed

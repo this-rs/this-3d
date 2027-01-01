@@ -710,6 +710,21 @@ fn blink_contact(m: &mut Mesh, names: &[String], centre: Vec3, name: &str) -> Re
 
 /// The same person, of few triangles.
 pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mesh), String> {
+    lighter_impl(p, form, false)
+}
+
+/// Diagnostic Lead export only: complete the original hair and material
+/// prepass on its native source support, without reducing either head skin.
+/// A paired exporter can then consume a separate conforming render mesh.
+pub(crate) fn lighter_full_head(p: &Person) -> Result<(Person, Mesh), String> {
+    lighter_impl(p, crate::glb::Form::Lead, true)
+}
+
+fn lighter_impl(
+    p: &Person,
+    form: crate::glb::Form,
+    full_head: bool,
+) -> Result<(Person, Mesh), String> {
     let small = form == crate::glb::Form::Scene;
     let aims = if small { SCENE } else { LEAD };
     let mut p = p.clone();
@@ -749,12 +764,14 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mes
     if small {
         scene_material_budget(&mut p);
     }
-    less(&mut p.skins[0].0, &names, aims.face);
-    if small {
-        blink_contact(&mut p.skins[0].0, &names, p.eyes[0].0, "eyeBlink_L")?;
-        blink_contact(&mut p.skins[0].0, &names, p.eyes[1].0, "eyeBlink_R")?;
+    if !full_head {
+        less(&mut p.skins[0].0, &names, aims.face);
+        if small {
+            blink_contact(&mut p.skins[0].0, &names, p.eyes[0].0, "eyeBlink_L")?;
+            blink_contact(&mut p.skins[0].0, &names, p.eyes[1].0, "eyeBlink_R")?;
+        }
+        less(&mut p.skins[1].0, &names, aims.scalp);
     }
-    less(&mut p.skins[1].0, &names, aims.scalp);
     less(&mut p.mouth, &names, aims.mouth);
     for (centre, b) in &mut p.eyes {
         *b = eye(*centre, b);

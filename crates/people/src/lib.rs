@@ -75,6 +75,8 @@ pub mod rays;
 #[cfg(feature = "make")]
 pub mod relief;
 #[cfg(feature = "make")]
+pub mod render_topology;
+#[cfg(feature = "make")]
 pub mod sheet;
 #[cfg(feature = "make")]
 pub mod shoe;
@@ -94,5 +96,7 @@ pub mod tailor;
 pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
+#[cfg(feature = "make")]
+pub mod wear;
 #[cfg(feature = "make")]
 pub mod zones;
