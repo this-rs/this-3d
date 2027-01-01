@@ -24,6 +24,7 @@ pub mod noise;
 pub mod opening;
 pub mod parcel_plan;
 pub mod shapes;
+pub mod topology;
 
 /// Applies `f` to each of these, on all the cores there are; the results keep their order.
 pub fn everywhere<T: Sync, R: Send>(all: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {

@@ -693,15 +693,7 @@ impl Site<'_> {
 
     /// Does daylight fall through the vault of this room? Always on a dais, often in a large room, seldom elsewhere.
     fn oculus(&self, i: usize) -> bool {
-        let s = &self.b.rooms[i];
-        let chance = unit(hash(i as i32, 11, self.b.seed));
-        !s.crossing()
-            && match s.middle {
-                Middle::Dais => true,
-                Middle::Pedestal => false,
-                _ if s.bays[0].min(s.bays[1]) > 1 => chance < 0.55 || s.bays[0].max(s.bays[1]) > 3,
-                _ => chance < 0.12,
-            }
+        self.b.has_oculus(i)
     }
     /// Where the chandeliers of a large room hang: every other bay, never under the oculus.
     fn chandeliers(&self, i: usize) -> Vec<Vec3> {
