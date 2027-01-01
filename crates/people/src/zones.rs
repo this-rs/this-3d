@@ -217,6 +217,20 @@ fn read(line: &[(f32, f32)], x: f32) -> f32 {
 
 /// Where hair grows on the head: above a line that comes down before the ears, goes over them and dips to the nape; the brow and the crown lose it first.
 pub fn scalp(c: Vec3, gone: f32) -> f32 {
+    scalp_mask(c, gone, false)
+}
+
+/// Continuous root admission only. Existing skin and short-hair sampling keep
+/// their original field; root provenance records this version explicitly.
+pub fn root_scalp(part: Part, p: Vec2, c: Vec3, gone: f32) -> f32 {
+    let ear = crate::ear::leaf(
+        c * 0.01,
+        (part == Part::Face).then(|| Vec2::new(p.x.min(SIDE - p.x), p.y)),
+    );
+    (scalp_mask(c, gone, true) * (1.0 - ear)).clamp(0.0, 1.0)
+}
+
+fn scalp_mask(c: Vec3, gone: f32, continuous: bool) -> f32 {
     let a = around(c).to_degrees();
     const LINE: [(f32, f32); 11] = [
         (0.0, 9.55),
@@ -240,7 +254,11 @@ pub fn scalp(c: Vec3, gone: f32) -> f32 {
     let on = c.y - read(&LINE, a) - back + ragged;
     let front =
         0.22 * lisse(-0.75, -0.15, on) * lisse(80.0, 60.0, a) + 0.78 * lisse(-0.30, 0.95, on);
-    let front = if a > 80.0 {
+    let front = if continuous {
+        // Blend over existing neighbouring angular landmarks (74°, 88°).
+        let blend = lisse(74.0, 88.0, a);
+        front * (1.0 - blend) + lisse(-0.35, 0.75, on) * blend
+    } else if a > 80.0 {
         lisse(-0.35, 0.75, on)
     } else {
         front

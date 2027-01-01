@@ -731,7 +731,11 @@ fn lighter_impl(
     let names = p.names.clone();
     // (The hair first, while each still knows the triangle it grows on.)
     let lashes = lashes(&p, small);
-    let sets = if small { Sets::new() } else { standing(&p) };
+    let sets = if small {
+        Sets::new()
+    } else {
+        standing(&p, None)
+    };
     let shade = (!sets.is_empty()).then(|| (thickness(&sets), skull(&p)));
     for (k, (mesh, maps, strands)) in p.skins.iter_mut().enumerate() {
         // (Brows that are there hair by hair leave but their shade on the skin.)
@@ -941,6 +945,7 @@ pub(crate) struct Hairs {
     pub low: Vec3,
     pub size: f32,
     pub stands_for: f32,
+    pub root_anchors: Option<Vec<crate::hair_anchor::RootAnchor>>,
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(18_000, 20), (24_000, 5)];
@@ -1000,13 +1005,19 @@ impl Thick {
 }
 
 /// Some hairs of one length: how many points each has, how many each stands for, their colour and width, and all their points.
-type Sets = Vec<(usize, f32, Vec<(Vec3, f32)>, Vec<Vec3>)>;
+type Sets = Vec<(
+    usize,
+    f32,
+    Vec<(Vec3, f32)>,
+    Vec<Vec3>,
+    Option<Vec<crate::hair_anchor::RootAnchor>>,
+)>;
 
 fn skull(p: &Person) -> Vec3 {
     (p.eyes[0].0 + p.eyes[1].0) * 0.5 + Vec3::new(0.0, 0.015, -0.07)
 }
 /// Those that stand off the skin.
-fn standing(p: &Person) -> Sets {
+fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>) -> Sets {
     let long: Vec<_> = p.locks.iter().flatten().collect();
     let short: Vec<_> = p
         .skins
@@ -1055,7 +1066,18 @@ fn standing(p: &Person) -> Sets {
             .iter()
             .map(|i| (long[*i].colour, long[*i].wide))
             .collect();
-        sets.push((points, long.len() as f32 / kept.len() as f32, of, at));
+        let anchors = roots.map(|roots| {
+            // The owner validates counts before any export transforms.
+            let source: Vec<_> = roots.iter().flatten().copied().collect();
+            kept.iter().map(|&i| source[i]).collect()
+        });
+        sets.push((
+            points,
+            long.len() as f32 / kept.len() as f32,
+            of,
+            at,
+            anchors,
+        ));
     }
     if !short.is_empty() {
         let (most, points) = HAIRS[1];
@@ -1081,7 +1103,7 @@ fn standing(p: &Person) -> Sets {
             .iter()
             .map(|i| (short[*i].colour, short[*i].wide))
             .collect();
-        sets.push((points, short.len() as f32 / kept.len() as f32, of, at));
+        sets.push((points, short.len() as f32 / kept.len() as f32, of, at, None));
     }
     sets
 }
@@ -1095,7 +1117,7 @@ fn thickness(sets: &Sets) -> Thick {
         side,
         much: vec![0.0; (side.x * side.y * side.z) as usize],
     };
-    for (points, stands, of, at) in sets {
+    for (points, stands, of, at, _) in sets {
         for ((_, wide), line) in of.iter().zip(at.chunks_exact(*points)) {
             for w in line.windows(2) {
                 let long = w[0].distance(w[1]);
@@ -1112,15 +1134,18 @@ fn thickness(sets: &Sets) -> Thick {
     thick
 }
 /// Everything that is hair and stands off the skin, one by one.
-pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
-    let sets = standing(p);
+pub(crate) fn hairs(
+    p: &Person,
+    roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>,
+) -> Vec<Hairs> {
+    let sets = standing(p, roots);
     if sets.is_empty() {
         return Vec::new();
     }
     let (thick, skull) = (thickness(&sets), skull(p));
     let (low, size) = (thick.low, thick.side.max_element() as f32 * CELL);
     sets.iter()
-        .map(|(points, stands_for, of, at)| Hairs {
+        .map(|(points, stands_for, of, at, anchors)| Hairs {
             points: *points,
             nodes: crate::rays::each(at.len(), |i| {
                 let q = at[i];
@@ -1142,6 +1167,7 @@ pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
             low,
             size,
             stands_for: *stands_for,
+            root_anchors: anchors.clone(),
         })
         .collect()
 }
