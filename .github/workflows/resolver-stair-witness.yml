@@ -22,7 +22,10 @@ jobs:
         run: |
           cp experimental/resolver-stair/Cargo.lock "$RUNNER_TEMP/lock.before"
           cargo generate-lockfile --manifest-path experimental/resolver-stair/Cargo.toml
-          diff -u "$RUNNER_TEMP/lock.before" experimental/resolver-stair/Cargo.lock || true
+          echo "GENERATED_LOCK_BASE64_BEGIN"
+          base64 -w0 experimental/resolver-stair/Cargo.lock
+          echo
+          echo "GENERATED_LOCK_BASE64_END"
           git status --short
       - name: Run native solver, shaped geometry and physical walker tests
         run: cargo test --locked --manifest-path experimental/resolver-stair/Cargo.toml -- --nocapture
