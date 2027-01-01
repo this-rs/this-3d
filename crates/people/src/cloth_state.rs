@@ -146,6 +146,17 @@ impl Record {
         self.write_bound(&b.positions, &b.normals, b.cloth_to_export_translation)
     }
 
+    /// Bind the native hem and UV ranks to the mesh actually being exported.
+    pub fn write_for_mesh(&self, m: &crate::person::Mesh, lift: Vec3) -> Result<Vec<u8>, String> {
+        if self.render.len() != m.places.len()
+            || m.uv.len() != self.render.len()
+            || self.render.iter().zip(&m.uv).any(|(r, u)| r.uv != *u)
+        {
+            return Err("native cloth embedding rank mismatch".into());
+        }
+        self.write_bound(&m.places, &m.normals, lift)
+    }
+
     pub fn write_bound(
         &self,
         positions: &[Vec3],

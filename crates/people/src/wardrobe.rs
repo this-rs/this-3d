@@ -59,6 +59,44 @@ pub fn admit(solution: &Solution<'_, Design>, path: &str) -> Result<AdmittedPers
     realization::admit(&d)
 }
 
+/// Retain the native bindings for all cloth pieces of a verified occurrence.
+/// Shoes have no textile state. A missing or ambiguous garment aborts the set.
+pub enum Textile {
+    Sewn { name: &'static str, bytes: Vec<u8> },
+    Fitted { name: &'static str, bytes: Vec<u8> },
+}
+
+pub fn textiles(person: &AdmittedPerson) -> Result<Vec<Textile>, PersonRefusal> {
+    let body = person
+        .geometry()
+        .body
+        .as_ref()
+        .ok_or_else(|| PersonRefusal::Refused("textiles require a body".into()))?;
+    retain(body).map_err(PersonRefusal::Measurement)
+}
+
+fn retain(body: &crate::attire::Dressed) -> Result<Vec<Textile>, String> {
+    let mut out = Vec::new();
+    let lift = glam::Vec3::Y * body.lift;
+    for item in &body.worn {
+        let name = item.name;
+        let close = crate::close::NAMES.contains(&name);
+        match (&item.native_cloth, &item.fitted_cloth) {
+            (None, None) if SHOE_CUTS.iter().any(|s| s.0 == name) => continue,
+            (Some(sewn), None) if !close => out.push(Textile::Sewn {
+                name,
+                bytes: sewn.write_for_mesh(&item.mesh, lift)?,
+            }),
+            (None, Some(fit)) if close && fit.piece.name() == name => out.push(Textile::Fitted {
+                name,
+                bytes: fit.write_bound(&item.mesh, &item.follows, lift)?,
+            }),
+            _ => return Err(format!("missing or inconsistent native textile for {name}")),
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +167,53 @@ mod tests {
         );
         d.wears.top.0 = none;
         assert!(leaf(Arc::new(d)).is_err());
+    }
+    #[test]
+    fn native_seams_and_fitted_ranks_survive_one_mixed_projection() {
+        let mut d=Design::read(r#"{"seed":31,"sex":"woman","age":26,"wears":{"top":"t-shirt","bottom":"leggings","shoes":"boots"},"picture":512,"strands":0.05,"body":true}"#).unwrap();
+        d.finish.side = 256;
+        let plan = leaf(Arc::new(d.clone())).unwrap();
+        let solution = plan.solve(d.genes.seed, B).unwrap();
+        let person = admit(&solution, "").unwrap();
+        assert_eq!(person.brief(), &d);
+        let saved = textiles(&person).unwrap();
+        let (_, mut p, _) = person.into_parts();
+        let body = p.body.as_mut().unwrap();
+        let [
+            Textile::Sewn {
+                name: "t-shirt",
+                bytes: sewn,
+            },
+            Textile::Fitted {
+                name: "leggings",
+                bytes: fit,
+            },
+        ] = saved.as_slice()
+        else {
+            panic!("missing native textile")
+        };
+        let shirt = crate::cloth_state::Record::read(sewn).unwrap();
+        shirt.resume().unwrap();
+        assert_eq!(shirt.render.len(), body.worn[0].mesh.places.len());
+        let leg = body.worn.iter().find(|i| i.name == "leggings").unwrap();
+        let data = crate::close_fit::Record::read_bound(
+            fit,
+            crate::close_fit::digest(fit),
+            &leg.mesh,
+            &leg.follows,
+            glam::Vec3::Y * body.lift,
+        )
+        .unwrap();
+        data.verify_static_replay(250_000_000).unwrap();
+        let original = body.worn[0].mesh.uv[0];
+        body.worn[0].mesh.uv[0].x += 0.1;
+        assert!(retain(body).is_err());
+        body.worn[0].mesh.uv[0] = original;
+        body.worn
+            .iter_mut()
+            .find(|i| i.name == "leggings")
+            .unwrap()
+            .fitted_cloth = None;
+        assert!(retain(body).is_err());
     }
 }
