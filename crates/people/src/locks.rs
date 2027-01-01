@@ -283,10 +283,59 @@ fn fall(
 
 /// All the long hair of a head.
 pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
-    grow_anchored(g, ground, kept, salt).into_iter().map(AnchoredLong::into_long).collect()
+    grow_core(g, ground, kept, salt, |_| (), |long, ()| long)
 }
 /// Same native generation, with source-root metadata kept separately.
 pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<AnchoredLong> {
+    grow_core(
+        g, ground, kept, salt,
+        |sample| {
+            let RootSample { rank, ordinal, u, w, q, normal, thick } = sample;
+            let uv = ground.uv[rank];
+            RootAnchor {
+                part: match ground.part {
+                    crate::model::Part::Face => 0,
+                    crate::model::Part::Scalp => 1,
+                    _ => u32::MAX,
+                },
+                triangle: rank as u32,
+                vertices: ground.triangles[rank],
+                seed: g.seed,
+                ordinal: ordinal as u32,
+                bary: [1.0 - u - w, u, w],
+                normal: normal.to_array(),
+                scalp_mask: thick,
+                root_mask: zones::root_scalp(
+                    ground.part,
+                    (uv[0] * (1.0 - u - w) + uv[1] * u + uv[2] * w) * zones::SIDE,
+                    q,
+                    g.hair.gone,
+                ),
+            }
+        },
+        |long, anchor| AnchoredLong { long, anchor, admission_applied: false },
+    )
+}
+
+// With A=(), the legacy path retains no root metadata in either vector and
+// never evaluates the local barycentric scalp mask. Only the opt-in callback does.
+struct RootSample {
+    rank: usize,
+    ordinal: usize,
+    u: f32,
+    w: f32,
+    q: Vec3,
+    normal: Vec3,
+    thick: f32,
+}
+fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
+    g: &Genes,
+    ground: &Ground,
+    kept: &[bool],
+    salt: u64,
+    capture: impl Fn(RootSample) -> A,
+    finish: impl Fn(Long, A) -> O + Sync,
+) -> Vec<O> {
     let around = Around::new(ground.places, ground.normals, kept);
     let mut d = Dice(g.seed ^ 0x10C5);
     let style = Style {
@@ -304,9 +353,9 @@ pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Ve
     let mut d = Dice(g.seed ^ 0x4A18 ^ salt);
     let tone = dye(g.hair.brown, g.hair.red);
     // The roots, one by one, each with the lock it belongs to.
-    struct Root {
+    struct Root<A> {
         place: Vec3,
-        anchor: RootAnchor,
+        anchor: A,
         normal: Vec3,
         q: Vec3,
         on: u32,
@@ -380,26 +429,15 @@ pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Ve
             let sides = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(4.0, 9.0, q.y);
             roots.push(Root {
                 place,
-                anchor: RootAnchor {
-                    part: match ground.part {
-                        crate::model::Part::Face => 0,
-                        crate::model::Part::Scalp => 1,
-                        _ => u32::MAX,
-                    },
-                    triangle: rank as u32,
-                    vertices: *t,
-                    seed: g.seed,
-                    ordinal: roots.len() as u32,
-                    bary: [1.0 - u - w, u, w],
-                    normal: normal.to_array(),
-                    scalp_mask: thick,
-                    root_mask: zones::root_scalp(
-                        ground.part,
-                        (uv[0] * (1.0 - u - w) + uv[1] * u + uv[2] * w) * zones::SIDE,
-                        q,
-                        g.hair.gone,
-                    ),
-                },
+                anchor: capture(RootSample {
+                    rank,
+                    ordinal: roots.len(),
+                    u,
+                    w,
+                    q,
+                    normal,
+                    thick,
+                }),
                 normal,
                 q,
                 on: rank as u32,
@@ -460,7 +498,7 @@ pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Ve
         *w = (w.0 + r.place, w.1 + 1.0);
     }
     let salts: Vec<u64> = roots.iter().map(|_| d.bits()).collect();
-    let all: Vec<Option<AnchoredLong>> = each(roots.len(), |i| {
+    let all: Vec<Option<O>> = each(roots.len(), |i| {
         let r = &roots[i];
         let k = rank[&r.lock];
         if lost[k] {
@@ -552,17 +590,16 @@ pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Ve
         } else {
             tone * shade * d.within(0.78, 1.24)
         };
-        Some(AnchoredLong {
-            long: Long {
+        Some(finish(
+            Long {
                 nodes,
                 colour,
                 // (At the edge of the hair it is down that became hair: finer.)
                 wide: d.within(0.000_11, 0.000_15) * r.fine,
                 on: r.on,
             },
-            anchor: r.anchor,
-            admission_applied: false,
-        })
+            r.anchor,
+        ))
     });
     all.into_iter().flatten().collect()
 }

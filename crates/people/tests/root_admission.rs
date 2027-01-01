@@ -400,8 +400,21 @@ fn legacy_literal_and_export_path() {
     let g = Genes::drawn(seed, -1., 26., 0.3).settled(Model::shipped(), &[]).unwrap();
     let wear = Attire::drawn(seed);
     let finish = Finish { side: 128, rounds: 0, hair: 0.1, close: false, body: false };
-    let legacy = literal_person(person::make(&g, &wear, finish));
+    let started = std::time::Instant::now();
+    let legacy = person::make(&g, &wear, finish);
+    let legacy_time = started.elapsed();
+    let legacy = literal_person(legacy);
+    let started = std::time::Instant::now();
     let owned = person::make_with_root_anchors(&g, &wear, finish);
+    let provenance_time = started.elapsed();
+    let count = owned.root_anchors().iter().map(Vec::len).sum::<usize>();
+    assert!(count > 0);
+    assert_eq!(legacy.locks.iter().map(Vec::len).sum::<usize>(), count);
+    println!(
+        "same-input diagnostic; legacy {:?}, provenance {:?}; retained records {}, record payload {} bytes (not allocator overhead)",
+        legacy_time, provenance_time, count,
+        count * std::mem::size_of::<this_3d_people::hair_anchor::RootAnchor>()
+    );
     use this_3d_people::glb::{self, Form};
     for form in [Form::Portrait, Form::Lead, Form::Scene] {
         let a = glb::write_as(&legacy, &[], form).unwrap();
