@@ -152,18 +152,36 @@ struct RootSidecarV2 {
     admission: Option<[locks::AdmissionReceipt; 2]>,
 }
 impl PersonWithRootAnchors {
-    pub fn person(&self) -> &Person { &self.person }
-    pub fn into_person(self) -> Person { self.person }
-    pub fn root_anchors(&self) -> &[Vec<crate::hair_anchor::RootAnchor>; 2] { &self.sidecar.roots }
-    pub fn hair_admission(&self) -> Option<&[locks::AdmissionReceipt; 2]> { self.sidecar.admission.as_ref() }
+    pub fn person(&self) -> &Person {
+        &self.person
+    }
+    pub fn into_person(self) -> Person {
+        self.person
+    }
+    pub fn root_anchors(&self) -> &[Vec<crate::hair_anchor::RootAnchor>; 2] {
+        &self.sidecar.roots
+    }
+    pub fn hair_admission(&self) -> Option<&[locks::AdmissionReceipt; 2]> {
+        self.sidecar.admission.as_ref()
+    }
     /// A detached snapshot of one part for inspection; never modifies the owner.
     pub fn source_guides(&self, part: usize) -> Option<Vec<locks::AnchoredLong>> {
         let guides = self.person.locks.get(part)?;
         let roots = self.sidecar.roots.get(part)?;
-        if guides.len() != roots.len() { return None; }
-        Some(guides.iter().zip(roots).map(|(long, anchor)| locks::AnchoredLong {
-            long: long.clone(), anchor: *anchor, admission_applied: self.sidecar.admission.is_some(),
-        }).collect())
+        if guides.len() != roots.len() {
+            return None;
+        }
+        Some(
+            guides
+                .iter()
+                .zip(roots)
+                .map(|(long, anchor)| locks::AnchoredLong {
+                    long: long.clone(),
+                    anchor: *anchor,
+                    admission_applied: self.sidecar.admission.is_some(),
+                })
+                .collect(),
+        )
     }
 }
 
@@ -328,7 +346,11 @@ pub fn make_with_root_anchors(g: &Genes, wears: &Attire, finish: Finish) -> Pers
 }
 
 /// Opt-in continuous anatomical root admission; source geometry only.
-pub fn make_with_root_admission(g: &Genes, wears: &Attire, finish: Finish) -> PersonWithRootAnchors {
+pub fn make_with_root_admission(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+) -> PersonWithRootAnchors {
     make_internal(g, wears, finish, false, CaptureRoots::Admission).into_owner()
 }
 
@@ -358,7 +380,11 @@ pub(crate) fn make_with_root_anchors_and_render_topology(
     PersonWithRootAnchors,
     Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
 ) {
-    let capture = if admit { CaptureRoots::Admission } else { CaptureRoots::Provenance };
+    let capture = if admit {
+        CaptureRoots::Admission
+    } else {
+        CaptureRoots::Provenance
+    };
     let mut made = make_internal(g, wears, finish, true, capture);
     let render = made.render.take().expect("render topology requested");
     (made.into_owner(), render)
@@ -920,7 +946,11 @@ fn make_internal(
                     Vec::new()
                 };
                 finish_long(&mut long, finish.hair, |l| l);
-                HairPart { long, roots: None, admission: None }
+                HairPart {
+                    long,
+                    roots: None,
+                    admission: None,
+                }
             } else {
                 let mut long = if g.hair.top >= hair::LONG {
                     locks::grow_anchored(g, &ground, &is_skin, part as u64)
@@ -928,10 +958,18 @@ fn make_internal(
                     Vec::new()
                 };
                 finish_long(&mut long, finish.hair, |l| &mut l.long);
-                let admission = (capture == CaptureRoots::Admission).then(|| locks::admit_long(&mut long));
+                let admission =
+                    (capture == CaptureRoots::Admission).then(|| locks::admit_long(&mut long));
                 let roots = Some(long.iter().map(|l| l.anchor).collect());
-                let long = long.into_iter().map(locks::AnchoredLong::into_long).collect();
-                HairPart { long, roots, admission }
+                let long = long
+                    .into_iter()
+                    .map(locks::AnchoredLong::into_long)
+                    .collect();
+                HairPart {
+                    long,
+                    roots,
+                    admission,
+                }
             };
             (
                 (mesh, paint(g, part, &quads, &s.uv, &body, side), strands),
@@ -943,8 +981,16 @@ fn make_internal(
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
     let mut skins = [face, head];
-    let HairPart { long: face_locks, roots: face_roots, admission: face_admission } = over_face;
-    let HairPart { long: head_locks, roots: head_roots, admission: head_admission } = over_head;
+    let HairPart {
+        long: face_locks,
+        roots: face_roots,
+        admission: face_admission,
+    } = over_face;
+    let HairPart {
+        long: head_locks,
+        roots: head_roots,
+        admission: head_admission,
+    } = over_head;
     let locks = [face_locks, head_locks];
     let sidecar = match (face_roots, head_roots) {
         (None, None) => None,
@@ -1419,7 +1465,11 @@ fn make_internal(
     };
     let render =
         conform.then(|| crate::render_topology::RenderTopology::from_person(&person, s, &points));
-    MadePerson { person, sidecar, render }
+    MadePerson {
+        person,
+        sidecar,
+        render,
+    }
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.

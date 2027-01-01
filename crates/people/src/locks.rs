@@ -32,10 +32,14 @@ pub struct AnchoredLong {
 }
 impl std::ops::Deref for AnchoredLong {
     type Target = Long;
-    fn deref(&self) -> &Long { &self.long }
+    fn deref(&self) -> &Long {
+        &self.long
+    }
 }
 impl AnchoredLong {
-    pub fn into_long(self) -> Long { self.long }
+    pub fn into_long(self) -> Long {
+        self.long
+    }
 }
 
 impl Long {
@@ -288,9 +292,20 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
 /// Same native generation, with source-root metadata kept separately.
 pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<AnchoredLong> {
     grow_core(
-        g, ground, kept, salt,
+        g,
+        ground,
+        kept,
+        salt,
         |sample| {
-            let RootSample { rank, ordinal, u, w, q, normal, thick } = sample;
+            let RootSample {
+                rank,
+                ordinal,
+                u,
+                w,
+                q,
+                normal,
+                thick,
+            } = sample;
             let uv = ground.uv[rank];
             RootAnchor {
                 part: match ground.part {
@@ -313,7 +328,11 @@ pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Ve
                 ),
             }
         },
-        |long, anchor| AnchoredLong { long, anchor, admission_applied: false },
+        |long, anchor| AnchoredLong {
+            long,
+            anchor,
+            admission_applied: false,
+        },
     )
 }
 

@@ -731,7 +731,11 @@ fn lighter_impl(
     let names = p.names.clone();
     // (The hair first, while each still knows the triangle it grows on.)
     let lashes = lashes(&p, small);
-    let sets = if small { Sets::new() } else { standing(&p, None) };
+    let sets = if small {
+        Sets::new()
+    } else {
+        standing(&p, None)
+    };
     let shade = (!sets.is_empty()).then(|| (thickness(&sets), skull(&p)));
     for (k, (mesh, maps, strands)) in p.skins.iter_mut().enumerate() {
         // (Brows that are there hair by hair leave but their shade on the skin.)
@@ -1099,13 +1103,7 @@ fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>
             .iter()
             .map(|i| (short[*i].colour, short[*i].wide))
             .collect();
-        sets.push((
-            points,
-            short.len() as f32 / kept.len() as f32,
-            of,
-            at,
-            None,
-        ));
+        sets.push((points, short.len() as f32 / kept.len() as f32, of, at, None));
     }
     sets
 }
@@ -1136,7 +1134,10 @@ fn thickness(sets: &Sets) -> Thick {
     thick
 }
 /// Everything that is hair and stands off the skin, one by one.
-pub(crate) fn hairs(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>) -> Vec<Hairs> {
+pub(crate) fn hairs(
+    p: &Person,
+    roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>,
+) -> Vec<Hairs> {
     let sets = standing(p, roots);
     if sets.is_empty() {
         return Vec::new();

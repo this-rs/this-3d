@@ -310,7 +310,11 @@ fn full_people_opt_in_same_person() {
             assert_eq!(x.kind, y.kind);
             assert_eq!(x.on, y.on)
         }
-        compare(&raw_owner.source_guides(i).unwrap(), &admitted_owner.source_guides(i).unwrap(), &receipt[i]);
+        compare(
+            &raw_owner.source_guides(i).unwrap(),
+            &admitted_owner.source_guides(i).unwrap(),
+            &receipt[i],
+        );
         println!(
             "actual low-resolution People seed31 part {i} source guides {} kept {} rejected {} widths adjusted {}; other mesh/map/strands exact",
             raw.locks[i].len(),
@@ -321,8 +325,12 @@ fn full_people_opt_in_same_person() {
     }
     assert!(receipt.iter().map(|r| r.rejected.len()).sum::<usize>() > 0);
     // Real native Lead GLB: inspect exact packed IDs and masks, never infer from pixels.
-    let bytes =
-        this_3d_people::glb::write_with_root_anchors(&admitted_owner, &[], this_3d_people::glb::Form::Lead).unwrap();
+    let bytes = this_3d_people::glb::write_with_root_anchors(
+        &admitted_owner,
+        &[],
+        this_3d_people::glb::Form::Lead,
+    )
+    .unwrap();
     assert_eq!(&bytes[..4], b"glTF");
     let u32at = |k: usize| u32::from_le_bytes(bytes[k..k + 4].try_into().unwrap()) as usize;
     let json_len = u32at(12);
@@ -353,11 +361,23 @@ fn full_people_opt_in_same_person() {
     let fields = view(root["fields"].as_u64().unwrap() as usize);
     assert_eq!(ids.len(), 32 * count);
     assert_eq!(fields.len(), 32 * count);
-    let admitted_guides = [admitted_owner.source_guides(0).unwrap(), admitted_owner.source_guides(1).unwrap()];
-    let expected = admitted_guides.iter().flatten().map(|x| (key(x), x)).collect::<BTreeMap<_, _>>();
+    let admitted_guides = [
+        admitted_owner.source_guides(0).unwrap(),
+        admitted_owner.source_guides(1).unwrap(),
+    ];
+    let expected = admitted_guides
+        .iter()
+        .flatten()
+        .map(|x| (key(x), x))
+        .collect::<BTreeMap<_, _>>();
     assert_eq!(count, expected.len());
     let mut observed = BTreeSet::new();
-    for (id, field) in ids.as_chunks::<32>().0.iter().zip(fields.as_chunks::<32>().0.iter()) {
+    for (id, field) in ids
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .zip(fields.as_chunks::<32>().0.iter())
+    {
         let at = |j: usize| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
         let ft = |j: usize| f32::from_le_bytes(field[4 * j..4 * j + 4].try_into().unwrap());
         let k = ((at(6) as u64) << 32 | at(5) as u64, at(0), at(7));
@@ -389,17 +409,40 @@ fn full_people_opt_in_same_person() {
 // External crate: these old source literals must remain constructible without sidecars.
 fn literal_person(p: person::Person) -> person::Person {
     person::Person {
-        genes: p.genes, names: p.names, skins: p.skins,
-        locks: p.locks.map(|part| part.into_iter().map(|l| Long { nodes: l.nodes, colour: l.colour, wide: l.wide, on: l.on }).collect()),
-        mouth: p.mouth, eyes: p.eyes, joints: p.joints, body: p.body, became: p.became,
+        genes: p.genes,
+        names: p.names,
+        skins: p.skins,
+        locks: p.locks.map(|part| {
+            part.into_iter()
+                .map(|l| Long {
+                    nodes: l.nodes,
+                    colour: l.colour,
+                    wide: l.wide,
+                    on: l.on,
+                })
+                .collect()
+        }),
+        mouth: p.mouth,
+        eyes: p.eyes,
+        joints: p.joints,
+        body: p.body,
+        became: p.became,
     }
 }
 #[test]
 fn legacy_literal_and_export_path() {
     let seed = 31;
-    let g = Genes::drawn(seed, -1., 26., 0.3).settled(Model::shipped(), &[]).unwrap();
+    let g = Genes::drawn(seed, -1., 26., 0.3)
+        .settled(Model::shipped(), &[])
+        .unwrap();
     let wear = Attire::drawn(seed);
-    let finish = Finish { side: 128, rounds: 0, hair: 0.1, close: false, body: false };
+    let finish = Finish {
+        side: 128,
+        rounds: 0,
+        hair: 0.1,
+        close: false,
+        body: false,
+    };
     let started = std::time::Instant::now();
     let legacy = person::make(&g, &wear, finish);
     let legacy_time = started.elapsed();
@@ -412,16 +455,18 @@ fn legacy_literal_and_export_path() {
     assert_eq!(legacy.locks.iter().map(Vec::len).sum::<usize>(), count);
     println!(
         "same-input diagnostic; legacy {:?}, provenance {:?}; retained records {}, record payload {} bytes (not allocator overhead)",
-        legacy_time, provenance_time, count,
+        legacy_time,
+        provenance_time,
+        count,
         count * std::mem::size_of::<this_3d_people::hair_anchor::RootAnchor>()
     );
     use this_3d_people::glb::{self, Form};
     for form in [Form::Portrait, Form::Lead, Form::Scene] {
         let a = glb::write_as(&legacy, &[], form).unwrap();
         let b = glb::write_as(owned.person(), &[], form).unwrap();
-        assert_eq!(a,b);
+        assert_eq!(a, b);
         let len = u32::from_le_bytes(a[12..16].try_into().unwrap()) as usize;
-        let json = std::str::from_utf8(&a[20..20+len]).unwrap();
+        let json = std::str::from_utf8(&a[20..20 + len]).unwrap();
         assert!(!json.contains("rootAnchors") && !json.contains("longHairAdmission"));
     }
 }
@@ -475,12 +520,9 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
     let anchors = owner.root_anchors().iter().flatten().collect::<Vec<_>>();
     assert_eq!(guides.len(), anchors.len());
     assert!(guides.len() > 18_000);
-    let bytes = this_3d_people::glb::write_with_root_anchors(
-        &owner,
-        &[],
-        this_3d_people::glb::Form::Lead,
-    )
-    .unwrap();
+    let bytes =
+        this_3d_people::glb::write_with_root_anchors(&owner, &[], this_3d_people::glb::Form::Lead)
+            .unwrap();
     let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
     let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
     let bin = &bytes[20 + n + 8..];
