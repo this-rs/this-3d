@@ -412,6 +412,21 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
 
 /// The pictures of one part of the skin of this person, `side` pixels wide.
 pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, side: usize) -> Maps {
+    paint_with_shared_head(g, part, quads, uv, body, side, None)
+}
+
+/// Same native paint path, with an optional canonical source field.
+/// The material-only experiment does not change the fibre population or
+/// claim continuity of the resulting tangent-space normal map.
+pub(crate) fn paint_with_shared_head(
+    g: &Genes,
+    part: Part,
+    quads: &[Quad],
+    uv: &[Vec2],
+    body: &Body,
+    side: usize,
+    shared: Option<&zones::anatomical_support::HeadMask>,
+) -> Maps {
     let flat = Flat::of(part, quads, uv, side);
     let unit = side as f32 / SIDE;
     let point = |i: usize| Point {
@@ -431,7 +446,12 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         .then(|| crate::wear::folds(g, &crate::wear::Habits::of(g), 0.315 / side as f32));
     pictures(&flat, body.places, tone(g.melanin, g.blood), |i| {
         let (p, at) = (on(i), point(i));
-        let z = zones::place(part, p, at.neutral * 100.0, gone);
+        let z = if let Some(mask) = shared {
+            let at_mask = mask.at_neutral(at.neutral, flat.read(i, mask.front_values()));
+            zones::place_with_shared_head(part, p, at.neutral * 100.0, gone, Some(at_mask))
+        } else {
+            zones::place(part, p, at.neutral * 100.0, gone)
+        };
         let fine = worth(i, 1)
             .unwrap_or(0.000_05)
             .max(worth(i, side).unwrap_or(0.000_05));

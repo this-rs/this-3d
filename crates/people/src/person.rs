@@ -410,6 +410,48 @@ pub fn make_with_support(
     Ok((made.person, made.evidence?))
 }
 
+/// Experimental native material pair from a single actual Person generation.
+/// Only the ear/scalp material channels use the canonical source field.
+/// The second Person keeps the original meshes, UV, morphs, fibres and rig;
+/// neither its fibre population nor all skin channels are claimed continuous.
+/// This is intentionally a separate opt-in from root admission.
+pub fn make_with_shared_head_material_pair(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+) -> Result<(Person, Person), &'static str> {
+    let source = surface(finish.rounds, finish.close);
+    let mask = zones::anatomical_support::HeadMask::from_source(
+        Model::shipped(),
+        source,
+        g.hair.gone,
+    )
+    .ok_or("ambiguous neutral anatomical field")?;
+    let capture = HeadMaterialCapture {
+        mask: &mask,
+        maps: std::cell::RefCell::new([None, None]),
+    };
+    let original = make_internal_with_material(
+        g,
+        wears,
+        finish,
+        CaptureRoots::None,
+        Some(&capture),
+        |_, _, _, _| (),
+    )
+    .person;
+    let [face, scalp] = capture.maps.into_inner();
+    let mut candidate = original.clone();
+    candidate.skins[0].1 = face.ok_or("face material not captured")?;
+    candidate.skins[1].1 = scalp.ok_or("scalp material not captured")?;
+    Ok((original, candidate))
+}
+
+struct HeadMaterialCapture<'a> {
+    mask: &'a zones::anatomical_support::HeadMask,
+    maps: std::cell::RefCell<[Option<Maps>; 2]>,
+}
+
 /// Capture of evidence is distinct from changing the admitted guide population.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaptureRoots {
@@ -457,6 +499,17 @@ fn make_internal<T>(
     wears: &Attire,
     finish: Finish,
     capture: CaptureRoots,
+    inspect: impl FnOnce(&Person, &Surface, &[Vec<u32>], crate::source_support::SourceInput<'_>) -> T,
+) -> MadePerson<T> {
+    make_internal_with_material(g, wears, finish, capture, None, inspect)
+}
+
+fn make_internal_with_material<T>(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+    capture: CaptureRoots,
+    material: Option<&HeadMaterialCapture<'_>>,
     inspect: impl FnOnce(&Person, &Surface, &[Vec<u32>], crate::source_support::SourceInput<'_>) -> T,
 ) -> MadePerson<T> {
     let m = Model::shipped();
@@ -995,11 +1048,20 @@ fn make_internal<T>(
                 admission,
             }
         };
-        (
-            (mesh, paint(g, part, &quads, &s.uv, &body, side), strands),
-            hair,
-            corners,
-        )
+        let original = paint(g, part, &quads, &s.uv, &body, side);
+        if let Some(material) = material {
+            let slot = if part == Part::Face { 0 } else { 1 };
+            material.maps.borrow_mut()[slot] = Some(crate::skin::paint_with_shared_head(
+                g,
+                part,
+                &quads,
+                &s.uv,
+                &body,
+                side,
+                Some(material.mask),
+            ));
+        }
+        ((mesh, original, strands), hair, corners)
     };
     let ((face, over_face, original_face), (head, over_head, original_head)) = (
         skin(Part::Face, finish.side, &mut dice),

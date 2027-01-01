@@ -158,18 +158,31 @@ pub struct Place {
 
 /// A place: `p` on the picture, `c` on the neutral head, in centimetres.
 pub fn place(part: Part, p: Vec2, c: Vec3, gone: f32) -> Place {
+    place_with_shared_head(part, p, c, gone, None)
+}
+
+/// The opt-in producer supplies already evaluated ear and attenuated scalp
+/// channels from the same neutral source field. Other anatomical features
+/// retain their original definitions; this is not a full shared skin model.
+pub(crate) fn place_with_shared_head(
+    part: Part,
+    p: Vec2,
+    c: Vec3,
+    gone: f32,
+    shared: Option<[f32; 2]>,
+) -> Place {
     let mut z = Place {
         scalp: scalp(c, gone),
         neck: lisse(-7.0, -9.5, c.y + 0.35 * (c.z - 6.0).clamp(-3.0, 3.0)),
         ..Place::default()
     };
-    z.ear = crate::ear::leaf(
-        c * 0.01,
-        (part == Part::Face).then(|| Vec2::new(p.x.min(SIDE - p.x), p.y)),
+    z.ear = shared.map_or_else(
+        || crate::ear::leaf(c * 0.01, (part == Part::Face).then(|| Vec2::new(p.x.min(SIDE - p.x), p.y))),
+        |[ear, _]| ear,
     );
     if part != Part::Face {
         z.beard = beard(c) * (1.0 - z.ear);
-        z.scalp *= 1.0 - z.ear;
+        z.scalp = shared.map_or(z.scalp * (1.0 - z.ear), |[_, scalp]| scalp);
         return z;
     }
     let inside = lips(p);
@@ -197,7 +210,7 @@ pub fn place(part: Part, p: Vec2, c: Vec3, gone: f32) -> Place {
         - 0.6 * twice(p, Vec2::new(452.0, 668.0), Vec2::new(30.0, 22.0));
     let under_nose = lisse(474.0, 480.0, p.y).max(lisse(415.0, 395.0, p.x.min(SIDE - p.x)));
     z.beard = beard(c) * bare * below.max(0.0) * under_nose;
-    z.scalp *= 1.0 - z.ear;
+    z.scalp = shared.map_or(z.scalp * (1.0 - z.ear), |[_, scalp]| scalp);
     z
 }
 
@@ -337,7 +350,6 @@ mod tests {
 // exported chart. This experimental field deliberately covers only the
 // anatomical ear and scalp channels already modeled here. It cannot certify
 // follicle populations, other facial channels or tangent-space normal maps.
-#[cfg(test)]
 pub(crate) mod anatomical_support {
     use super::*;
     use crate::{model::Model, surface::Surface};
@@ -345,6 +357,7 @@ pub(crate) mod anatomical_support {
     #[derive(Debug)]
     pub(crate) struct HeadMask {
         front: Vec<f32>,
+        #[cfg(test)]
         neutral: Vec<Vec3>,
         gone: f32,
     }
@@ -392,13 +405,27 @@ pub(crate) mod anatomical_support {
             // at the actual sample, not on the coarse neutral vertices.
             Some(Self {
                 front: surface.sums.values(&front),
+                #[cfg(test)]
                 neutral: surface.sums.apply(&model.neutral),
                 gone,
             })
         }
 
+        pub(crate) fn front_values(&self) -> &[f32] {
+            &self.front
+        }
+
+        // Both actual material charts use this evaluator with the same
+        // source front and neutral coordinate. The noise is not interpolated.
+        pub(crate) fn at_neutral(&self, neutral: Vec3, front: f32) -> [f32; 2] {
+            let ear = crate::ear::leaf_with_front(neutral, front.clamp(0.0, 1.0));
+            let scalp = scalp_mask(neutral * 100.0, self.gone, true) * (1.0 - ear);
+            [ear, scalp]
+        }
+
         // Barycentric evaluation in the actual immutable source triangle.
         // No UV, chart rank, per-part seed or re-projection enters the field.
+        #[cfg(test)]
         pub fn sample(&self, rank: [u32; 3], b: [f32; 3]) -> Option<[f32; 2]> {
             if b.iter()
                 .any(|w| !w.is_finite() || !(0.0..=1.0).contains(w))
@@ -414,8 +441,7 @@ pub(crate) mod anatomical_support {
             if !front.is_finite() || !q.is_finite() {
                 return None;
             }
-            let ear = crate::ear::leaf_with_front(q, front.clamp(0.0, 1.0));
-            let scalp = scalp_mask(q * 100.0, self.gone, true) * (1.0 - ear);
+            let [ear, scalp] = self.at_neutral(q, front);
             [ear, scalp]
                 .iter()
                 .all(|v| v.is_finite())
