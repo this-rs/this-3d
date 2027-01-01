@@ -391,17 +391,19 @@ impl File {
     }
 }
 
+pub(crate) fn translate_positions(points: &mut [Vec3], offset: Vec3) {
+    for q in points {
+        *q += offset;
+    }
+}
+
 /// The person with its feet on the ground.
 fn raised(p: &Person) -> std::borrow::Cow<'_, Person> {
     let Some(up) = p.body.as_ref().map(|b| Vec3::Y * b.lift) else {
         return std::borrow::Cow::Borrowed(p);
     };
     let mut p = p.clone();
-    let lift = |v: &mut [Vec3]| {
-        for q in v {
-            *q += up;
-        }
-    };
+    let lift = |v: &mut [Vec3]| translate_positions(v, up);
     for (m, _, s) in &mut p.skins {
         lift(&mut m.places);
         for s in s {

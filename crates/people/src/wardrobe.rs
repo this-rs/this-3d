@@ -81,15 +81,24 @@ fn retain(body: &crate::attire::Dressed) -> Result<Vec<Textile>, String> {
     for item in &body.worn {
         let name = item.name;
         let close = crate::close::NAMES.contains(&name);
+        if SHOE_CUTS.iter().any(|s| s.0 == name) {
+            if item.native_cloth.is_some() || item.fitted_cloth.is_some() {
+                return Err("unexpected textile state on shoes".into());
+            }
+            continue;
+        }
+        // The GLB binds the grounded mesh. Keep the original solver and
+        // skin coordinates untouched, and move only the exported copy.
+        let mut mesh = item.mesh.clone();
+        crate::glb::translate_positions(&mut mesh.places, lift);
         match (&item.native_cloth, &item.fitted_cloth) {
-            (None, None) if SHOE_CUTS.iter().any(|s| s.0 == name) => continue,
             (Some(sewn), None) if !close => out.push(Textile::Sewn {
                 name,
-                bytes: sewn.write_for_mesh(&item.mesh, lift)?,
+                bytes: sewn.write_for_mesh(&mesh, lift)?,
             }),
             (None, Some(fit)) if close && fit.piece.name() == name => out.push(Textile::Fitted {
                 name,
-                bytes: fit.write_bound(&item.mesh, &item.follows, lift)?,
+                bytes: fit.write_bound(&mesh, &item.follows, lift)?,
             }),
             _ => return Err(format!("missing or inconsistent native textile for {name}")),
         }
@@ -196,14 +205,32 @@ mod tests {
         shirt.resume().unwrap();
         assert_eq!(shirt.render.len(), body.worn[0].mesh.places.len());
         let leg = body.worn.iter().find(|i| i.name == "leggings").unwrap();
-        let data = crate::close_fit::Record::read_bound(
-            fit,
-            crate::close_fit::digest(fit),
-            &leg.mesh,
-            &leg.follows,
-            glam::Vec3::Y * body.lift,
-        )
-        .unwrap();
+        let lift = glam::Vec3::Y * body.lift;
+        assert_ne!(body.lift, 0.0);
+        let binding = shirt.bind.as_ref().unwrap();
+        assert_eq!(binding.cloth_to_export_translation, lift);
+        assert!(
+            binding
+                .positions
+                .iter()
+                .zip(&body.worn[0].mesh.places)
+                .all(|(q, p)| *q == *p + lift)
+        );
+        let read = |mesh: &crate::person::Mesh| {
+            crate::close_fit::Record::read_bound(
+                fit,
+                crate::close_fit::digest(fit),
+                mesh,
+                &leg.follows,
+                lift,
+            )
+        };
+        assert!(read(&leg.mesh).is_err());
+        let mut export = leg.mesh.clone();
+        for p in &mut export.places {
+            *p += lift;
+        }
+        let data = read(&export).unwrap();
         data.verify_static_replay(250_000_000).unwrap();
         let original = body.worn[0].mesh.uv[0];
         body.worn[0].mesh.uv[0].x += 0.1;
