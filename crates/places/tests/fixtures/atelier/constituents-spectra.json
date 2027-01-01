@@ -1,0 +1,1986 @@
+{
+  "dataset": "USGS splib05a OFR 03-395",
+  "grid_nm": [
+    380,
+    400,
+    420,
+    440,
+    460,
+    480,
+    500,
+    520,
+    540,
+    560,
+    580,
+    600,
+    620,
+    640,
+    660,
+    680,
+    700,
+    720,
+    740,
+    760,
+    780
+  ],
+  "rho_unit": "dimensionless measured reflectance",
+  "interpolation": "linear adjacent nondeleted rows, no extrapolated or normalized data; uncertainty endpoints retained, zero -> unknown",
+  "samples": [
+    {
+      "id": "ferroan_dolomite_ML97_3",
+      "title": "Dolomite ML97-3 Ferroan      W1R1Fb AREF",
+      "caveat": "Ferroan dolomite quarry sample; Fe-related absorption; not whole marble or polished BRDF.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/dolomite_ml97-3.2475.asc",
+      "data_sha256": "78c07beb08e7ef104054dc267bbc05dd4d994d3ac609b376f4837a028f5a3e1d",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/dolomite_ml97-3.html",
+      "metadata_sha256": "1af6972eabb0dd2fc81516af1cecb029994fa64b57906b2b31eec0de2dc47423",
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.397452,
+          "weight_hi": 0,
+          "lo": {
+            "line": 47,
+            "wavelength_nm": 380,
+            "rho": 0.397452,
+            "stddev": null
+          },
+          "hi": {
+            "line": 47,
+            "wavelength_nm": 380,
+            "rho": 0.397452,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.427316,
+          "weight_hi": 0,
+          "lo": {
+            "line": 67,
+            "wavelength_nm": 400,
+            "rho": 0.427316,
+            "stddev": null
+          },
+          "hi": {
+            "line": 67,
+            "wavelength_nm": 400,
+            "rho": 0.427316,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.461438,
+          "weight_hi": 0,
+          "lo": {
+            "line": 87,
+            "wavelength_nm": 420,
+            "rho": 0.461438,
+            "stddev": null
+          },
+          "hi": {
+            "line": 87,
+            "wavelength_nm": 420,
+            "rho": 0.461438,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.488985,
+          "weight_hi": 0,
+          "lo": {
+            "line": 107,
+            "wavelength_nm": 440,
+            "rho": 0.488985,
+            "stddev": null
+          },
+          "hi": {
+            "line": 107,
+            "wavelength_nm": 440,
+            "rho": 0.488985,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.51503,
+          "weight_hi": 0,
+          "lo": {
+            "line": 127,
+            "wavelength_nm": 460,
+            "rho": 0.51503,
+            "stddev": null
+          },
+          "hi": {
+            "line": 127,
+            "wavelength_nm": 460,
+            "rho": 0.51503,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.534259,
+          "weight_hi": 0,
+          "lo": {
+            "line": 147,
+            "wavelength_nm": 480,
+            "rho": 0.534259,
+            "stddev": null
+          },
+          "hi": {
+            "line": 147,
+            "wavelength_nm": 480,
+            "rho": 0.534259,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.546705,
+          "weight_hi": 0,
+          "lo": {
+            "line": 167,
+            "wavelength_nm": 500,
+            "rho": 0.546705,
+            "stddev": null
+          },
+          "hi": {
+            "line": 167,
+            "wavelength_nm": 500,
+            "rho": 0.546705,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.545941,
+          "weight_hi": 0,
+          "lo": {
+            "line": 187,
+            "wavelength_nm": 520,
+            "rho": 0.545941,
+            "stddev": null
+          },
+          "hi": {
+            "line": 187,
+            "wavelength_nm": 520,
+            "rho": 0.545941,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.55086,
+          "weight_hi": 0,
+          "lo": {
+            "line": 207,
+            "wavelength_nm": 540,
+            "rho": 0.55086,
+            "stddev": null
+          },
+          "hi": {
+            "line": 207,
+            "wavelength_nm": 540,
+            "rho": 0.55086,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.547553,
+          "weight_hi": 0,
+          "lo": {
+            "line": 227,
+            "wavelength_nm": 560,
+            "rho": 0.547553,
+            "stddev": null
+          },
+          "hi": {
+            "line": 227,
+            "wavelength_nm": 560,
+            "rho": 0.547553,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.541656,
+          "weight_hi": 0,
+          "lo": {
+            "line": 247,
+            "wavelength_nm": 580,
+            "rho": 0.541656,
+            "stddev": null
+          },
+          "hi": {
+            "line": 247,
+            "wavelength_nm": 580,
+            "rho": 0.541656,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.544955,
+          "weight_hi": 0,
+          "lo": {
+            "line": 267,
+            "wavelength_nm": 600,
+            "rho": 0.544955,
+            "stddev": null
+          },
+          "hi": {
+            "line": 267,
+            "wavelength_nm": 600,
+            "rho": 0.544955,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.557261,
+          "weight_hi": 0,
+          "lo": {
+            "line": 287,
+            "wavelength_nm": 620,
+            "rho": 0.557261,
+            "stddev": null
+          },
+          "hi": {
+            "line": 287,
+            "wavelength_nm": 620,
+            "rho": 0.557261,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.572269,
+          "weight_hi": 0,
+          "lo": {
+            "line": 307,
+            "wavelength_nm": 640,
+            "rho": 0.572269,
+            "stddev": null
+          },
+          "hi": {
+            "line": 307,
+            "wavelength_nm": 640,
+            "rho": 0.572269,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.585109,
+          "weight_hi": 0,
+          "lo": {
+            "line": 327,
+            "wavelength_nm": 660,
+            "rho": 0.585109,
+            "stddev": null
+          },
+          "hi": {
+            "line": 327,
+            "wavelength_nm": 660,
+            "rho": 0.585109,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.590884,
+          "weight_hi": 0,
+          "lo": {
+            "line": 347,
+            "wavelength_nm": 680,
+            "rho": 0.590884,
+            "stddev": null
+          },
+          "hi": {
+            "line": 347,
+            "wavelength_nm": 680,
+            "rho": 0.590884,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.591236,
+          "weight_hi": 0,
+          "lo": {
+            "line": 367,
+            "wavelength_nm": 700,
+            "rho": 0.591236,
+            "stddev": null
+          },
+          "hi": {
+            "line": 367,
+            "wavelength_nm": 700,
+            "rho": 0.591236,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.579473,
+          "weight_hi": 0,
+          "lo": {
+            "line": 387,
+            "wavelength_nm": 720,
+            "rho": 0.579473,
+            "stddev": null
+          },
+          "hi": {
+            "line": 387,
+            "wavelength_nm": 720,
+            "rho": 0.579473,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.556598,
+          "weight_hi": 0,
+          "lo": {
+            "line": 407,
+            "wavelength_nm": 740,
+            "rho": 0.556598,
+            "stddev": null
+          },
+          "hi": {
+            "line": 407,
+            "wavelength_nm": 740,
+            "rho": 0.556598,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.526748,
+          "weight_hi": 0,
+          "lo": {
+            "line": 427,
+            "wavelength_nm": 760,
+            "rho": 0.526748,
+            "stddev": null
+          },
+          "hi": {
+            "line": 427,
+            "wavelength_nm": 760,
+            "rho": 0.526748,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.491635,
+          "weight_hi": 0,
+          "lo": {
+            "line": 447,
+            "wavelength_nm": 780,
+            "rho": 0.491635,
+            "stddev": null
+          },
+          "hi": {
+            "line": 447,
+            "wavelength_nm": 780,
+            "rho": 0.491635,
+            "stddev": null
+          }
+        }
+      ],
+      "rho": [
+        0.397452,
+        0.427316,
+        0.461438,
+        0.488985,
+        0.51503,
+        0.534259,
+        0.546705,
+        0.545941,
+        0.55086,
+        0.547553,
+        0.541656,
+        0.544955,
+        0.557261,
+        0.572269,
+        0.585109,
+        0.590884,
+        0.591236,
+        0.579473,
+        0.556598,
+        0.526748,
+        0.491635
+      ]
+    },
+    {
+      "id": "calcite_dolomite_AMX8",
+      "title": "Calcite+Dolomite.5 AMX8      W1R1Bb AREF",
+      "caveat": "Physical calcite+dolo.5 mixture; not a natural whole vein or a polished finish.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/S/calc_dolo_amx8.7617.asc",
+      "data_sha256": "dec53e6dd6a73bd6c02513e2aeb55c3604a8a01f209e49b4c151d68287d82955",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/S/calc_dolo_amx8.html",
+      "metadata_sha256": "b742effe1c1be04085fdccd7d91190d93ff390dabf75a97d84939ca5895898cb",
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.7486676400000001,
+          "weight_hi": 0.5600000000000009,
+          "lo": {
+            "line": 56,
+            "wavelength_nm": 378.59999999999997,
+            "rho": 0.747467,
+            "stddev": null
+          },
+          "hi": {
+            "line": 57,
+            "wavelength_nm": 381.1,
+            "rho": 0.749611,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.7673439499999999,
+          "weight_hi": 0.44999999999998863,
+          "lo": {
+            "line": 66,
+            "wavelength_nm": 399.1,
+            "rho": 0.766115,
+            "stddev": null
+          },
+          "hi": {
+            "line": 67,
+            "wavelength_nm": 401.1,
+            "rho": 0.768846,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.7875486,
+          "weight_hi": 0.3999999999999962,
+          "lo": {
+            "line": 75,
+            "wavelength_nm": 418.8,
+            "rho": 0.786151,
+            "stddev": null
+          },
+          "hi": {
+            "line": 76,
+            "wavelength_nm": 421.8,
+            "rho": 0.789645,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.801408,
+          "weight_hi": 0.06666666666666288,
+          "lo": {
+            "line": 82,
+            "wavelength_nm": 439.8,
+            "rho": 0.801247,
+            "stddev": null
+          },
+          "hi": {
+            "line": 83,
+            "wavelength_nm": 442.8,
+            "rho": 0.803662,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.8114225500000001,
+          "weight_hi": 0.3499999999999943,
+          "lo": {
+            "line": 90,
+            "wavelength_nm": 459.3,
+            "rho": 0.81125,
+            "stddev": null
+          },
+          "hi": {
+            "line": 91,
+            "wavelength_nm": 461.3,
+            "rho": 0.811743,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.8155996000000001,
+          "weight_hi": 0.3499999999999943,
+          "lo": {
+            "line": 100,
+            "wavelength_nm": 479.3,
+            "rho": 0.816469,
+            "stddev": null
+          },
+          "hi": {
+            "line": 101,
+            "wavelength_nm": 481.3,
+            "rho": 0.813985,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.8185872999999999,
+          "weight_hi": 0.35000000000000425,
+          "lo": {
+            "line": 110,
+            "wavelength_nm": 499.3,
+            "rho": 0.817762,
+            "stddev": null
+          },
+          "hi": {
+            "line": 111,
+            "wavelength_nm": 501.29999999999995,
+            "rho": 0.82012,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.8204920500000001,
+          "weight_hi": 0.35000000000002274,
+          "lo": {
+            "line": 120,
+            "wavelength_nm": 519.3,
+            "rho": 0.819049,
+            "stddev": null
+          },
+          "hi": {
+            "line": 121,
+            "wavelength_nm": 521.3,
+            "rho": 0.823172,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.8250250499999999,
+          "weight_hi": 0.35000000000002274,
+          "lo": {
+            "line": 130,
+            "wavelength_nm": 539.3,
+            "rho": 0.825171,
+            "stddev": null
+          },
+          "hi": {
+            "line": 131,
+            "wavelength_nm": 541.3,
+            "rho": 0.824754,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.82370015,
+          "weight_hi": 0.3499999999999659,
+          "lo": {
+            "line": 140,
+            "wavelength_nm": 559.3000000000001,
+            "rho": 0.823788,
+            "stddev": null
+          },
+          "hi": {
+            "line": 141,
+            "wavelength_nm": 561.3000000000001,
+            "rho": 0.823537,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.8263287000000001,
+          "weight_hi": 0.3499999999999659,
+          "lo": {
+            "line": 150,
+            "wavelength_nm": 579.3000000000001,
+            "rho": 0.827154,
+            "stddev": null
+          },
+          "hi": {
+            "line": 151,
+            "wavelength_nm": 581.3000000000001,
+            "rho": 0.824796,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.826719722222222,
+          "weight_hi": 0.3888888888888608,
+          "lo": {
+            "line": 160,
+            "wavelength_nm": 599.3000000000001,
+            "rho": 0.825982,
+            "stddev": null
+          },
+          "hi": {
+            "line": 161,
+            "wavelength_nm": 601.1,
+            "rho": 0.827879,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.825808375,
+          "weight_hi": 0.8125000000000178,
+          "lo": {
+            "line": 172,
+            "wavelength_nm": 618.7,
+            "rho": 0.824848,
+            "stddev": null
+          },
+          "hi": {
+            "line": 173,
+            "wavelength_nm": 620.3,
+            "rho": 0.82603,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.8262281499999999,
+          "weight_hi": 0.14999999999997726,
+          "lo": {
+            "line": 184,
+            "wavelength_nm": 639.7,
+            "rho": 0.82636,
+            "stddev": null
+          },
+          "hi": {
+            "line": 185,
+            "wavelength_nm": 641.7,
+            "rho": 0.825481,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.82760735,
+          "weight_hi": 0.1500000000000341,
+          "lo": {
+            "line": 194,
+            "wavelength_nm": 659.6999999999999,
+            "rho": 0.827489,
+            "stddev": null
+          },
+          "hi": {
+            "line": 195,
+            "wavelength_nm": 661.6999999999999,
+            "rho": 0.828278,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.831028,
+          "weight_hi": 0.2666666666666515,
+          "lo": {
+            "line": 202,
+            "wavelength_nm": 679.2,
+            "rho": 0.83104,
+            "stddev": null
+          },
+          "hi": {
+            "line": 203,
+            "wavelength_nm": 682.2,
+            "rho": 0.830995,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.8292865333333334,
+          "weight_hi": 0.9333333333333181,
+          "lo": {
+            "line": 208,
+            "wavelength_nm": 697.2,
+            "rho": 0.830624,
+            "stddev": null
+          },
+          "hi": {
+            "line": 209,
+            "wavelength_nm": 700.2,
+            "rho": 0.829191,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.830701,
+          "weight_hi": 0,
+          "lo": {
+            "line": 219,
+            "wavelength_nm": 720,
+            "rho": 0.830701,
+            "stddev": null
+          },
+          "hi": {
+            "line": 219,
+            "wavelength_nm": 720,
+            "rho": 0.830701,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.831469,
+          "weight_hi": 0,
+          "lo": {
+            "line": 229,
+            "wavelength_nm": 740,
+            "rho": 0.831469,
+            "stddev": null
+          },
+          "hi": {
+            "line": 229,
+            "wavelength_nm": 740,
+            "rho": 0.831469,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.8335755,
+          "weight_hi": 0.16666666666666666,
+          "lo": {
+            "line": 237,
+            "wavelength_nm": 759.5,
+            "rho": 0.833234,
+            "stddev": null
+          },
+          "hi": {
+            "line": 238,
+            "wavelength_nm": 762.5,
+            "rho": 0.835283,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.8352350000000001,
+          "weight_hi": 0.7142857142857143,
+          "lo": {
+            "line": 243,
+            "wavelength_nm": 777.5,
+            "rho": 0.836145,
+            "stddev": null
+          },
+          "hi": {
+            "line": 244,
+            "wavelength_nm": 781,
+            "rho": 0.834871,
+            "stddev": null
+          }
+        }
+      ],
+      "rho": [
+        0.7486676400000001,
+        0.7673439499999999,
+        0.7875486,
+        0.801408,
+        0.8114225500000001,
+        0.8155996000000001,
+        0.8185872999999999,
+        0.8204920500000001,
+        0.8250250499999999,
+        0.82370015,
+        0.8263287000000001,
+        0.826719722222222,
+        0.825808375,
+        0.8262281499999999,
+        0.82760735,
+        0.831028,
+        0.8292865333333334,
+        0.830701,
+        0.831469,
+        0.8335755,
+        0.8352350000000001
+      ]
+    },
+    {
+      "id": "hematite_quartz_GDS76",
+      "title": "Hematite.02+Quartz.98 GDS76  W1R1Ba AREF",
+      "caveat": "2 wt% hematite and 98 wt% quartz, powdered sample <250 microns; not a carbonate vein without further evidence.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/S/hema_qtz_gds76.8306.asc",
+      "data_sha256": "6e5220f4a470115672ad1d93a4e792cfd42d86bb40ee5acdd3a2765ea56f5a66",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/S/hema_qtz_gds76.html",
+      "metadata_sha256": "75a9afcab7bbc2c72f4a4c5d7a87dc0a82815d07e0a40853ff34b4eed0c3c78e",
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.25279256,
+          "weight_hi": 0.5600000000000009,
+          "lo": {
+            "line": 56,
+            "wavelength_nm": 378.59999999999997,
+            "rho": 0.252932,
+            "stddev": 0.000576
+          },
+          "hi": {
+            "line": 57,
+            "wavelength_nm": 381.1,
+            "rho": 0.252683,
+            "stddev": 0.000839
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.2495888,
+          "weight_hi": 0.44999999999998863,
+          "lo": {
+            "line": 66,
+            "wavelength_nm": 399.1,
+            "rho": 0.249524,
+            "stddev": 0.000841
+          },
+          "hi": {
+            "line": 67,
+            "wavelength_nm": 401.1,
+            "rho": 0.249668,
+            "stddev": 0.000733
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.24622460000000002,
+          "weight_hi": 0.3999999999999962,
+          "lo": {
+            "line": 75,
+            "wavelength_nm": 418.8,
+            "rho": 0.246107,
+            "stddev": 0.001016
+          },
+          "hi": {
+            "line": 76,
+            "wavelength_nm": 421.8,
+            "rho": 0.246401,
+            "stddev": 0.000609
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.24277133333333334,
+          "weight_hi": 0.06666666666666288,
+          "lo": {
+            "line": 82,
+            "wavelength_nm": 439.8,
+            "rho": 0.242812,
+            "stddev": 0.00052
+          },
+          "hi": {
+            "line": 83,
+            "wavelength_nm": 442.8,
+            "rho": 0.242202,
+            "stddev": 0.000649
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.24228070000000002,
+          "weight_hi": 0.3499999999999943,
+          "lo": {
+            "line": 90,
+            "wavelength_nm": 459.3,
+            "rho": 0.242077,
+            "stddev": 0.001706
+          },
+          "hi": {
+            "line": 91,
+            "wavelength_nm": 461.3,
+            "rho": 0.242659,
+            "stddev": 0.000787
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.24211755000000001,
+          "weight_hi": 0.3499999999999943,
+          "lo": {
+            "line": 100,
+            "wavelength_nm": 479.3,
+            "rho": 0.241931,
+            "stddev": 0.001181
+          },
+          "hi": {
+            "line": 101,
+            "wavelength_nm": 481.3,
+            "rho": 0.242464,
+            "stddev": 0.000704
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.24429914999999996,
+          "weight_hi": 0.35000000000000425,
+          "lo": {
+            "line": 110,
+            "wavelength_nm": 499.3,
+            "rho": 0.244492,
+            "stddev": 0.001245
+          },
+          "hi": {
+            "line": 111,
+            "wavelength_nm": 501.29999999999995,
+            "rho": 0.243941,
+            "stddev": 0.000721
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.24733095000000002,
+          "weight_hi": 0.35000000000002274,
+          "lo": {
+            "line": 120,
+            "wavelength_nm": 519.3,
+            "rho": 0.247087,
+            "stddev": 0.00072
+          },
+          "hi": {
+            "line": 121,
+            "wavelength_nm": 521.3,
+            "rho": 0.247784,
+            "stddev": 0.001346
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.25489860000000003,
+          "weight_hi": 0.35000000000002274,
+          "lo": {
+            "line": 130,
+            "wavelength_nm": 539.3,
+            "rho": 0.254578,
+            "stddev": 0.000924
+          },
+          "hi": {
+            "line": 131,
+            "wavelength_nm": 541.3,
+            "rho": 0.255494,
+            "stddev": 0.000783
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.28707044999999964,
+          "weight_hi": 0.3499999999999659,
+          "lo": {
+            "line": 140,
+            "wavelength_nm": 559.3000000000001,
+            "rho": 0.283708,
+            "stddev": 0.00089
+          },
+          "hi": {
+            "line": 141,
+            "wavelength_nm": 561.3000000000001,
+            "rho": 0.293315,
+            "stddev": 0.00082
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.39125379999999954,
+          "weight_hi": 0.3499999999999659,
+          "lo": {
+            "line": 150,
+            "wavelength_nm": 579.3000000000001,
+            "rho": 0.386582,
+            "stddev": 0.000637
+          },
+          "hi": {
+            "line": 151,
+            "wavelength_nm": 581.3000000000001,
+            "rho": 0.39993,
+            "stddev": 0.00063
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.5117929999999997,
+          "weight_hi": 0.3888888888888608,
+          "lo": {
+            "line": 160,
+            "wavelength_nm": 599.3000000000001,
+            "rho": 0.508055,
+            "stddev": 0.00076
+          },
+          "hi": {
+            "line": 161,
+            "wavelength_nm": 601.1,
+            "rho": 0.517667,
+            "stddev": 0.000694
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.5638429375,
+          "weight_hi": 0.8125000000000178,
+          "lo": {
+            "line": 172,
+            "wavelength_nm": 618.7,
+            "rho": 0.562053,
+            "stddev": 0.000677
+          },
+          "hi": {
+            "line": 173,
+            "wavelength_nm": 620.3,
+            "rho": 0.564256,
+            "stddev": 0.000487
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.58596695,
+          "weight_hi": 0.14999999999997726,
+          "lo": {
+            "line": 184,
+            "wavelength_nm": 639.7,
+            "rho": 0.585929,
+            "stddev": 0.00106
+          },
+          "hi": {
+            "line": 185,
+            "wavelength_nm": 641.7,
+            "rho": 0.586182,
+            "stddev": 0.00089
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.6074123000000002,
+          "weight_hi": 0.1500000000000341,
+          "lo": {
+            "line": 194,
+            "wavelength_nm": 659.6999999999999,
+            "rho": 0.606851,
+            "stddev": 0.000606
+          },
+          "hi": {
+            "line": 195,
+            "wavelength_nm": 661.6999999999999,
+            "rho": 0.610593,
+            "stddev": 0.000763
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.6351085333333332,
+          "weight_hi": 0.2666666666666515,
+          "lo": {
+            "line": 202,
+            "wavelength_nm": 679.2,
+            "rho": 0.633736,
+            "stddev": 0.000842
+          },
+          "hi": {
+            "line": 203,
+            "wavelength_nm": 682.2,
+            "rho": 0.638883,
+            "stddev": 0.000757
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.6672111999999999,
+          "weight_hi": 0.9333333333333181,
+          "lo": {
+            "line": 208,
+            "wavelength_nm": 697.2,
+            "rho": 0.663644,
+            "stddev": 0.001397
+          },
+          "hi": {
+            "line": 209,
+            "wavelength_nm": 700.2,
+            "rho": 0.667466,
+            "stddev": 0.000716
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.69861,
+          "weight_hi": 0,
+          "lo": {
+            "line": 219,
+            "wavelength_nm": 720,
+            "rho": 0.69861,
+            "stddev": 0.000811
+          },
+          "hi": {
+            "line": 219,
+            "wavelength_nm": 720,
+            "rho": 0.69861,
+            "stddev": 0.000811
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.716714,
+          "weight_hi": 0,
+          "lo": {
+            "line": 229,
+            "wavelength_nm": 740,
+            "rho": 0.716714,
+            "stddev": 0.000802
+          },
+          "hi": {
+            "line": 229,
+            "wavelength_nm": 740,
+            "rho": 0.716714,
+            "stddev": 0.000802
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.7176223333333334,
+          "weight_hi": 0.16666666666666666,
+          "lo": {
+            "line": 237,
+            "wavelength_nm": 759.5,
+            "rho": 0.717873,
+            "stddev": 0.000961
+          },
+          "hi": {
+            "line": 238,
+            "wavelength_nm": 762.5,
+            "rho": 0.716369,
+            "stddev": 0.00085
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.7047781428571429,
+          "weight_hi": 0.7142857142857143,
+          "lo": {
+            "line": 243,
+            "wavelength_nm": 777.5,
+            "rho": 0.706071,
+            "stddev": 0.001254
+          },
+          "hi": {
+            "line": 244,
+            "wavelength_nm": 781,
+            "rho": 0.704261,
+            "stddev": 0.001014
+          }
+        }
+      ],
+      "rho": [
+        0.25279256,
+        0.2495888,
+        0.24622460000000002,
+        0.24277133333333334,
+        0.24228070000000002,
+        0.24211755000000001,
+        0.24429914999999996,
+        0.24733095000000002,
+        0.25489860000000003,
+        0.28707044999999964,
+        0.39125379999999954,
+        0.5117929999999997,
+        0.5638429375,
+        0.58596695,
+        0.6074123000000002,
+        0.6351085333333332,
+        0.6672111999999999,
+        0.69861,
+        0.716714,
+        0.7176223333333334,
+        0.7047781428571429
+      ]
+    },
+    {
+      "id": "hematite_GDS69_30_45um",
+      "title": "Hematite GDS69.d 30-45um     W1R1Bb AREF",
+      "caveat": "30–45 microns sample with 4–5 vol% quartz in metadata; not pure hematite or natural marble.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/hematite_gds69.3221.asc",
+      "data_sha256": "d1e8a9dc44d9aa9f3c96ed84105edeb660dc058ce55d2b985c3ced8aea1a4974",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/hematite_gds69.html",
+      "metadata_sha256": "cb3689ea2199d037fe954459e80f68cca396ce55d1d2e82c101f4926be519dbb",
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.0818248,
+          "weight_hi": 0.5600000000000009,
+          "lo": {
+            "line": 56,
+            "wavelength_nm": 378.59999999999997,
+            "rho": 0.081136,
+            "stddev": 0.000585
+          },
+          "hi": {
+            "line": 57,
+            "wavelength_nm": 381.1,
+            "rho": 0.082366,
+            "stddev": 0.000325
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.0866636,
+          "weight_hi": 0.44999999999998863,
+          "lo": {
+            "line": 66,
+            "wavelength_nm": 399.1,
+            "rho": 0.086543,
+            "stddev": 0.00042
+          },
+          "hi": {
+            "line": 67,
+            "wavelength_nm": 401.1,
+            "rho": 0.086811,
+            "stddev": 0.000408
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.0889372,
+          "weight_hi": 0.3999999999999962,
+          "lo": {
+            "line": 75,
+            "wavelength_nm": 418.8,
+            "rho": 0.08875,
+            "stddev": 0.000538
+          },
+          "hi": {
+            "line": 76,
+            "wavelength_nm": 421.8,
+            "rho": 0.089218,
+            "stddev": 0.000212
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.08896806666666666,
+          "weight_hi": 0.06666666666666288,
+          "lo": {
+            "line": 82,
+            "wavelength_nm": 439.8,
+            "rho": 0.089049,
+            "stddev": 0.000155
+          },
+          "hi": {
+            "line": 83,
+            "wavelength_nm": 442.8,
+            "rho": 0.087835,
+            "stddev": 0.000246
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.08530895000000001,
+          "weight_hi": 0.3499999999999943,
+          "lo": {
+            "line": 90,
+            "wavelength_nm": 459.3,
+            "rho": 0.085387,
+            "stddev": 0.000937
+          },
+          "hi": {
+            "line": 91,
+            "wavelength_nm": 461.3,
+            "rho": 0.085164,
+            "stddev": 0.001146
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.08261709999999998,
+          "weight_hi": 0.3499999999999943,
+          "lo": {
+            "line": 100,
+            "wavelength_nm": 479.3,
+            "rho": 0.082272,
+            "stddev": 0.001377
+          },
+          "hi": {
+            "line": 101,
+            "wavelength_nm": 481.3,
+            "rho": 0.083258,
+            "stddev": 0.000274
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.08076905,
+          "weight_hi": 0.35000000000000425,
+          "lo": {
+            "line": 110,
+            "wavelength_nm": 499.3,
+            "rho": 0.080873,
+            "stddev": 0.000226
+          },
+          "hi": {
+            "line": 111,
+            "wavelength_nm": 501.29999999999995,
+            "rho": 0.080576,
+            "stddev": 0.000466
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.0800788,
+          "weight_hi": 0.35000000000002274,
+          "lo": {
+            "line": 120,
+            "wavelength_nm": 519.3,
+            "rho": 0.079964,
+            "stddev": 0.000249
+          },
+          "hi": {
+            "line": 121,
+            "wavelength_nm": 521.3,
+            "rho": 0.080292,
+            "stddev": 0.000286
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.08113790000000001,
+          "weight_hi": 0.35000000000002274,
+          "lo": {
+            "line": 130,
+            "wavelength_nm": 539.3,
+            "rho": 0.081112,
+            "stddev": 0.000317
+          },
+          "hi": {
+            "line": 131,
+            "wavelength_nm": 541.3,
+            "rho": 0.081186,
+            "stddev": 0.000341
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.08004055000000002,
+          "weight_hi": 0.3499999999999659,
+          "lo": {
+            "line": 140,
+            "wavelength_nm": 559.3000000000001,
+            "rho": 0.080239,
+            "stddev": 0.001167
+          },
+          "hi": {
+            "line": 141,
+            "wavelength_nm": 561.3000000000001,
+            "rho": 0.079672,
+            "stddev": 0.000209
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.0780325,
+          "weight_hi": 0.3499999999999659,
+          "lo": {
+            "line": 150,
+            "wavelength_nm": 579.3000000000001,
+            "rho": 0.077987,
+            "stddev": 0.000327
+          },
+          "hi": {
+            "line": 151,
+            "wavelength_nm": 581.3000000000001,
+            "rho": 0.078117,
+            "stddev": 0.000365
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.07774883333333336,
+          "weight_hi": 0.3888888888888608,
+          "lo": {
+            "line": 160,
+            "wavelength_nm": 599.3000000000001,
+            "rho": 0.078205,
+            "stddev": 0.000326
+          },
+          "hi": {
+            "line": 161,
+            "wavelength_nm": 601.1,
+            "rho": 0.077032,
+            "stddev": 0.000334
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.0759444375,
+          "weight_hi": 0.8125000000000178,
+          "lo": {
+            "line": 172,
+            "wavelength_nm": 618.7,
+            "rho": 0.076267,
+            "stddev": 0.000229
+          },
+          "hi": {
+            "line": 173,
+            "wavelength_nm": 620.3,
+            "rho": 0.07587,
+            "stddev": 0.001232
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.0749586,
+          "weight_hi": 0.14999999999997726,
+          "lo": {
+            "line": 184,
+            "wavelength_nm": 639.7,
+            "rho": 0.075012,
+            "stddev": 0.000354
+          },
+          "hi": {
+            "line": 185,
+            "wavelength_nm": 641.7,
+            "rho": 0.074656,
+            "stddev": 0.000537
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.07487395,
+          "weight_hi": 0.1500000000000341,
+          "lo": {
+            "line": 194,
+            "wavelength_nm": 659.6999999999999,
+            "rho": 0.07492,
+            "stddev": 0.000385
+          },
+          "hi": {
+            "line": 195,
+            "wavelength_nm": 661.6999999999999,
+            "rho": 0.074613,
+            "stddev": 0.00045
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.07431613333333333,
+          "weight_hi": 0.2666666666666515,
+          "lo": {
+            "line": 202,
+            "wavelength_nm": 679.2,
+            "rho": 0.073954,
+            "stddev": 0.000756
+          },
+          "hi": {
+            "line": 203,
+            "wavelength_nm": 682.2,
+            "rho": 0.075312,
+            "stddev": 0.000267
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.07542006666666667,
+          "weight_hi": 0.9333333333333181,
+          "lo": {
+            "line": 208,
+            "wavelength_nm": 697.2,
+            "rho": 0.076079,
+            "stddev": 0.00036
+          },
+          "hi": {
+            "line": 209,
+            "wavelength_nm": 700.2,
+            "rho": 0.075373,
+            "stddev": 0.00077
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.079373,
+          "weight_hi": 0,
+          "lo": {
+            "line": 219,
+            "wavelength_nm": 720,
+            "rho": 0.079373,
+            "stddev": 0.000361
+          },
+          "hi": {
+            "line": 219,
+            "wavelength_nm": 720,
+            "rho": 0.079373,
+            "stddev": 0.000361
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.082356,
+          "weight_hi": 0,
+          "lo": {
+            "line": 229,
+            "wavelength_nm": 740,
+            "rho": 0.082356,
+            "stddev": 0.000446
+          },
+          "hi": {
+            "line": 229,
+            "wavelength_nm": 740,
+            "rho": 0.082356,
+            "stddev": 0.000446
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.07858633333333333,
+          "weight_hi": 0.16666666666666666,
+          "lo": {
+            "line": 237,
+            "wavelength_nm": 759.5,
+            "rho": 0.078715,
+            "stddev": 0.001762
+          },
+          "hi": {
+            "line": 238,
+            "wavelength_nm": 762.5,
+            "rho": 0.077943,
+            "stddev": 0.000916
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.07659742857142857,
+          "weight_hi": 0.7142857142857143,
+          "lo": {
+            "line": 243,
+            "wavelength_nm": 777.5,
+            "rho": 0.076856,
+            "stddev": 0.001767
+          },
+          "hi": {
+            "line": 244,
+            "wavelength_nm": 781,
+            "rho": 0.076494,
+            "stddev": 0.000776
+          }
+        }
+      ],
+      "rho": [
+        0.0818248,
+        0.0866636,
+        0.0889372,
+        0.08896806666666666,
+        0.08530895000000001,
+        0.08261709999999998,
+        0.08076905,
+        0.0800788,
+        0.08113790000000001,
+        0.08004055000000002,
+        0.0780325,
+        0.07774883333333336,
+        0.0759444375,
+        0.0749586,
+        0.07487395,
+        0.07431613333333333,
+        0.07542006666666667,
+        0.079373,
+        0.082356,
+        0.07858633333333333,
+        0.07659742857142857
+      ]
+    },
+    {
+      "id": "pine_plywood_GDS365",
+      "title": "Plywood GDS365 Fresh Pine    W1R1Fa AREF",
+      "caveat": "Fresh pine four-ply plywood specimen; not solid oak or separate earlywood/latewood spectra.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/A/plywood_gds365.10499.asc",
+      "data_sha256": "4b43c4757ee02f4b2dbde54396d07e51acea6e398836e2b5f88680859d0b5d65",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/A/plywood_gds365.html",
+      "metadata_sha256": "ec921d3f91d32d99a9ba637b4ecca2c5c8e0ef2ec747a68335a302ae9b83f90d",
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.074875,
+          "weight_hi": 0,
+          "lo": {
+            "line": 47,
+            "wavelength_nm": 380,
+            "rho": 0.074875,
+            "stddev": null
+          },
+          "hi": {
+            "line": 47,
+            "wavelength_nm": 380,
+            "rho": 0.074875,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.100502,
+          "weight_hi": 0,
+          "lo": {
+            "line": 67,
+            "wavelength_nm": 400,
+            "rho": 0.100502,
+            "stddev": null
+          },
+          "hi": {
+            "line": 67,
+            "wavelength_nm": 400,
+            "rho": 0.100502,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.150359,
+          "weight_hi": 0,
+          "lo": {
+            "line": 87,
+            "wavelength_nm": 420,
+            "rho": 0.150359,
+            "stddev": null
+          },
+          "hi": {
+            "line": 87,
+            "wavelength_nm": 420,
+            "rho": 0.150359,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.189928,
+          "weight_hi": 0,
+          "lo": {
+            "line": 107,
+            "wavelength_nm": 440,
+            "rho": 0.189928,
+            "stddev": null
+          },
+          "hi": {
+            "line": 107,
+            "wavelength_nm": 440,
+            "rho": 0.189928,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.212324,
+          "weight_hi": 0,
+          "lo": {
+            "line": 127,
+            "wavelength_nm": 460,
+            "rho": 0.212324,
+            "stddev": null
+          },
+          "hi": {
+            "line": 127,
+            "wavelength_nm": 460,
+            "rho": 0.212324,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.230147,
+          "weight_hi": 0,
+          "lo": {
+            "line": 147,
+            "wavelength_nm": 480,
+            "rho": 0.230147,
+            "stddev": null
+          },
+          "hi": {
+            "line": 147,
+            "wavelength_nm": 480,
+            "rho": 0.230147,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.248614,
+          "weight_hi": 0,
+          "lo": {
+            "line": 167,
+            "wavelength_nm": 500,
+            "rho": 0.248614,
+            "stddev": null
+          },
+          "hi": {
+            "line": 167,
+            "wavelength_nm": 500,
+            "rho": 0.248614,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.271445,
+          "weight_hi": 0,
+          "lo": {
+            "line": 187,
+            "wavelength_nm": 520,
+            "rho": 0.271445,
+            "stddev": null
+          },
+          "hi": {
+            "line": 187,
+            "wavelength_nm": 520,
+            "rho": 0.271445,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.302736,
+          "weight_hi": 0,
+          "lo": {
+            "line": 207,
+            "wavelength_nm": 540,
+            "rho": 0.302736,
+            "stddev": null
+          },
+          "hi": {
+            "line": 207,
+            "wavelength_nm": 540,
+            "rho": 0.302736,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.342523,
+          "weight_hi": 0,
+          "lo": {
+            "line": 227,
+            "wavelength_nm": 560,
+            "rho": 0.342523,
+            "stddev": null
+          },
+          "hi": {
+            "line": 227,
+            "wavelength_nm": 560,
+            "rho": 0.342523,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.388127,
+          "weight_hi": 0,
+          "lo": {
+            "line": 247,
+            "wavelength_nm": 580,
+            "rho": 0.388127,
+            "stddev": null
+          },
+          "hi": {
+            "line": 247,
+            "wavelength_nm": 580,
+            "rho": 0.388127,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.437623,
+          "weight_hi": 0,
+          "lo": {
+            "line": 267,
+            "wavelength_nm": 600,
+            "rho": 0.437623,
+            "stddev": null
+          },
+          "hi": {
+            "line": 267,
+            "wavelength_nm": 600,
+            "rho": 0.437623,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.48858,
+          "weight_hi": 0,
+          "lo": {
+            "line": 287,
+            "wavelength_nm": 620,
+            "rho": 0.48858,
+            "stddev": null
+          },
+          "hi": {
+            "line": 287,
+            "wavelength_nm": 620,
+            "rho": 0.48858,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.537869,
+          "weight_hi": 0,
+          "lo": {
+            "line": 307,
+            "wavelength_nm": 640,
+            "rho": 0.537869,
+            "stddev": null
+          },
+          "hi": {
+            "line": 307,
+            "wavelength_nm": 640,
+            "rho": 0.537869,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.58117,
+          "weight_hi": 0,
+          "lo": {
+            "line": 327,
+            "wavelength_nm": 660,
+            "rho": 0.58117,
+            "stddev": null
+          },
+          "hi": {
+            "line": 327,
+            "wavelength_nm": 660,
+            "rho": 0.58117,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.617683,
+          "weight_hi": 0,
+          "lo": {
+            "line": 347,
+            "wavelength_nm": 680,
+            "rho": 0.617683,
+            "stddev": null
+          },
+          "hi": {
+            "line": 347,
+            "wavelength_nm": 680,
+            "rho": 0.617683,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.650159,
+          "weight_hi": 0,
+          "lo": {
+            "line": 367,
+            "wavelength_nm": 700,
+            "rho": 0.650159,
+            "stddev": null
+          },
+          "hi": {
+            "line": 367,
+            "wavelength_nm": 700,
+            "rho": 0.650159,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.679676,
+          "weight_hi": 0,
+          "lo": {
+            "line": 387,
+            "wavelength_nm": 720,
+            "rho": 0.679676,
+            "stddev": null
+          },
+          "hi": {
+            "line": 387,
+            "wavelength_nm": 720,
+            "rho": 0.679676,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.703601,
+          "weight_hi": 0,
+          "lo": {
+            "line": 407,
+            "wavelength_nm": 740,
+            "rho": 0.703601,
+            "stddev": null
+          },
+          "hi": {
+            "line": 407,
+            "wavelength_nm": 740,
+            "rho": 0.703601,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.720176,
+          "weight_hi": 0,
+          "lo": {
+            "line": 427,
+            "wavelength_nm": 760,
+            "rho": 0.720176,
+            "stddev": null
+          },
+          "hi": {
+            "line": 427,
+            "wavelength_nm": 760,
+            "rho": 0.720176,
+            "stddev": null
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.733636,
+          "weight_hi": 0,
+          "lo": {
+            "line": 447,
+            "wavelength_nm": 780,
+            "rho": 0.733636,
+            "stddev": null
+          },
+          "hi": {
+            "line": 447,
+            "wavelength_nm": 780,
+            "rho": 0.733636,
+            "stddev": null
+          }
+        }
+      ],
+      "rho": [
+        0.074875,
+        0.100502,
+        0.150359,
+        0.189928,
+        0.212324,
+        0.230147,
+        0.248614,
+        0.271445,
+        0.302736,
+        0.342523,
+        0.388127,
+        0.437623,
+        0.48858,
+        0.537869,
+        0.58117,
+        0.617683,
+        0.650159,
+        0.679676,
+        0.703601,
+        0.720176,
+        0.733636
+      ]
+    }
+  ],
+  "refused": []
+}
