@@ -517,7 +517,7 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
     }
     for (i, &source) in permutation.iter().take(18_000).enumerate() {
         let id = &ids[i * 32..(i + 1) * 32];
-        let at = |j| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
+        let at = |j: usize| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
         let anchor = anchors[source];
         assert_eq!(at(0), anchor.part);
         assert_eq!(at(1), anchor.triangle);
