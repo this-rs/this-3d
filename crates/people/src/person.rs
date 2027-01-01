@@ -437,6 +437,7 @@ pub fn make_with_shared_head_material_pair(
         finish,
         CaptureRoots::None,
         Some(&capture),
+        None,
         |_, _, _, _| (),
     )
     .person;
@@ -450,6 +451,85 @@ pub fn make_with_shared_head_material_pair(
 struct HeadMaterialCapture<'a> {
     mask: &'a zones::anatomical_support::HeadMask,
     maps: std::cell::RefCell<[Option<Maps>; 2]>,
+}
+
+
+/// Optional long-guide aggregation experiment, independent of the material
+/// pair. The candidate must preserve every retained source root ID and root
+/// position; if a jointly solved path is lost the entire pair is refused.
+/// Fresh follicle emission, physical curve contact and visible shading are
+/// not qualified by this pair.
+pub struct SharedHeadLocksPair {
+    pub source: PersonWithRootAnchors,
+    pub candidate: PersonWithRootAnchors,
+    pub receipt: locks::SharedGroupReceipt,
+    /// New globally solved paths whose root was not in the retained legacy
+    /// set are not admitted by this experiment.
+    pub not_in_legacy: [usize; 2],
+}
+
+type HeadLocksResult = Result<([Vec<locks::AnchoredLong>; 2], locks::SharedGroupReceipt), &'static str>;
+type HeadLocksCapture = std::cell::RefCell<Option<HeadLocksResult>>;
+
+pub fn make_with_shared_head_locks_pair(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+) -> Result<SharedHeadLocksPair, &'static str> {
+    if g.hair.top < hair::LONG || !(0.0..=1.0).contains(&finish.hair) || finish.hair == 0.0 {
+        return Err("no retained long-source population requested");
+    }
+    let capture = HeadLocksCapture::new(None);
+    let source = make_internal_with_material(
+        g,
+        wears,
+        finish,
+        CaptureRoots::Provenance,
+        None,
+        Some(&capture),
+        |_, _, _, _| (),
+    )
+    .into_owner()
+    .0;
+    let (guides, receipt) = capture.into_inner().ok_or("shared source not captured")??;
+    let mut candidate = source.clone();
+    let mut not_in_legacy = [0; 2];
+    let factor = if finish.hair < 1.0 {
+        finish.hair.powf(-0.5)
+    } else {
+        1.0
+    };
+    for (part, global) in guides.into_iter().enumerate() {
+        let n = global.len();
+        let mut by_id: HashMap<u32, locks::AnchoredLong> =
+            global.into_iter().map(|g| (g.anchor.ordinal, g)).collect();
+        if by_id.len() != n {
+            return Err("duplicate global source identity");
+        }
+        let roots = &source.sidecar.roots[part];
+        let old = &source.person.locks[part];
+        if roots.len() != old.len() {
+            return Err("detached legacy source identities");
+        }
+        let mut changed = Vec::with_capacity(old.len());
+        for (root, old) in roots.iter().zip(old) {
+            let guide = by_id.remove(&root.ordinal).ok_or("legacy root lost in joint solution")?;
+            if guide.anchor != *root
+                || guide.on != old.on
+                || guide.nodes[0] != old.nodes[0]
+                || guide.colour != old.colour
+                || (guide.wide * factor).to_bits() != old.wide.to_bits()
+            {
+                return Err("joint solution changed source identity");
+            }
+            let mut guide = guide.into_long();
+            guide.wide = old.wide;
+            changed.push(guide);
+        }
+        candidate.person.locks[part] = changed;
+        not_in_legacy[part] = by_id.len();
+    }
+    Ok(SharedHeadLocksPair { source, candidate, receipt, not_in_legacy })
 }
 
 /// Capture of evidence is distinct from changing the admitted guide population.
@@ -501,7 +581,7 @@ fn make_internal<T>(
     capture: CaptureRoots,
     inspect: impl FnOnce(&Person, &Surface, &[Vec<u32>], crate::source_support::SourceInput<'_>) -> T,
 ) -> MadePerson<T> {
-    make_internal_with_material(g, wears, finish, capture, None, inspect)
+    make_internal_with_material(g, wears, finish, capture, None, None, inspect)
 }
 
 fn make_internal_with_material<T>(
@@ -510,6 +590,7 @@ fn make_internal_with_material<T>(
     finish: Finish,
     capture: CaptureRoots,
     material: Option<&HeadMaterialCapture<'_>>,
+    shared_locks: Option<&HeadLocksCapture>,
     inspect: impl FnOnce(&Person, &Surface, &[Vec<u32>], crate::source_support::SourceInput<'_>) -> T,
 ) -> MadePerson<T> {
     let m = Model::shipped();
@@ -1067,6 +1148,40 @@ fn make_internal_with_material<T>(
         skin(Part::Face, finish.side, &mut dice),
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
+    if let Some(capture) = shared_locks {
+        let make_ground = |part| {
+            let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
+            triangles(&quads)
+                .map(|t| (t.map(|v| v[0] as u32), t.map(|v| s.uv[v[1]])))
+                .unzip::<_, _, Vec<_>, Vec<_>>()
+        };
+        let (fc, fu) = make_ground(Part::Face);
+        let (hc, hu) = make_ground(Part::Scalp);
+        let result = if fc != original_face || hc != original_head {
+            Err("shared source triangles changed")
+        } else {
+            let face = Ground {
+                part: Part::Face,
+                triangles: &fc,
+                uv: &fu,
+                places: &p,
+                normals: &n,
+                neutral: &neutral,
+                seen: &seen,
+            };
+            let scalp = Ground {
+                part: Part::Scalp,
+                triangles: &hc,
+                uv: &hu,
+                places: &p,
+                normals: &n,
+                neutral: &neutral,
+                seen: &seen,
+            };
+            locks::grow_shared_head(g, [&face, &scalp], &is_skin)
+        };
+        *capture.borrow_mut() = Some(result);
+    }
     let mut skins = [face, head];
     let HairPart {
         long: face_locks,

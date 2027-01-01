@@ -296,38 +296,7 @@ pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Ve
         ground,
         kept,
         salt,
-        |sample| {
-            let RootSample {
-                rank,
-                ordinal,
-                u,
-                w,
-                q,
-                normal,
-                thick,
-            } = sample;
-            let uv = ground.uv[rank];
-            RootAnchor {
-                part: match ground.part {
-                    crate::model::Part::Face => 0,
-                    crate::model::Part::Scalp => 1,
-                    _ => u32::MAX,
-                },
-                triangle: rank as u32,
-                vertices: ground.triangles[rank],
-                seed: g.seed,
-                ordinal: ordinal as u32,
-                bary: [1.0 - u - w, u, w],
-                normal: normal.to_array(),
-                scalp_mask: thick,
-                root_mask: zones::root_scalp(
-                    ground.part,
-                    (uv[0] * (1.0 - u - w) + uv[1] * u + uv[2] * w) * zones::SIDE,
-                    q,
-                    g.hair.gone,
-                ),
-            }
-        },
+        |sample| anchor_for(g, ground, sample),
         |long, anchor| AnchoredLong {
             long,
             anchor,
@@ -347,6 +316,59 @@ struct RootSample {
     normal: Vec3,
     thick: f32,
 }
+fn anchor_for(g: &Genes, ground: &Ground, sample: RootSample) -> RootAnchor {
+    let RootSample {
+        rank,
+        ordinal,
+        u,
+        w,
+        q,
+        normal,
+        thick,
+    } = sample;
+    let uv = ground.uv[rank];
+    RootAnchor {
+        part: match ground.part {
+            crate::model::Part::Face => 0,
+            crate::model::Part::Scalp => 1,
+            _ => u32::MAX,
+        },
+        triangle: rank as u32,
+        vertices: ground.triangles[rank],
+        seed: g.seed,
+        ordinal: ordinal as u32,
+        bary: [1.0 - u - w, u, w],
+        normal: normal.to_array(),
+        scalp_mask: thick,
+        root_mask: zones::root_scalp(
+            ground.part,
+            (uv[0] * (1.0 - u - w) + uv[1] * u + uv[2] * w) * zones::SIDE,
+            q,
+            g.hair.gone,
+        ),
+    }
+}
+// The roots, one by one, each with the lock it belongs to.
+struct Root<A> {
+    place: Vec3,
+    anchor: A,
+    normal: Vec3,
+    q: Vec3,
+    on: u32,
+    lock: IVec3,
+    /// The locks beside it, and how much each counts; the wisp it is of.
+    beside: [(IVec3, f32); BESIDE],
+    wisp: IVec3,
+    length: f32,
+    fine: f32,
+    /// What part of its lock's length it has: down that has just become hair is short.
+    short: f32,
+}
+const LOCK: f32 = 0.0095;
+const BESIDE: usize = 3;
+// (A wisp: some tens of hairs that hold together, inside a lock.)
+const WISP: f32 = 0.0034;
+
 fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
     g: &Genes,
     ground: &Ground,
@@ -355,42 +377,21 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
     capture: impl Fn(RootSample) -> A,
     finish: impl Fn(Long, A) -> O + Sync,
 ) -> Vec<O> {
-    let around = Around::new(ground.places, ground.normals, kept);
-    let mut d = Dice(g.seed ^ 0x10C5);
-    let style = Style {
-        part: d.both() * 0.55,
-        back: if g.hair.curl < 0.7 && d.one() < 0.3 {
-            1.0
-        } else {
-            0.0
-        },
-        full: d.within(0.7, 1.15) * (1.0 + 0.9 * g.hair.curl),
-        wave: 0.0045 * lisse(0.02, 0.35, g.hair.curl) * d.within(0.8, 1.2),
-        every: d.within(0.085, 0.125),
-        first: d.one(),
-    };
+    let (roots, salts) = collect_roots(g, ground, salt, capture);
+    solve_roots(g, ground, kept, roots, salts, finish)
+        .0
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn collect_roots<A: Copy>(
+    g: &Genes,
+    ground: &Ground,
+    salt: u64,
+    capture: impl Fn(RootSample) -> A,
+) -> (Vec<Root<A>>, Vec<u64>) {
     let mut d = Dice(g.seed ^ 0x4A18 ^ salt);
-    let tone = dye(g.hair.brown, g.hair.red);
-    // The roots, one by one, each with the lock it belongs to.
-    struct Root<A> {
-        place: Vec3,
-        anchor: A,
-        normal: Vec3,
-        q: Vec3,
-        on: u32,
-        lock: IVec3,
-        /// The locks beside it, and how much each counts; the wisp it is of.
-        beside: [(IVec3, f32); BESIDE],
-        wisp: IVec3,
-        length: f32,
-        fine: f32,
-        /// What part of its lock's length it has: down that has just become hair is short.
-        short: f32,
-    }
-    const LOCK: f32 = 0.0095;
-    const BESIDE: usize = 3;
-    // (A wisp: some tens of hairs that hold together, inside a lock.)
-    const WISP: f32 = 0.0034;
     // The nearest of points strewn over the head, one in each cell of a grid: which ones, and how far.
     let strewn = |q: Vec3, size: f32, salt: u32| -> [(IVec3, f32); 1 + BESIDE] {
         let cell = (q / size).floor().as_ivec3();
@@ -473,6 +474,33 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
             });
         }
     }
+    let salts: Vec<u64> = roots.iter().map(|_| d.bits()).collect();
+    (roots, salts)
+}
+
+fn solve_roots<A: Copy + Send + Sync, O: Send + Clone>(
+    g: &Genes,
+    ground: &Ground,
+    kept: &[bool],
+    roots: Vec<Root<A>>,
+    salts: Vec<u64>,
+    finish: impl Fn(Long, A) -> O + Sync,
+) -> (Vec<Option<O>>, [usize; 2]) {
+    let around = Around::new(ground.places, ground.normals, kept);
+    let mut d = Dice(g.seed ^ 0x10C5);
+    let style = Style {
+        part: d.both() * 0.55,
+        back: if g.hair.curl < 0.7 && d.one() < 0.3 {
+            1.0
+        } else {
+            0.0
+        },
+        full: d.within(0.7, 1.15) * (1.0 + 0.9 * g.hair.curl),
+        wave: 0.0045 * lisse(0.02, 0.35, g.hair.curl) * d.within(0.8, 1.2),
+        every: d.within(0.085, 0.125),
+        first: d.one(),
+    };
+    let tone = dye(g.hair.brown, g.hair.red);
     // Each lock's way: from the middle of its roots.
     // (Of each lock: the sums of the places, the normals, the places on the neutral head and the lengths of its hairs, and how many they are.)
     type Sums = (Vec3, Vec3, Vec3, f32, f32);
@@ -516,8 +544,8 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         let w = wisps.entry(r.wisp).or_default();
         *w = (w.0 + r.place, w.1 + 1.0);
     }
-    let salts: Vec<u64> = roots.iter().map(|_| d.bits()).collect();
-    let all: Vec<Option<O>> = each(roots.len(), |i| {
+    let group_counts = [keys.len(), wisps.len()];
+    let all = each(roots.len(), |i| {
         let r = &roots[i];
         let k = rank[&r.lock];
         if lost[k] {
@@ -620,7 +648,156 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
             r.anchor,
         ))
     });
-    all.into_iter().flatten().collect()
+    (all, group_counts)
+}
+
+
+/// Receipt of the shared aggregation of the *legacy source candidates*.
+/// It does not certify a chart-free follicle sampler or new collision geometry.
+#[derive(Clone, Debug)]
+pub struct SharedGroupReceipt {
+    pub candidates: [usize; 2],
+    pub separate_locks: [usize; 2],
+    pub separate_wisps: [usize; 2],
+    pub common_locks: usize,
+    pub common_wisps: usize,
+    pub solved_locks: usize,
+    pub solved_wisps: usize,
+    pub rejected: Vec<RootAnchor>,
+}
+
+/// The original Face and Scalp proposal streams, solved together by the
+/// exact same lock/wisp kernel. The local source identities, order and random
+/// salts are retained; only one path and one middle exist per spatial cell.
+/// No attempt is made here to reinterpret the original proposal population.
+pub(crate) fn grow_shared_head(
+    g: &Genes,
+    grounds: [&Ground<'_>; 2],
+    kept: &[bool],
+) -> Result<([Vec<AnchoredLong>; 2], SharedGroupReceipt), &'static str> {
+    use crate::model::Part;
+    use std::collections::{BTreeSet, HashSet};
+    let [face, scalp] = grounds;
+    if face.part != Part::Face
+        || scalp.part != Part::Scalp
+        || !std::ptr::eq(face.places, scalp.places)
+        || !std::ptr::eq(face.neutral, scalp.neutral)
+        || !std::ptr::eq(face.normals, scalp.normals)
+        || !std::ptr::eq(face.seen, scalp.seen)
+        || kept.len() != face.places.len()
+        || face.neutral.len() != face.places.len()
+        || face.normals.len() != face.places.len()
+    {
+        return Err("unrelated source owners");
+    }
+    let mut triangles = BTreeSet::new();
+    for ground in grounds {
+        if ground.triangles.len() != ground.uv.len() {
+            return Err("incomplete chart");
+        }
+        for &t in ground.triangles {
+            if t.iter().any(|r| *r as usize >= face.places.len()) {
+                return Err("invalid source rank");
+            }
+            if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
+                continue;
+            }
+            let mut k = t;
+            k.sort_unstable();
+            if !triangles.insert(k) {
+                return Err("duplicate source triangle");
+            }
+        }
+    }
+    let (mut roots, mut salts) = collect_roots(g, face, Part::Face as u64, |s| anchor_for(g, face, s));
+    let (mut head, head_salts) =
+        collect_roots(g, scalp, Part::Scalp as u64, |s| anchor_for(g, scalp, s));
+    let candidates = [roots.len(), head.len()];
+    let cells = |rs: &[Root<RootAnchor>], f: fn(&Root<RootAnchor>) -> IVec3| -> HashSet<IVec3> {
+        rs.iter().map(f).collect()
+    };
+    let a = cells(&roots, |r| r.lock);
+    let b = cells(&head, |r| r.lock);
+    let c = cells(&roots, |r| r.wisp);
+    let d = cells(&head, |r| r.wisp);
+    let separate_locks = [a.len(), b.len()];
+    let separate_wisps = [c.len(), d.len()];
+    let common_locks = a.intersection(&b).count();
+    let common_wisps = c.intersection(&d).count();
+    roots.append(&mut head);
+    salts.extend(head_salts);
+    let ids: Vec<_> = roots.iter().map(|r| r.anchor).collect();
+    let unique: BTreeSet<_> = ids.iter().map(|r| (r.seed, r.part, r.ordinal)).collect();
+    if unique.len() != ids.len() {
+        return Err("duplicate source identity");
+    }
+    let (solved, [solved_locks, solved_wisps]) = solve_roots(
+        g,
+        face,
+        kept,
+        roots,
+        salts,
+        |long, anchor| AnchoredLong { long, anchor, admission_applied: false },
+    );
+    if solved.len() != ids.len()
+        || solved_locks != separate_locks.iter().sum::<usize>() - common_locks
+        || solved_wisps != separate_wisps.iter().sum::<usize>() - common_wisps
+    {
+        return Err("incomplete shared aggregation");
+    }
+    let mut guides = [Vec::new(), Vec::new()];
+    let mut rejected = Vec::new();
+    for (id, result) in ids.into_iter().zip(solved) {
+        if let Some(result) = result {
+            if result.anchor != id {
+                return Err("source identity changed");
+            }
+            guides[id.part as usize].push(result);
+        } else {
+            rejected.push(id);
+        }
+    }
+    Ok((guides, SharedGroupReceipt {
+        candidates, separate_locks, separate_wisps, common_locks, common_wisps,
+        solved_locks, solved_wisps, rejected,
+    }))
+}
+
+#[cfg(test)]
+mod shared_group_tests {
+    use super::*;
+    use crate::model::Part;
+
+    #[test]
+    fn unrelated_ground_owners_are_refused_before_sampling() {
+        let g = Genes::drawn(31, -1.0, 26.0, 0.4);
+        let points = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let unrelated = points;
+        let normal = [Vec3::Z; 3];
+        let seen = [1.0; 3];
+        let face = Ground {
+            part: Part::Face,
+            triangles: &[],
+            uv: &[],
+            places: &points,
+            normals: &normal,
+            neutral: &points,
+            seen: &seen,
+        };
+        let scalp = Ground {
+            part: Part::Scalp,
+            triangles: &[],
+            uv: &[],
+            places: &unrelated,
+            normals: &normal,
+            neutral: &points,
+            seen: &seen,
+        };
+        assert_eq!(
+            grow_shared_head(&g, [&face, &scalp], &[true; 3]).unwrap_err(),
+            "unrelated source owners"
+        );
+    }
 }
 
 // A root's stable source identity never depends on which other roots are kept.
