@@ -28,9 +28,9 @@ echo "7f1ceb6cf6f319a282682002064c385d82e9631421351339046322d83ded3a9e  $out/par
 node "$nadir/web/test/nadir-native-source.mjs" "$out/source" "$out/parcel/source.json" > "$out/source.log"
 node "$nadir/web/test/nadir-native-shop.mjs" "$out/source" > "$out/shop.log"
 node web/test/nadir-native-ground-inputs.mjs "$nadir" "$out/source" "$out/inputs" > "$out/inputs.log"
-cook=(cargo run --release --locked -p this-3d-clusters --features ground-material-witness)
+cook=(cargo run --release --locked -p this-3d-clusters)
 "${cook[@]}" --example nadir_scene -- "$out/source" "$out/parcel" "$out/base"
-"${cook[@]}" --example nadir_ground_material -- "$out/source" "$out/base" "$out/inputs" \
+"${cook[@]}" --features ground-material-witness --example nadir_ground_material -- "$out/source" "$out/base" "$out/inputs" \
   "$nadir/web/examples/descent/materials" "$out/candidate"
 node web/test/nadir-native-ground-verify.mjs "$out/source" "$out/base" "$out/candidate" "$out/inputs" | tee "$out/verification.json"
 (cd "$out" && sha256sum {source,parcel,base,inputs,candidate}/* > sha256sums.txt)

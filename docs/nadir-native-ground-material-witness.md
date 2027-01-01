@@ -29,8 +29,12 @@ The driver verifies both revisions and trees, the pinned parcel GLB, original
 source fields, district ownership, floor clearance, and all three decoded
 triangle counts. The material oracle also checks the oriented geometry,
 camera, lamps, texture charts and unchanged interior and district bytes.
-The output records the actual source revision, toolchain, file digests and
-candidate commit. Canvas rasterization may depend on browser and system fonts.
+Cook the baseline with default features. Enable `float_roundtrip` only for
+the material pass. Enabling it in the baseline also changes the parsed source
+numbers. A local comparison of the two scenes can then succeed despite drift
+from the archive. The verifier pins all five input fields and the original
+scene, CLUS and PICS hashes. The output also records the source revision,
+toolchain, file digests and candidate commit. Canvas rasterization may depend on browser and system fonts.
 
 ## Historical inputs
 

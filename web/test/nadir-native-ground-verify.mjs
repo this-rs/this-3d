@@ -64,11 +64,39 @@ const sourceKeys=new Map(),rays={};for(let i=0;i<index.length/12;i++){
 for(const file of ['interior.clus','interior.pics','district.clus','district.pics'])assert.equal(hash(bytes(base,file)),hash(bytes(candidate,file)));
 const sc0=json(base,'scene.json'),sc1=json(candidate,'scene.json');assert.deepEqual(sc1.pictures,[...sc0.pictures,'terrain.pics']);assert.deepEqual(sc1.matters.slice(0,-1),sc0.matters);assert.equal(sc1.matters.at(-1).picture,15);assert.deepEqual({...sc1,pictures:sc0.pictures,matters:sc0.matters},sc0);
 const p=bytes(candidate,'terrain.pics'),u=i=>p.readUInt32LE(i*4);assert.equal(p.subarray(0,4).toString(),'PICS');assert.deepEqual([u(1),u(2),u(3),u(8),u(9),u(10),u(11)],[1,1,86,1024,1024,0,10]);const ranges=Array.from({length:86},(_,i)=>{const from=u(u(4)+2*i)*4,n=u(u(4)+2*i+1);assert.ok(from>=(u(4)+172)*4&&n>0&&from+n<=p.length);return [from,from+n]}).sort((a,b)=>a[0]-b[0]);for(let i=1;i<ranges.length;i++)assert.ok(ranges[i-1][1]<=ranges[i][0]);
-const raw=json(inputs,'inputs.json');for(const [file,expected] of Object.entries(raw.hashes)){const b=bytes(inputs,file);assert.equal(b.length,expected.bytes);assert.equal(hash(b),expected.sha256)}
+// Compare against the independently archived #474 inputs. A receipt generated
+// alongside a modified field could otherwise authenticate its own mutation.
+const raw=json(inputs,'inputs.json');
+assert.equal(raw.sourceCommit,'45babd877bfb75e78e9b24eb3e2cb50882bf20fd');
+assert.equal(raw.id,origin.id);
+assert.deepEqual(raw.frame,origin.frame);
+assert.deepEqual(raw.views,origin.views);
+const pinned={
+  'terrain-material-inputs.f32':'926c3a651beba650cbc17aa4e1c87e9e8c4343551bf057ae0da7ac41e98bd20b',
+  'substrate.rgba':'98f8f25cbc631feb2ce3276fea9cd94865b32de6a0e52e28d9af006abcdd8976',
+  'path.rgba':'eed0575d13b44e65afce8c1b9debb007d389bc69dce6cda6a484002dab089223',
+  'bedding.rgba':'5b1c7b3c85d93f997ad9153861cdda73e94ca5cd5de21fcac35442b3935fcf70',
+  'wind.rgba':'8bdffb1878d3f4989c1e2ca023ef4d01c202c8a0fff59d53a719759b28837d17'
+};
+assert.deepEqual(Object.keys(raw.hashes).sort(),Object.keys(pinned).sort());
+for(const [file,expected] of Object.entries(pinned)){
+  const b=bytes(inputs,file);
+  assert.equal(b.length,raw.hashes[file].bytes);
+  assert.equal(raw.hashes[file].sha256,expected,file);
+  assert.equal(hash(b),expected,file);
+}
 const w=bytes(inputs,'terrain-material-inputs.f32'),rgb=bytes(candidate,'terrain-color.rgb'),norm=bytes(candidate,'terrain-bumps.rgb'),grain=bytes(candidate,'terrain-grain.rgb');assert.equal(w.length,1024**2*24);assert.equal(rgb.length,1024**2*3);assert.equal(rgb.length,norm.length);assert.equal(rgb.length,grain.length);let rgbMin=[255,255,255],rgbMax=[0,0,0],roughMin=255,roughMax=0;
 for(let i=0;i<1024**2;i++){
   const fractions=[0,1,2,3].map(k=>w.readFloatLE(i*24+4*k));assert.ok(fractions.every(v=>Number.isFinite(v)&&v>=0));assert.ok(Math.abs(fractions.reduce((a,b)=>a+b)-1)<1e-5);
   const rough=fractions.reduce((sum,v,j)=>sum+v*[.67,.88,.79,.82][j],0);const n=Array.from(norm.subarray(3*i,3*i+3),x=>x/127.5-1);assert.ok(Math.abs(Math.hypot(...n)-1)<=.007&&n[2]>=0);
   assert.equal(grain[i*3],255);assert.equal(grain[i*3+2],0);assert.ok(Math.abs(grain[i*3+1]/255-rough)<=.5/255+1e-6);roughMin=Math.min(roughMin,grain[i*3+1]);roughMax=Math.max(roughMax,grain[i*3+1]);for(let k=0;k<3;k++){rgbMin[k]=Math.min(rgbMin[k],rgb[i*3+k]);rgbMax[k]=Math.max(rgbMax[k],rgb[i*3+k])}
 }
-console.log(JSON.stringify({sourceCommit:raw.sourceCommit,orientedTriangles:a.triangles.size,gridM:a.step,materialCounts:b.count,uvMetricErrorMm:b.uvError*256*1000,rayTriangles:rays,cameraAndLampsExact:true,interiorAndDistrictBytesExact:true,picsPages:86,picsNonOverlapping:true,rgbMin,rgbMax,roughnessBytes:[roughMin,roughMax],waterAndFoliageAdmission:false},null,2));
+// The default scene must be cooked before enabling float_roundtrip on the
+// material pass. Comparing only to a newly generated base misses that drift.
+const outputs={
+  'scene.json':'9f994d6c1a145158c41ad733499f50c177c0867651de5c7c6f67cc05aa32848f',
+  'terrain.clus':'2bd21f7b3c19956c1eb06632516aa2ca8267d4a964beead605cef21422f22362',
+  'terrain.pics':'2994244ee45c6ae168fa6edd250e541c450d70b7ce5437df127a7c1c061617f8'
+};
+for(const [file,expected] of Object.entries(outputs))assert.equal(hash(bytes(candidate,file)),expected,file);
+console.log(JSON.stringify({outputs,sourceCommit:raw.sourceCommit,orientedTriangles:a.triangles.size,gridM:a.step,materialCounts:b.count,uvMetricErrorMm:b.uvError*256*1000,rayTriangles:rays,cameraAndLampsExact:true,interiorAndDistrictBytesExact:true,picsPages:86,picsNonOverlapping:true,rgbMin,rgbMax,roughnessBytes:[roughMin,roughMax],waterAndFoliageAdmission:false},null,2));
