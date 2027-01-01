@@ -124,7 +124,7 @@ pub(crate) fn refine(
         || m.material_chart.is_some()
         || !m.over.is_empty()
         || m.indices.len() % 3 != 0
-        || m.vertices.len() % STRIDE != 0
+        || !m.vertices.len().is_multiple_of(STRIDE)
         || !normal.is_finite()
         || normal.abs().max_element() != 1.0
         || normal.abs().element_sum() != 1.0
@@ -190,7 +190,7 @@ pub(crate) fn refine(
         let mut weights = [0.; 13];
         for t in TRI {
             let a = area(t.map(|i| p[i]), n);
-            if !(a > 0.) {
+            if a.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
                 return Err("degenerate refined projected triangle".into());
             }
             for i in t {
@@ -277,7 +277,7 @@ pub(crate) fn refine(
         for t in TRI {
             let points = t.map(|i| p[i]);
             let a = area(points, n);
-            if !(a > 0.) {
+            if a.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
                 return Err("rounded masonry detail folded".into());
             }
             total_area += a;
