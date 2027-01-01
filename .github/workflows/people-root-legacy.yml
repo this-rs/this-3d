@@ -1,0 +1,88 @@
+name: Legacy People root-sidecar compatibility
+on:
+  pull_request:
+    paths:
+      - 'crates/people/**'
+      - 'experiments/people-root-legacy/**'
+      - '.github/workflows/people-root-legacy.yml'
+permissions:
+  contents: read
+jobs:
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      # #502's original baseline56bf vs a2d45b4d proof remains historical
+      # (CI 53141635078, receipt 18403295173). #508 intentionally changes
+      # eye-corner topology; do not compare that changed producer to 56bf.
+      # Here the exact same #508 producer before root capture is the control.
+      - uses: actions/checkout@v4
+        with:
+          ref: fb43e940426f2363cdd4bb252642c513c431ed5c
+          path: legacy-baseline
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Same native producer, old source literals and byte equality
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git -C legacy-baseline rev-parse HEAD)" = fb43e940426f2363cdd4bb252642c513c431ed5c
+          results="$RUNNER_TEMP/root-legacy"
+          mkdir -p "$results"
+          {
+            echo 'candidate with root capture opt-out:'
+            git rev-parse HEAD HEAD^{tree}
+            echo 'same #508 producer before root capture:'
+            git -C legacy-baseline rev-parse HEAD HEAD^{tree}
+            rustc -Vv
+            sha256sum experiments/people-root-legacy/witness.rs Cargo.lock legacy-baseline/Cargo.lock
+          } > "$results/source.txt"
+          cmp Cargo.lock legacy-baseline/Cargo.lock
+          # The exact same external consumer is copied to both isolated sources.
+          for checkout in . legacy-baseline; do
+            test ! -e "$checkout/crates/people/examples/root_legacy_witness.rs"
+            cp experiments/people-root-legacy/witness.rs "$checkout/crates/people/examples/root_legacy_witness.rs"
+          done
+          (
+            cd legacy-baseline
+            cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/old"
+          )
+          cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/new"
+          for name in long no-long; do
+            for form in portrait lead scene; do
+              cmp "$results/old/$name-$form.glb" "$results/new/$name-$form.glb"
+            done
+          done
+          sha256sum "$results"/{old,new}/*.glb > "$results/GLB-SHA256SUMS"
+          rm crates/people/examples/root_legacy_witness.rs legacy-baseline/crates/people/examples/root_legacy_witness.rs
+      - name: Native root masks, adverse sidecar and empty root export
+        run: |
+          set -euxo pipefail
+          cargo test --locked --release -p this-3d-people --test root_admission -- --nocapture
+          cargo test --locked --release -p this-3d-people --lib root_sidecar_tests
+          cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
+          cargo fmt -p this-3d-people -- --check
+      - name: Native animated provenance-only Lead pair
+        run: |
+          set -euxo pipefail
+          results="$RUNNER_TEMP/root-legacy"
+          cargo test --locked --release -p this-3d-people --test root_provenance_animation -- --nocapture --test-threads=1 |& tee "$results/provenance-animation.txt"
+          grep -E '^test result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$results/provenance-animation.txt"
+          grep -F 'native public source-ground sidecar unchanged across animation and conforming pair; not physical attachment' "$results/provenance-animation.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: people-root-legacy-receipt
+          path: |
+            ${{ runner.temp }}/root-legacy/source.txt
+            ${{ runner.temp }}/root-legacy/GLB-SHA256SUMS
+            ${{ runner.temp }}/root-legacy/provenance-animation.txt
+          if-no-files-found: error

@@ -139,6 +139,52 @@ pub struct Person {
     pub became: Vec<[Vec<Vec3>; 2]>,
 }
 
+/// Opt-in read-only owner of the source-root sidecar. Discarding the sidecar
+/// restores the old standalone Person; no mutable access can detach its ranks.
+#[derive(Clone)]
+pub struct PersonWithRootAnchors {
+    person: Person,
+    sidecar: RootSidecarV2,
+}
+#[derive(Clone)]
+struct RootSidecarV2 {
+    roots: [Vec<crate::hair_anchor::RootAnchor>; 2],
+    admission: Option<[locks::AdmissionReceipt; 2]>,
+}
+impl PersonWithRootAnchors {
+    pub fn person(&self) -> &Person {
+        &self.person
+    }
+    pub fn into_person(self) -> Person {
+        self.person
+    }
+    pub fn root_anchors(&self) -> &[Vec<crate::hair_anchor::RootAnchor>; 2] {
+        &self.sidecar.roots
+    }
+    pub fn hair_admission(&self) -> Option<&[locks::AdmissionReceipt; 2]> {
+        self.sidecar.admission.as_ref()
+    }
+    /// A detached snapshot of one part for inspection; never modifies the owner.
+    pub fn source_guides(&self, part: usize) -> Option<Vec<locks::AnchoredLong>> {
+        let guides = self.person.locks.get(part)?;
+        let roots = self.sidecar.roots.get(part)?;
+        if guides.len() != roots.len() {
+            return None;
+        }
+        Some(
+            guides
+                .iter()
+                .zip(roots)
+                .map(|(long, anchor)| locks::AnchoredLong {
+                    long: long.clone(),
+                    anchor: *anchor,
+                    admission_applied: self.sidecar.admission.is_some(),
+                })
+                .collect(),
+        )
+    }
+}
+
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
 /// its lids and its nostrils are cut finer still, to be seen from a hand away (the file then doubles: they are what moves the most).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -291,7 +337,25 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> {
 
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
 pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
-    make_internal(g, wears, finish, |_, _, _, _| ()).0
+    make_internal(g, wears, finish, CaptureRoots::None, |_, _, _, _| ()).person
+}
+
+/// Opt-in provenance without changing the legacy guide population.
+pub fn make_with_root_anchors(g: &Genes, wears: &Attire, finish: Finish) -> PersonWithRootAnchors {
+    make_internal(g, wears, finish, CaptureRoots::Provenance, |_, _, _, _| ())
+        .into_owner()
+        .0
+}
+
+/// Opt-in continuous anatomical root admission; source geometry only.
+pub fn make_with_root_admission(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+) -> PersonWithRootAnchors {
+    make_internal(g, wears, finish, CaptureRoots::Admission, |_, _, _, _| ())
+        .into_owner()
+        .0
 }
 
 /// Produce the original Person and an independent conforming render candidate.
@@ -305,9 +369,32 @@ pub fn make_with_render_topology(
     Person,
     Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
 ) {
-    make_internal(g, wears, finish, |person, s, points, _| {
+    let made = make_internal(g, wears, finish, CaptureRoots::None, |person, s, points, _| {
+        crate::render_topology::RenderTopology::from_person(person, s, points)
+    });
+    (made.person, made.evidence)
+}
+
+/// Combined native source owner, used only by the explicit paired exporter.
+/// Both optional products come from the same generation, not a second Person.
+pub(crate) fn make_with_root_anchors_and_render_topology(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+    admit: bool,
+) -> (
+    PersonWithRootAnchors,
+    Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
+) {
+    let capture = if admit {
+        CaptureRoots::Admission
+    } else {
+        CaptureRoots::Provenance
+    };
+    make_internal(g, wears, finish, capture, |person, s, points, _| {
         crate::render_topology::RenderTopology::from_person(person, s, points)
     })
+    .into_owner()
 }
 
 /// Keep attachment triangles as they were before the body cut. A hidden
@@ -317,20 +404,61 @@ pub fn make_with_support(
     wears: &Attire,
     finish: Finish,
 ) -> Result<(Person, crate::source_support::SupportAtlas), crate::source_support::SupportRefusal> {
-    let (person, support) = make_internal(g, wears, finish, |p, _, _, source| {
+    let made = make_internal(g, wears, finish, CaptureRoots::None, |p, _, _, source| {
         crate::source_support::capture(source, p)
     });
-    Ok((person, support?))
+    Ok((made.person, made.evidence?))
 }
 
-type SkinWithSupport = ((Mesh, Maps, Vec<Strand>), Vec<Long>, Vec<[u32; 3]>);
+/// Capture of evidence is distinct from changing the admitted guide population.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureRoots {
+    None,
+    Provenance,
+    Admission,
+}
+struct HairPart {
+    long: Vec<Long>,
+    roots: Option<Vec<crate::hair_anchor::RootAnchor>>,
+    admission: Option<locks::AdmissionReceipt>,
+}
+struct MadePerson<T> {
+    person: Person,
+    sidecar: Option<RootSidecarV2>,
+    evidence: T,
+}
+impl<T> MadePerson<T> {
+    fn into_owner(self) -> (PersonWithRootAnchors, T) {
+        (
+            PersonWithRootAnchors {
+                person: self.person,
+                sidecar: self.sidecar.expect("root capture requested"),
+            },
+            self.evidence,
+        )
+    }
+}
+
+// One thinning sequence for either guide representation.
+fn finish_long<T>(long: &mut Vec<T>, fraction: f32, field: impl Fn(&mut T) -> &mut Long) {
+    if fraction < 1.0 {
+        let mut d = Dice(9);
+        long.retain(|_| d.one() < fraction);
+        for l in long {
+            field(l).wide *= fraction.powf(-0.5);
+        }
+    }
+}
+
+type SkinWithSupport = ((Mesh, Maps, Vec<Strand>), HairPart, Vec<[u32; 3]>);
 
 fn make_internal<T>(
     g: &Genes,
     wears: &Attire,
     finish: Finish,
+    capture: CaptureRoots,
     inspect: impl FnOnce(&Person, &Surface, &[Vec<u32>], crate::source_support::SourceInput<'_>) -> T,
-) -> (Person, T) {
+) -> MadePerson<T> {
     let m = Model::shipped();
     let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
@@ -835,21 +963,41 @@ fn make_internal<T>(
             let j = (dice.one() * (i + 1) as f32) as usize;
             strands.swap(i, j.min(i));
         }
-        let mut long = if g.hair.top >= hair::LONG {
-            locks::grow(g, &ground, &is_skin, part as u64)
-        } else {
-            Vec::new()
-        };
-        if finish.hair < 1.0 {
-            let mut d = Dice(9);
-            long.retain(|_| d.one() < finish.hair);
-            for l in &mut long {
-                l.wide *= finish.hair.powf(-0.5);
+        let hair = if capture == CaptureRoots::None {
+            let mut long = if g.hair.top >= hair::LONG {
+                locks::grow(g, &ground, &is_skin, part as u64)
+            } else {
+                Vec::new()
+            };
+            finish_long(&mut long, finish.hair, |l| l);
+            HairPart {
+                long,
+                roots: None,
+                admission: None,
             }
-        }
+        } else {
+            let mut long = if g.hair.top >= hair::LONG {
+                locks::grow_anchored(g, &ground, &is_skin, part as u64)
+            } else {
+                Vec::new()
+            };
+            finish_long(&mut long, finish.hair, |l| &mut l.long);
+            let admission =
+                (capture == CaptureRoots::Admission).then(|| locks::admit_long(&mut long));
+            let roots = Some(long.iter().map(|l| l.anchor).collect());
+            let long = long
+                .into_iter()
+                .map(locks::AnchoredLong::into_long)
+                .collect();
+            HairPart {
+                long,
+                roots,
+                admission,
+            }
+        };
         (
             (mesh, paint(g, part, &quads, &s.uv, &body, side), strands),
-            long,
+            hair,
             corners,
         )
     };
@@ -857,7 +1005,30 @@ fn make_internal<T>(
         skin(Part::Face, finish.side, &mut dice),
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
-    let (mut skins, locks) = ([face, head], [over_face, over_head]);
+    let mut skins = [face, head];
+    let HairPart {
+        long: face_locks,
+        roots: face_roots,
+        admission: face_admission,
+    } = over_face;
+    let HairPart {
+        long: head_locks,
+        roots: head_roots,
+        admission: head_admission,
+    } = over_head;
+    let locks = [face_locks, head_locks];
+    let sidecar = match (face_roots, head_roots) {
+        (None, None) => None,
+        (Some(face), Some(head)) => Some(RootSidecarV2 {
+            roots: [face, head],
+            admission: match (face_admission, head_admission) {
+                (None, None) => None,
+                (Some(face), Some(head)) => Some([face, head]),
+                _ => unreachable!("one capture policy for both parts"),
+            },
+        }),
+        _ => unreachable!("one capture policy for both parts"),
+    };
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -1299,7 +1470,11 @@ fn make_internal<T>(
             corners: [&original_face, &original_head],
         },
     );
-    (person, evidence)
+    MadePerson {
+        person,
+        sidecar,
+        evidence,
+    }
 }
 
 /// A caruncle has one vertex per physical pole, then its unchanged rings.
