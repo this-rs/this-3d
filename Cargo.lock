@@ -931,6 +931,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-monitor"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "this-3d",
+]
+
+[[package]]
 name = "this-3d-native-world"
 version = "0.1.0"
 dependencies = [

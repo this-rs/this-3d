@@ -1,0 +1,10 @@
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":1000000,"suction_pa":1000,"viscosity_upas":1000,"duration_ms":125,"available_nl":23000,"absorbed_nl":0}
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":1000000,"suction_pa":1000,"viscosity_upas":4000,"duration_ms":125,"available_nl":23000,"absorbed_nl":0}
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":1000000,"suction_pa":1000,"viscosity_upas":1000,"duration_ms":125,"available_nl":23000,"absorbed_nl":5000}
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":1000000,"suction_pa":1000,"viscosity_upas":1000,"duration_ms":125,"available_nl":1700,"absorbed_nl":0}
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":1000000,"suction_pa":1000,"viscosity_upas":1000,"duration_ms":125,"available_nl":23000,"absorbed_nl":19400}
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":0,"suction_pa":1000,"viscosity_upas":1000,"duration_ms":125,"available_nl":23000,"absorbed_nl":0}
+{"area_mm2":20,"thickness_um":2000,"porosity_permille":500,"permeability_nm2":1000000,"suction_pa":0,"viscosity_upas":1000,"duration_ms":125,"available_nl":23000,"absorbed_nl":4700}
+{"area_mm2":19,"thickness_um":3100,"porosity_permille":310,"permeability_nm2":730000,"suction_pa":2630,"viscosity_upas":1650,"duration_ms":41,"available_nl":11050,"absorbed_nl":660}
+{"area_mm2":4,"thickness_um":1200,"porosity_permille":180,"permeability_nm2":85000,"suction_pa":6000,"viscosity_upas":1100,"duration_ms":60,"available_nl":900,"absorbed_nl":0}
+{"area_mm2":37,"thickness_um":930,"porosity_permille":600,"permeability_nm2":67000,"suction_pa":2431,"viscosity_upas":2000000,"duration_ms":120,"available_nl":11111,"absorbed_nl":0}
