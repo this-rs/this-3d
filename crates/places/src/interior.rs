@@ -15,7 +15,10 @@ use std::collections::BTreeSet;
 
 mod face_detail;
 pub mod flight;
-pub(crate) use face_detail::FaceDetailReceipt;
+pub use face_detail::FaceDetailReceipt;
+
+/// Upper bound for extra masonry triangles across all objects in one interior.
+pub const MAX_MASONRY_DETAIL_TRIANGLES: usize = 16_384;
 
 // A local coordinate chart: within 64 m even a translated f32 vertex has much less than 1 mm error.
 const BOUND: i32 = 64_000;
@@ -314,15 +317,18 @@ impl Interior {
         self.compile_impl(None).map(|(compiled, _)| compiled)
     }
 
-    /// Opt-in authored geometric relief while retaining exact measured room
-    /// envelopes and refusing to overrun the caller's extra triangle budget.
-    #[cfg(test)]
-    pub(crate) fn compile_with_masonry_face_detail(
+    /// Add geometric relief to eligible stone faces inside the measured envelopes.
+    /// The budget covers the whole interior. A cap above
+    /// [`MAX_MASONRY_DETAIL_TRIANGLES`] or below the required count rejects the
+    /// entire candidate. Use [`Self::compile`] for the original unrefined faces.
+    pub fn compile_with_masonry_face_detail(
         &self,
         cap: usize,
     ) -> Result<(Compiled, FaceDetailReceipt), String> {
-        if cap > 16_384 {
-            return Err("interior masonry detail cap exceeds 16384 extra triangles".into());
+        if cap > MAX_MASONRY_DETAIL_TRIANGLES {
+            return Err(format!(
+                "interior masonry detail cap exceeds {MAX_MASONRY_DETAIL_TRIANGLES} extra triangles"
+            ));
         }
         self.compile_impl(Some(cap))
     }

@@ -46,9 +46,13 @@ const TRI: [[usize; 3]; 20] = [
     [8, 12, 11],
 ];
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FaceDetailReceipt {
+/// Measurements of the refinement relative to the original masonry faces.
+/// Residuals are absolute volume differences after rounding positions to f32.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FaceDetailReceipt {
+    /// Refined stone face cells, each initially a pair of triangles.
     pub cells: usize,
+    /// Stone face cells kept at their original resolution.
     pub unchanged_cells: usize,
     pub added_triangles: usize,
     pub max_displacement_m: f64,
@@ -56,7 +60,7 @@ pub(crate) struct FaceDetailReceipt {
     pub sum_abs_volume_residual_m3: f64,
 }
 impl FaceDetailReceipt {
-    pub fn append(&mut self, r: Self) {
+    pub(crate) fn append(&mut self, r: Self) {
         self.cells += r.cells;
         self.unchanged_cells += r.unchanged_cells;
         self.added_triangles += r.added_triangles;
@@ -119,7 +123,7 @@ pub(crate) fn refine(
     seed: u32,
     cap: usize,
 ) -> Result<FaceDetailReceipt, String> {
-    if cap > 16_384
+    if cap > super::MAX_MASONRY_DETAIL_TRIANGLES
         || m.vertices.len() / STRIDE > u32::MAX as usize - cap / 2
         || m.material_chart.is_some()
         || !m.over.is_empty()
