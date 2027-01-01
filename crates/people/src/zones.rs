@@ -332,3 +332,172 @@ mod tests {
         );
     }
 }
+
+// A material/follicle field belongs to the neutral source support, not to an
+// exported chart. This experimental field deliberately covers only the
+// anatomical ear and scalp channels already modeled here. It cannot certify
+// follicle populations, other facial channels or tangent-space normal maps.
+#[cfg(test)]
+pub(crate) mod anatomical_support {
+    use super::*;
+    use crate::{model::Model, surface::Surface};
+
+    #[derive(Debug)]
+    pub(crate) struct HeadMask {
+        front: Vec<f32>,
+        neutral: Vec<Vec3>,
+        gone: f32,
+    }
+
+    impl HeadMask {
+        pub fn from_source(model: &Model, surface: &Surface, gone: f32) -> Option<Self> {
+            if !gone.is_finite() || !(0.0..=1.0).contains(&gone) {
+                return None;
+            }
+            let mut face_ear = vec![None::<f32>; model.neutral.len()];
+            if surface.sums.is_empty()
+                || (0..surface.sums.len()).any(|i| {
+                    surface.sums.row(i).any(|(r, w)| {
+                        r as usize >= model.neutral.len() || !w.is_finite()
+                    })
+                })
+            {
+                return None;
+            }
+            for q in model.quads.iter().filter(|q| q.part == Part::Face) {
+                for (rank, uv) in q.at.iter().zip(q.uv) {
+                    let i = *rank as usize;
+                    model.neutral.get(i)?;
+                    let on = *model.uv.get(uv as usize)? * SIDE;
+                    let e = crate::ear::front_mask(Vec2::new(on.x.min(SIDE - on.x), on.y));
+                    if !e.is_finite() {
+                        return None;
+                    }
+                    // Numerical agreement is required if a source point has
+                    // several Face UV copies. Never pick an arbitrary chart.
+                    if let Some(previous) = face_ear[i] {
+                        if (previous - e).abs() > 1e-6 {
+                            return None;
+                        }
+                    } else {
+                        face_ear[i] = Some(e);
+                    }
+                }
+            }
+            let front: Vec<f32> = face_ear
+                .into_iter()
+                .map(|face| face.unwrap_or(0.0))
+                .collect();
+            // The analytic field still evaluates its fine spatial variation
+            // at the actual sample, not on the coarse neutral vertices.
+            Some(Self {
+                front: surface.sums.values(&front),
+                neutral: surface.sums.apply(&model.neutral),
+                gone,
+            })
+        }
+
+        // Barycentric evaluation in the actual immutable source triangle.
+        // No UV, chart rank, per-part seed or re-projection enters the field.
+        pub fn sample(&self, rank: [u32; 3], b: [f32; 3]) -> Option<[f32; 2]> {
+            if b.iter()
+                .any(|w| !w.is_finite() || !(0.0..=1.0).contains(w))
+                || (b.iter().sum::<f32>() - 1.0).abs() > 1e-6
+            {
+                return None;
+            }
+            let (mut front, mut q) = (0.0, Vec3::ZERO);
+            for (r, w) in rank.into_iter().zip(b) {
+                front += *self.front.get(r as usize)? * w;
+                q += *self.neutral.get(r as usize)? * w;
+            }
+            if !front.is_finite() || !q.is_finite() {
+                return None;
+            }
+            let ear = crate::ear::leaf_with_front(q, front.clamp(0.0, 1.0));
+            let scalp = scalp_mask(q * 100.0, self.gone, true) * (1.0 - ear);
+            [ear, scalp]
+                .iter()
+                .all(|v| v.is_finite())
+                .then_some([ear, scalp])
+        }
+    }
+
+    #[test]
+    fn native_head_mask_is_one_source_field_across_selective_chart_splits() {
+        let model = Model::shipped();
+        let base = crate::surface::rounded(&model.quads, &model.uv, model.neutral.len(), 0);
+        let refined = crate::surface::finer(&base, &|part, _| part == Part::Face);
+        let links = crate::render_topology::anatomical_test_transitions(&refined).unwrap();
+        assert!(!links.is_empty());
+        let mut touched = 0;
+        let mut legacy_root_delta = 0.0f32;
+        // The source midpoint and UV projections are independent observations
+        // of a chart boundary, not a nearest-position assumption.
+        let neutral = refined.sums.apply(&model.neutral);
+        let uv_edge = |part, a, b| {
+            let mut matching = refined.quads.iter()
+                .filter(|q| q.part == part)
+                .filter_map(|q| {
+                    let n = if q.at[2] == q.at[3] { 3 } else { 4 };
+                    (0..n).find_map(|k| {
+                        let j = (k + 1) % n;
+                        let ends = [q.at[k], q.at[j]];
+                        let uv = [refined.uv[q.uv[k] as usize], refined.uv[q.uv[j] as usize]];
+                        if ends == [a, b] {
+                            Some(uv)
+                        } else if ends == [b, a] {
+                            Some([uv[1], uv[0]])
+                        } else {
+                            None
+                        }
+                    })
+                });
+            let one = matching.next().expect("proved boundary edge");
+            assert!(matching.next().is_none());
+            one
+        };
+        for gone in [0.0, 0.5, 1.0] {
+            let field = HeadMask::from_source(model, &refined, gone)
+                .expect("canonical source needs an unambiguous anatomical owner");
+            for t in &links {
+                let [a, b] = t.ends;
+                let m = t.middle;
+                let parts = [Part::Face, Part::Scalp];
+                let cp = parts[t.coarse];
+                let fp = parts[1 - t.coarse];
+                let [ca, cb] = uv_edge(cp, a, b);
+                let cuv = (ca + cb) * (0.5 * SIDE);
+                let fuv = uv_edge(fp, a, m)[1];
+                assert_eq!(fuv, uv_edge(fp, m, b)[0]);
+                let fuv = fuv * SIDE;
+                let q = neutral[m as usize] * 100.0;
+                legacy_root_delta = legacy_root_delta.max(
+                    (root_scalp(cp, cuv, q, gone) - root_scalp(fp, fuv, q, gone)).abs(),
+                );
+                let coarse = field.sample([a, b, b], [0.5, 0.5, 0.0]).unwrap();
+                let fine = field.sample([m, a, b], [1.0, 0.0, 0.0]).unwrap();
+                for k in 0..2 {
+                    assert!((coarse[k] - fine[k]).abs() <= 2e-6);
+                    touched += usize::from(coarse[k] > 0.0 && coarse[k] < 1.0);
+                    // Both portions interpolate the same source front
+                    // and neutral coordinate before evaluating the analytic field.
+                    for x in [0.25, 0.75] {
+                        let c = field.sample([a, b, b], [1.0 - x, x, 0.0]).unwrap();
+                        let u = if x < 0.5 {
+                            field.sample([a, m, m], [1.0 - 2.0 * x, 2.0 * x, 0.0])
+                        } else {
+                            field.sample([m, b, b], [2.0 - 2.0 * x, 2.0 * x - 1.0, 0.0])
+                        }
+                        .unwrap();
+                        assert!((c[k] - u[k]).abs() <= 2e-6);
+                    }
+                }
+            }
+            assert!(field.sample([u32::MAX, 0, 1], [1.0, 0.0, 0.0]).is_none());
+            assert!(field.sample([0, 1, 2], [-0.5, 1.0, 0.5]).is_none());
+        }
+        println!("native split edges={} nontrivial samples={touched} legacy root delta={legacy_root_delta:e}", links.len());
+        assert!(touched > 0, "test must cross a nontrivial anatomical transition");
+    }
+}

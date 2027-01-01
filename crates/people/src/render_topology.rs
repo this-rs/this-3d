@@ -219,6 +219,11 @@ fn transitions(s: &Surface) -> Result<Vec<Transition>, Refusal> {
     Ok(out)
 }
 
+#[cfg(test)]
+pub(crate) fn anatomical_test_transitions(s: &Surface) -> Result<Vec<Transition>, Refusal> {
+    transitions(s)
+}
+
 #[derive(Clone, Copy)]
 struct Use {
     rank: usize,

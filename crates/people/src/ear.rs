@@ -351,6 +351,16 @@ fn within(p: Vec2, line: &[(f32, f32)]) -> f32 {
 /// How much of an ear a point of the skin is, from zero (the skull, the cheek) to one: what stands off the head there, and the front of the shell. `p`: on the neutral head;
 /// `on`: on the picture of the face, for what is there.
 pub fn leaf(p: Vec3, on: Option<Vec2>) -> f32 {
+    leaf_with_front(p, on.map_or(0.0, front_mask))
+}
+
+// Only the originally UV-dependent component needs a source owner. The
+// three-dimensional ear geometry and its analytic falloff stay unchanged.
+pub(crate) fn front_mask(on: Vec2) -> f32 {
+    lisse(114.0, 100.0, on.x) * lisse(326.0, 336.0, on.y) * lisse(548.0, 520.0, on.y)
+}
+
+pub(crate) fn leaf_with_front(p: Vec3, front: f32) -> f32 {
     let p = Vec3::new(-p.x.abs(), p.y, p.z);
     if p.distance_squared(MIDDLE) > 0.05 * 0.05 {
         return 0.0;
@@ -363,10 +373,7 @@ pub fn leaf(p: Vec3, on: Option<Vec2>) -> f32 {
     let low = 6.0 * lisse(-12.0, -18.0, q.y);
     let round = lisse(-14.0, -9.0, within(q, INSIDE));
     let stands = lisse(1.2, 5.5, now - head) * round * lisse(7.0 + low, 1.0 + low, q.x);
-    let front = on.map_or(0.0, |on| {
-        lisse(114.0, 100.0, on.x) * lisse(326.0, 336.0, on.y) * lisse(548.0, 520.0, on.y)
-    }) * lisse(14.0, 7.0, q.x)
-        * round;
+    let front = front * lisse(14.0, 7.0, q.x) * round;
     stands.max(front)
 }
 
