@@ -1,5 +1,5 @@
-//! One independently initialized capillary challenge, with a detached reference.
-//! See PROTOCOL.md for the frozen split and the limits of the reference.
+//! Independently initialized capillary challenges, each with a detached reference.
+//! See PROTOCOL.md and HOLDOUT.md for the frozen splits and reference limits.
 use serde::Deserialize;
 use serde_json::{Value, json};
 use this_3d_monitor::{Input, Readings, Stamp};
@@ -15,6 +15,10 @@ struct Case {
 
 fn cases() -> Result<[Case; 18], String> {
     serde_json::from_str(include_str!("cases.json")).map_err(|e| e.to_string())
+}
+
+fn holdout() -> Result<[Case; 24], String> {
+    serde_json::from_str(include_str!("holdout.json")).map_err(|e| e.to_string())
 }
 
 impl Case {
@@ -73,8 +77,10 @@ fn check_balance(p: Input, r: Readings) -> Result<(), String> {
     Ok(())
 }
 
-fn run(bank: &[Case], index: usize, probe: usize) -> Result<Value, String> {
-    let case = bank.get(index).ok_or("expected index 0..17")?;
+fn run(bank: &[Case], namespace: &str, index: usize, probe: usize) -> Result<Value, String> {
+    let case = bank
+        .get(index)
+        .ok_or_else(|| format!("expected index 0..{}", bank.len() - 1))?;
     let (p, role) = case.stimulus(probe)?;
 
     // One observer callback on a fresh inventory. No other probes are run.
@@ -94,7 +100,7 @@ fn run(bank: &[Case], index: usize, probe: usize) -> Result<Value, String> {
         i64::from(expected == i64::from(p.available_nl))
     };
 
-    let name = format!("3d/run-{index}-{probe}");
+    let name = format!("3d/{namespace}-{index}-{probe}");
     let context = format!("horizontal/{}/{role}/v1", case.family);
     let mut frame = json!(Stamp {
         object: &name,
@@ -112,37 +118,75 @@ fn run(bank: &[Case], index: usize, probe: usize) -> Result<Value, String> {
 }
 
 fn main() -> Result<(), String> {
-    const USAGE: &str = "usage: capacity <index 0..17> <probe 0..5>";
+    const USAGE: &str = "usage: capacity <index 0..17> <probe 0..5> | capacity --holdout [<index 0..23> <probe 0..5>]";
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [index, probe] = args.as_slice() else {
-        return Err(USAGE.into());
+    let address = |bank: &[Case], namespace: &str, index: &str, probe: &str| {
+        run(
+            bank,
+            namespace,
+            index.parse().map_err(|_| USAGE)?,
+            probe.parse().map_err(|_| USAGE)?,
+        )
     };
-    let record = run(
-        &cases()?,
-        index.parse().map_err(|_| USAGE)?,
-        probe.parse().map_err(|_| USAGE)?,
-    )?;
-    println!("{record}");
+    match args.as_slice() {
+        [index, probe] => println!("{}", address(&cases()?, "run", index, probe)?),
+        [flag, index, probe] if flag == "--holdout" => {
+            println!("{}", address(&holdout()?, "holdout", index, probe)?);
+        }
+        [flag] if flag == "--holdout" => {
+            let bank = holdout()?;
+            for index in 0..bank.len() {
+                for probe in 0..6 {
+                    println!("{}", run(&bank, "holdout", index, probe)?);
+                }
+            }
+        }
+        _ => return Err(USAGE.into()),
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn all_probes_are_consistent_and_addressable() {
         let bank = cases().unwrap();
+        for (index, case) in bank.iter().enumerate() {
+            assert_eq!(case.novel, [200, 600, 1200, 2400, 4800][index % 5]);
+        }
+        check_grid(&bank, "run");
+    }
+
+    #[test]
+    fn allocation_holdout_has_fresh_coupons_and_separate_streams() {
+        let bank = holdout().unwrap();
+        let mut seen = BTreeSet::new();
+        for case in cases().unwrap().iter().chain(&bank) {
+            assert!(seen.insert(serde_json::to_string(&case.coupon).unwrap()));
+        }
+        let mut conditions = BTreeMap::new();
+        for case in &bank {
+            let key = (&case.family, case.coupon.absorbed_nl > 0);
+            *conditions.entry(key).or_insert(0) += 1;
+        }
+        assert_eq!(conditions.len(), 12);
+        assert!(conditions.values().all(|count| *count == 2));
+        check_grid(&bank, "holdout");
+    }
+
+    fn check_grid(bank: &[Case], namespace: &str) {
         let mut streams = BTreeSet::new();
         let mut errors = vec![];
         for (index, case) in bank.iter().enumerate() {
             assert_eq!(case.cuts, [400, 800, 1600, 3200]);
-            assert_eq!(case.novel, [200, 600, 1200, 2400, 4800][index % 5]);
+            assert!(!case.cuts.contains(&case.novel));
             assert_eq!(case.coupon.available_nl, 250000);
             let mut observed = [0; 6];
             for (probe, value) in observed.iter_mut().enumerate() {
-                let record = match run(&bank, index, probe) {
+                let record = match run(bank, namespace, index, probe) {
                     Ok(record) => record,
                     Err(e) => {
                         errors.push(format!("{index}/{probe}: {e}"));
@@ -150,7 +194,9 @@ mod tests {
                     }
                 };
                 let frame = &record["frame"];
-                assert_eq!(frame["object"], format!("3d/run-{index}-{probe}"));
+                assert_eq!(frame["object"], format!("3d/{namespace}-{index}-{probe}"));
+                assert_eq!(frame["object"], frame["stream"]);
+                assert_eq!(frame["capture"], index * 6 + probe + 1);
                 assert!(streams.insert(frame["stream"].as_str().unwrap().to_owned()));
                 assert_eq!(frame["input"], json!(case.stimulus(probe).unwrap().0));
                 assert!(frame.get("oracle").is_none());
@@ -169,14 +215,14 @@ mod tests {
             }
         }
         assert!(errors.is_empty(), "{}", errors.join("\n"));
-        assert_eq!(streams.len(), 108);
+        assert_eq!(streams.len(), bank.len() * 6);
+        assert!(run(bank, namespace, bank.len(), 0).is_err());
+        assert!(run(bank, namespace, 0, 6).is_err());
     }
 
     #[test]
-    fn malformed_addresses_and_unbalanced_readings_are_refused() {
+    fn unbalanced_readings_are_refused() {
         let bank = cases().unwrap();
-        assert!(run(&bank, bank.len(), 0).is_err());
-        assert!(run(&bank, 0, 6).is_err());
         let p = bank[0].coupon;
         let r = p.advance().unwrap();
         for bad in [

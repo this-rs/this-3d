@@ -10,19 +10,19 @@ coupon and probe number.
 cargo run --locked -p this-3d-monitor --example capacity -- 6 2
 ```
 
-The example accepts exactly two integer arguments. Coupons are numbered
+The original bank accepts exactly two integer arguments. Coupons are numbered
 0–17. Probes 0–3 each return a binary response to one cut, probe 4 returns
 an integer transfer in nL under excess supply, and probe 5 returns a binary
 response to an unseen supply. An invalid address, rejected step or failed
 volume balance terminates the command with a nonzero exit code.
 
-Each invocation calls `this_3d_monitor::Input::advance` once. The existing
+Each requested address calls `this_3d_monitor::Input::advance` once. The existing
 bridge runs `porous::Patch::advance_observed`, registers the actual before
 and after inventories and converts committed transfers to nL. The example
 checks the balances before reducing the result to one reading. No other
-supply is exercised during the call. The engine is stateless across calls.
+supply is exercised for that address. The engine is stateless across calls.
 
-Stdout contains one JSON line with exactly two fields.
+Each response contains one JSON line with exactly two fields.
 
 * `frame` carries a transport object and stream named
   `3d/run-{index}-{probe}`, version and epoch 1, capture number
@@ -39,6 +39,29 @@ can disclose the measured bit. Hold back the excess supply and novel probes
 until the relevant predictions are committed. The frame input supports
 replay and could reveal the answer if exposed to the research policy.
 
+## Separate allocation holdout
+
+The [24 new coupons](holdout.json) and their [protocol](HOLDOUT.md)
+were frozen in `6dbe330`. Probe meanings and wire fields stay unchanged.
+Object and stream now use `3d/holdout-{index}-{probe}`. The following
+example buys one challenge, with indices 0–23 and probes 0–5.
+
+```sh
+cargo run --locked -p this-3d-monitor --example capacity -- --holdout 6 2
+```
+
+For a complete audit after freezing the policy, omit the two numbers.
+Keep this output out of the selection process. It contains every
+measurement and reference.
+
+```sh
+cargo run --locked -p this-3d-monitor --example capacity -- --holdout > holdout.jsonl
+```
+
+The batch emits 144 independent responses in ascending coupon order,
+probes 0 through 5 within each coupon. The runtime CI job checks its
+length and compares the last line to the same probe bought separately.
+
 ## Reproduce the producer checks
 
 ```sh
@@ -47,7 +70,7 @@ cargo clippy --locked -p this-3d-monitor --all-targets -- -D warnings
 cargo test --locked -p this-3d-monitor --all-targets
 ```
 
-The example tests explicitly exercise the full grid outside the adaptive
+The example tests explicitly exercise both grids outside the adaptive
 study. Each call produces its own independent reference. After all six
 calls per coupon they also compare the binary readings to the independently
 acquired excess-supply reading and check for collisions in stream identity.

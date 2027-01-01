@@ -48,6 +48,10 @@ jobs:
           cargo run --locked --quiet -p this-3d-monitor --example porous_capture | cmp "$RUNNER_TEMP/porous.ndjson" -
           cargo run --locked --quiet -p this-3d-monitor --example capacity -- 17 5 > "$RUNNER_TEMP/capacity.json"
           cargo run --locked --quiet -p this-3d-monitor --example capacity -- 17 5 | cmp "$RUNNER_TEMP/capacity.json" -
+          cargo run --locked --quiet -p this-3d-monitor --example capacity -- --holdout > "$RUNNER_TEMP/holdout.jsonl"
+          test "$(wc -l < "$RUNNER_TEMP/holdout.jsonl")" -eq 144
+          tail -n 1 "$RUNNER_TEMP/holdout.jsonl" > "$RUNNER_TEMP/holdout-last.json"
+          cargo run --locked --quiet -p this-3d-monitor --example capacity -- --holdout 23 5 | cmp "$RUNNER_TEMP/holdout-last.json" -
       - run: cargo test --locked --release --test fluid3d_still_basin
       - run: cargo test --locked --example porous_tank --example rectangular_outlet --example porous_slit_tank
       - run: cargo check --locked --target wasm32-unknown-unknown
