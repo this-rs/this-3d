@@ -412,3 +412,112 @@ fn legacy_literal_and_export_path() {
         assert!(!json.contains("rootAnchors") && !json.contains("longHairAdmission"));
     }
 }
+
+#[test]
+fn empty_long_hair_sidecar_keeps_legacy_export() {
+    let seed = 31;
+    let mut g = Genes::drawn(seed, -1., 26., 0.3)
+        .settled(Model::shipped(), &[])
+        .unwrap();
+    // Below native LONG threshold, so this is not a fabricated empty Vec.
+    g.hair.top = 0.005;
+    let wear = Attire::drawn(seed);
+    let finish = Finish {
+        side: 128,
+        rounds: 0,
+        hair: 0.1,
+        close: false,
+        body: false,
+    };
+    let owner = person::make_with_root_anchors(&g, &wear, finish);
+    assert!(owner.person().locks.iter().all(Vec::is_empty));
+    assert!(owner.root_anchors().iter().all(Vec::is_empty));
+    assert!(owner.hair_admission().is_none());
+    assert!(owner.source_guides(2).is_none());
+    use this_3d_people::glb::{self, Form};
+    let legacy = glb::write_as(owner.person(), &[], Form::Lead).unwrap();
+    let opt_in = glb::write_with_root_anchors(&owner, &[], Form::Lead).unwrap();
+    assert_eq!(legacy, opt_in);
+}
+
+#[test]
+fn native_capped_root_order_matches_the_packed_guide_colour() {
+    // Native producer must supply more than the Lead cap, not synthetic clones.
+    let seed = 31;
+    let g = Genes::drawn(seed, -1., 26., 0.3)
+        .settled(Model::shipped(), &[])
+        .unwrap();
+    let owner = person::make_with_root_anchors(
+        &g,
+        &Attire::drawn(seed),
+        Finish {
+            side: 128,
+            rounds: 0,
+            hair: 1.0,
+            close: false,
+            body: false,
+        },
+    );
+    let guides = owner.person().locks.iter().flatten().collect::<Vec<_>>();
+    let anchors = owner.root_anchors().iter().flatten().collect::<Vec<_>>();
+    assert_eq!(guides.len(), anchors.len());
+    assert!(guides.len() > 18_000);
+    let bytes = this_3d_people::glb::write_with_root_anchors(
+        &owner,
+        &[],
+        this_3d_people::glb::Form::Lead,
+    )
+    .unwrap();
+    let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
+    let bin = &bytes[20 + n + 8..];
+    let view = |key: &serde_json::Value| {
+        let a = &doc["accessors"][key.as_u64().unwrap() as usize];
+        let v = &doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+        let offset = v["byteOffset"].as_u64().unwrap_or(0) as usize
+            + a["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let size = a["count"].as_u64().unwrap() as usize * 4;
+        &bin[offset..offset + size]
+    };
+    let hair = doc["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|m| m["extras"]["this"]["meches"].as_array())
+        .unwrap()
+        .iter()
+        .find(|h| h["noeuds"] == 20)
+        .unwrap();
+    let root = &hair["rootAnchors"];
+    assert_eq!(root["count"], 18_000);
+    assert_eq!(root["physicalAttachmentQualified"], false);
+    let ids = view(&root["ids"]);
+    let colours = view(&hair["teintes"]);
+    assert_eq!(ids.len(), 18_000 * 32);
+    assert_eq!(colours.len(), 18_000 * 4);
+    // Independent consumer replay of the original deterministic partial shuffle.
+    let mut permutation = (0..guides.len()).collect::<Vec<_>>();
+    let mut dice = this_3d_people::genes::Dice(g.seed ^ 0x5714);
+    for i in 0..18_000 {
+        let j = i + (dice.one() * (guides.len() - i) as f32) as usize;
+        permutation.swap(i, j.min(guides.len() - 1));
+    }
+    for (i, &source) in permutation.iter().take(18_000).enumerate() {
+        let id = &ids[i * 32..(i + 1) * 32];
+        let at = |j| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
+        let anchor = anchors[source];
+        assert_eq!(at(0), anchor.part);
+        assert_eq!(at(1), anchor.triangle);
+        assert_eq!(at(7), anchor.ordinal);
+        assert_eq!((at(6) as u64) << 32 | at(5) as u64, anchor.seed);
+        let guide = guides[source];
+        let expected = [
+            guide.colour.x.sqrt(),
+            guide.colour.y.sqrt(),
+            guide.colour.z.sqrt(),
+            guide.wide / 0.0003,
+        ]
+        .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+        assert_eq!(&colours[i * 4..(i + 1) * 4], &expected);
+    }
+}

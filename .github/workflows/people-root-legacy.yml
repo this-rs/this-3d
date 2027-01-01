@@ -1,0 +1,74 @@
+name: Legacy People root-sidecar compatibility
+on:
+  pull_request:
+    paths:
+      - 'crates/people/**'
+      - 'experiments/people-root-legacy/**'
+      - '.github/workflows/people-root-legacy.yml'
+permissions:
+  contents: read
+jobs:
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 56bf92d885cdf1403578147af89f531887d28e35
+          path: legacy-baseline
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Same native producer, old source literals and byte equality
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git -C legacy-baseline rev-parse HEAD)" = 56bf92d885cdf1403578147af89f531887d28e35
+          results="$RUNNER_TEMP/root-legacy"
+          mkdir -p "$results"
+          {
+            git rev-parse HEAD HEAD^{tree}
+            git -C legacy-baseline rev-parse HEAD HEAD^{tree}
+            rustc -Vv
+            sha256sum experiments/people-root-legacy/witness.rs Cargo.lock legacy-baseline/Cargo.lock
+          } > "$results/source.txt"
+          cmp Cargo.lock legacy-baseline/Cargo.lock
+          # The exact same external consumer is copied to both isolated sources.
+          for checkout in . legacy-baseline; do
+            test ! -e "$checkout/crates/people/examples/root_legacy_witness.rs"
+            cp experiments/people-root-legacy/witness.rs "$checkout/crates/people/examples/root_legacy_witness.rs"
+          done
+          (
+            cd legacy-baseline
+            cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/old"
+          )
+          cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/new"
+          for name in long no-long; do
+            for form in portrait lead scene; do
+              cmp "$results/old/$name-$form.glb" "$results/new/$name-$form.glb"
+            done
+          done
+          sha256sum "$results"/{old,new}/*.glb > "$results/GLB-SHA256SUMS"
+          rm crates/people/examples/root_legacy_witness.rs legacy-baseline/crates/people/examples/root_legacy_witness.rs
+      - name: Native root masks, adverse sidecar and empty root export
+        run: |
+          set -euxo pipefail
+          cargo test --locked --release -p this-3d-people --test root_admission -- --nocapture
+          cargo test --locked --release -p this-3d-people --lib root_sidecar_tests
+          cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
+          cargo fmt -p this-3d-people -- --check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: people-root-legacy-receipt
+          path: |
+            ${{ runner.temp }}/root-legacy/source.txt
+            ${{ runner.temp }}/root-legacy/GLB-SHA256SUMS
+          if-no-files-found: error
