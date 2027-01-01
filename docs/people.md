@@ -51,7 +51,7 @@ A text becomes sounds (`speech::sounds`), sounds take time (`speech::paced`), an
 `say` the times of that voice instead. Lips and tongue are led apart, as they are in a mouth: while the lips close on a *p*, the tongue already goes to its vowel. What must
 touch touches:
 
-- on *p*, *b*, *m*, the lips meet — within 1.2 mm, whatever the face feels (`lips_meet_on_a_p_even_in_a_smile`);
+- on *p*, *b*, *m*, the lips aim to meet. The smile fixture reaches 1.2 mm tolerance (`lips_meet_on_a_p_even_in_a_smile`). Other expressions can miss contact, as measured below.
 - on *t*, *d*, *n*, *l*, the tip of the tongue reaches the ridge behind the teeth, however open the jaw (`its_tip_touches_the_ridge_and_never_goes_through`);
 - on everything but the *th* of English, it stays behind the teeth (`whatever_it_says_a_tongue_stays_behind_the_teeth`).
 
@@ -61,8 +61,10 @@ The `make` feature exposes `timed_speech`. A producer supplies a full partition 
 covering `[first, end)` in PCM frames. Include the rests. Keep the original phoneme labels separately because several phones
 share a mouth shape. An existing recording can go directly to `SampledPlay::new`.
 
-1. For a new clip, call `Articulation::new(rate, samples, &phones, &feelings, seed)`. It runs `speech::say` once with the
-   shipped model and the selected feelings. The model's tongue already follows the jaw.
+1. For a new clip, call `Articulation::new(rate, samples, &phones, &feelings, seed)`. It uses the same articulation engine
+   as `speech::say` on the shipped model. During a bilabial, the native closure envelope reduces competing mood commands
+   to the lips and jaw before speech controls are applied. The model's tongue already follows the jaw. `speech::say` and
+   `SampledPlay::new` keep their original response. Use `bind` to retain the synthesis curves.
 2. During synthesis, read `at_sample(s)` for each output frame. The eight dimensionless controls and two distances in metres
    are interpolated from the native 30 Hz keys. The signed central gap and horizontal width use the inner lips on
    `Model::shipped()` before skinning. Negative gaps expose overlap. A centre measurement alone cannot establish an airtight seal.
@@ -77,6 +79,30 @@ share a mouth shape. An existing recording can go directly to `SampledPlay::new`
 `cargo test --locked -p this-3d-people --test timed_speech -- --nocapture` compares the projection with directly displaced
 landmarks, checks sample boundaries and reports lip contact misses. These checks cover geometric consistency. The native
 key rate limits brief gestures, and neither acoustic intelligibility nor device latency is measured here.
+
+### Bilabial contact probe
+
+The original motion adds a held expression to the speech controls. Anger can press the lips through each other
+(−5.497 mm at the centre), while surprise can leave them open (+2.189 mm). At the midpoint of each `Shut`, the tests
+count one miss if any checked vertical separation reaches 1.2 mm in absolute value. They use the full rig at the
+sample cursor. Both conditions use identical input intervals, seeds and feelings. No vertex edits are applied.
+
+| Probe on the shipped model | Original | Bilabial priority |
+|---|---:|---:|
+| Centre, 48 kHz, seed 31, 11 feelings at full intensity, 40/75/120/190 ms, Rest/Open/Shut/Open | 20/44 | 0/44 |
+| Three inner lip pairs, held-out 22,051 Hz, seed 907, two mood mixtures, four sets of neighbours, 33/89/154 ms | 24/24 | 2/24 |
+| Worst absolute separation on the held-out cases | 4.023 mm | 1.565 mm |
+
+Both residuals occur on Round/Shut/Thin at 33 ms per sound. Joy with surprise gives 1.565 mm and anger with tenderness
+gives 1.556 mm. The held-out test limits regression at the observed error level. It does not certify closure.
+
+```sh
+cargo test --locked -p this-3d-people --lib speech
+cargo test --locked -p this-3d-people --test timed_speech -- --nocapture
+cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
+cargo check --locked -p this-3d-people --target wasm32-unknown-unknown
+cargo check --locked -p this-3d-people --no-default-features --target wasm32-unknown-unknown
+```
 
 ## How it is made
 

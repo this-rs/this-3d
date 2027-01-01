@@ -1,7 +1,7 @@
 //! Native coarticulation before PCM exists. Keep the very same motion after
 //! synthesis, when the caller can finally bind the actual bytes to the clip.
 
-use super::{ClipClock, Error, Keys, Motion, SampledPlay, SampledSound};
+use super::{ClipClock, Error, Keys, LipContact, Motion, SampledPlay, SampledSound};
 use crate::model::{LANDMARKS, Model};
 use glam::Vec3;
 use std::sync::OnceLock;
@@ -107,6 +107,8 @@ pub struct Articulation {
 
 impl Articulation {
     /// Input spans are absolute PCM sample positions, including any silence.
+    /// Bilabial closure takes priority over overlapping mood commands on
+    /// the mouth and jaw. The other expressive channels retain full control.
     /// No digest is requested until synthesis produces the actual PCM.
     pub fn new(
         rate: u32,
@@ -116,7 +118,15 @@ impl Articulation {
         seed: u64,
     ) -> Result<Self, Error> {
         let rig = OralRig::shipped()?;
-        let motion = Motion::new(rate, samples, phones, &rig.names, feelings, seed)?;
+        let motion = Motion::new(
+            rate,
+            samples,
+            phones,
+            &rig.names,
+            feelings,
+            seed,
+            LipContact::BilabialPriority,
+        )?;
         let oral = motion.play.weights.iter().map(|w| rig.key(w)).collect();
         Ok(Self {
             rate,

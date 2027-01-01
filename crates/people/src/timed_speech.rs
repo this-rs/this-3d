@@ -4,7 +4,7 @@
 //! provider claims; those responsibilities belong to the caller.
 use crate::{
     mood,
-    speech::{self, Play, Said, Sound},
+    speech::{self, LipContact, Play, Said, Sound},
     stage,
 };
 mod articulation;
@@ -76,6 +76,7 @@ impl Motion {
         names: &[String],
         feelings: &[(&str, f32)],
         seed: u64,
+        contact: LipContact,
     ) -> Result<Self, Error> {
         if !valid_length(rate, samples) {
             return Err(Error::Clock);
@@ -132,7 +133,7 @@ impl Motion {
                 lasts: (p.end - p.first) as f32 / rate as f32,
             })
             .collect::<Vec<_>>();
-        let play = speech::say(&said, names, &spirit, seed);
+        let play = speech::articulate(&said, names, &spirit, seed, contact);
         let n = play.times.len();
         if n < 2
             || play.weights.len() != n
@@ -204,7 +205,15 @@ impl SampledPlay {
         if !clip.valid() {
             return Err(Error::Clock);
         }
-        let motion = Motion::new(clip.rate, clip.samples, phones, names, feelings, seed)?;
+        let motion = Motion::new(
+            clip.rate,
+            clip.samples,
+            phones,
+            names,
+            feelings,
+            seed,
+            LipContact::Original,
+        )?;
         Ok(Self { clip, motion })
     }
     pub fn clip(&self) -> ClipClock {
