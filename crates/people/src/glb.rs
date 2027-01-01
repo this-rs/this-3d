@@ -538,15 +538,11 @@ fn write_impl(
     let mut f = File::default();
     // (Whoever has a body stands on the ground; a head alone is where it was made.)
     let p = &raised(p);
-    let low = stage
-        .then(|| {
-            if full_head {
-                crate::stage::lighter_full_head(p)
-            } else {
-                crate::stage::lighter(p, form)
-            }
-        })
-        .transpose()?;
+    let low = if full_head {
+        Some(crate::stage::lighter_full_head(p)?)
+    } else {
+        stage.then(|| crate::stage::lighter(p, form)).transpose()?
+    };
     let p = low.as_ref().map_or(&**p, |l| &l.0);
     let to = if p.body.is_some() {
         [frame::NECK as u8 - 1, frame::NECK as u8, frame::HEAD as u8]
