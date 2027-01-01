@@ -1,0 +1,17 @@
+# Faceted object and measured detail witness
+
+A bounded experiment, not a production catalogue, a game runtime, a full-text conversational parser, or evidence of rendered/physical fidelity. It reuses existing Obrain records and the shared native mesh-edit producer. No new geometry engine or dependency from This to This-3D.
+
+## Public source and contract
+
+- This-3D mesh-edit is built from the checkout (same public API as existing shared modelage format).
+- This resolver pinned to 0b4055e74e9425b2e986f4c369c59912f26b5b73 and Obrain to b238f84b78e7d89a45e7b9117ab142aa77b6847b, the same source revisions used by the merged shared Flora witness. No second resolver pin.
+- Synthetic object references have stable project/scene/object IDs and source digests. Multi-valued category facets are existing Collection links, with parent path boundaries. Read-only selectors use project, scene, object, optional title and intersected facets; ambiguous display labels are not identities. The project is a synthetic fixture filter, not an IAM or access-control certificate.
+- Semantic zoom is the derived catalogue projection: category counts (including descendants, deduplicated and project-scoped), selected object identity/facets, immutable representation versions and linked evidence receipts. Never infer actual mesh/material facts from labels. 
+- Native stack creates closed sphere geometries at five actual resolutions; native measurement reports boundary edges, components, absolute signed volume and surface area. The measured volume is checked against analytic sphere volume; finite error and triangle limits qualify a representation. Native This proof checks existence/refusal of an eligible candidate and fractal descent certifies the smallest eligible representation. An independent integer minimum over measured candidates checks selection. These proofs are conditional on measured predicates, not a theorem about general physical collisions. Vertex radial error is a sampling diagnostic, not full surface Hausdorff distance.
+
+## Reproduction and limits
+
+Run `cargo generate-lockfile`, `cargo test --release --locked -- --nocapture`, and `cargo run --release --locked` in this directory. The dedicated workflow records the exact checkout, tree, toolchain, lockfile, test receipts, and verifies a fresh independent demonstration has exactly the same canonical JSON. No data downloads beyond public dependencies.
+
+The synthetic marker has radius310mm. Three target error/budget combinations yield 224, 960, 3968 triangles, keeping identity and source digest equal. A tighter impossible budget is refused. Process-local cache is keyed by exact full source record: the five measured representations are reused across refinements (15 avoided regenerations). No timing or general memory/cluster claim. After an explicit source correction radius310→340mm, old bank and representations become invalid via REQUIRES_A, their proof receipts remain immutable, fresh geometry is qualified; the same stable identity survives. Native Obrain WAL closes/reopens four times, validates payloads, hashes, edge sets, historical receipts and scope-scoped derived views. Fresh reconstruction from graph recomputes native candidates/proofs and exactly matches the new version. Persistent cache hydration, actual scene actions, mesh collision, lighting, material and UI are out of scope. The native store is a dedicated test database, not a production registry or authentication mechanism.
