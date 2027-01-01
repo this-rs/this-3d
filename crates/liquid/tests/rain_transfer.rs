@@ -3,14 +3,9 @@
 //! Equivalent spherical volume is not a prediction of drop shape or wetting.
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
-use this_3d_lattice::{Config, LinkSpec, Network, Quantity, Scheme};
-use this_3d_liquid::{
-    film::{self, Film},
-    liquids::{BodyState, FilmSide, FilmState, MediumSide, Soaking},
-    medium::{self, Medium},
-    sides::LIQUID,
-    tray::FineTray,
-};
+use this_3d_liquid::film::{self, Film};
+#[path = "support/rain_patch.rs"]
+mod rain_patch;
 
 fn supplied_volume(radii: &[(u32, f64)], confirmed_contact: bool) -> Option<f64> {
     if !confirmed_contact || radii.is_empty() {
@@ -54,59 +49,17 @@ fn prescribed_merge_and_native_deposit_conserve_volume() {
     assert!(receipt.ledger.residual.abs() < 1e-18);
 }
 
-/// Actual native FilmSide/MediumSide/Soaking network with a prescribed initial
-/// patch of captured water. Porous constants are virtual diagnostic inputs,
-/// not parameters of Iris's skin, hair, Jersey or cotton.
 fn coupled(captured: f64, permeability: f64) -> (f64, f64, f64) {
-    let tray = FineTray { nx: 12, layers: 4, dt: 0.01 };
-    let mut spec = tray.film();
-    spec.inflow = 0.0;
-    spec.outlet = None;
-    spec.viscosity = 1e-6;
-    spec.tension = 7.2e-5; // surface tension over density, near ambient water
-    let area = spec.length * spec.width / (spec.nx * spec.ny) as f64;
-    let cell = 6 + 3 * spec.nx; // inside the actual porous footprint
-    spec.thickness[cell] = captured / area;
-
-    let mut porous = tray.slab();
-    porous.density = 1000.0;
-    porous.viscosity = 0.001;
-    porous.permeability = [permeability; 3];
-    let mut network = Network::new(Config {
-        dt: tray.dt,
-        quantities: vec![Quantity { name: LIQUID.to_owned(), unit: "m³".to_owned(), components: 1 }],
-        sides: vec![
-            Box::new(FilmSide::new("film", spec.clone(), tray.dt, 1000.0, &[], "rain-fixture").unwrap()),
-            Box::new(MediumSide::new("body", porous.clone(), tray.dt, "rain-fixture").unwrap()),
-        ],
-        links: vec![LinkSpec {
-            between: ["film".to_owned(), "body".to_owned()],
-            quantities: vec![LIQUID.to_owned()],
-            law: Box::new(Soaking::default()),
-            after: None,
-        }],
-        scheme: Scheme::Explicit,
-    }).unwrap();
-    for _ in 0..50 {
-        network.advance(network.tick(), &[], 1).unwrap();
-    }
-    let film_state = network.peek("film").unwrap();
-    let body_state = network.peek("body").unwrap();
-    let film_state = film_state.downcast_ref::<FilmState>().unwrap();
-    let body_state = body_state.downcast_ref::<BodyState>().unwrap();
-    let mut film = Film::new(spec).unwrap();
-    let mut body = Medium::new(porous).unwrap();
-    film.set(&film_state.film);
-    body.set(&body_state.body);
-    let f = film.ledger();
-    let b = body.ledger();
-    let total = f.volume + b.held + f.left + f.fallen + b.dried;
+    let m = rain_patch::native_patch(captured, permeability, 12, 4, 50).unwrap();
+    let total = m.accounted();
     assert!((total - captured).abs() < 1e-13, "captured {captured:e}, total {total:e}");
-    assert!(f.volume >= 0.0 && b.held >= 0.0 && b.held <= b.capacity);
-    assert_eq!(f.entered, 0.0);
-    assert_eq!(f.left, 0.0);
-    assert_eq!(b.dried, 0.0);
-    (f.volume, b.held, total)
+    assert!(m.film_m3 >= 0.0 && m.held_m3 >= 0.0 && m.held_m3 <= m.capacity_m3);
+    assert_eq!(m.entered_m3, 0.0);
+    assert_eq!(m.left_m3, 0.0);
+    assert_eq!(m.dried_m3, 0.0);
+    assert_eq!((m.cells, m.ticks), (288, 50));
+    assert!(m.film_residual_m3.is_finite() && m.pore_residual_m3.is_finite());
+    (m.film_m3, m.held_m3, total)
 }
 
 #[test]
