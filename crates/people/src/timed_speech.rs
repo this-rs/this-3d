@@ -144,14 +144,15 @@ impl SampledPlay {
         {
             return Err(Error::Result);
         }
-        let compact = stage::parts(&play.weights, names)
-            .chunks_exact(8)
-            .map(|p| p.try_into().expect("native compact group count"))
-            .collect();
+        let parts = stage::parts(&play.weights, names);
+        let (compact, rest) = parts.as_chunks::<8>();
+        if !rest.is_empty() || compact.len() != n {
+            return Err(Error::Result);
+        }
         Ok(Self {
             clip,
             play,
-            compact,
+            compact: compact.to_vec(),
         })
     }
     pub fn clip(&self) -> ClipClock {
