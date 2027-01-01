@@ -48,6 +48,14 @@ This file starts on 24 December 2026. What came before is told by the
 - **Direct light from emissive surfaces** on the native CPU. The Rust optics renderer
   can sample the hemisphere or individual rectangular panels within a caller-supplied
   ray budget. Existing calls keep their lighting. See the [limits and examples](docs/same-picture.md#direct-light-from-emissive-surfaces).
+- **Measured static assets** (`./assets`) can opt into `MEASURED_STATIC_PROFILE` when calling
+  `inspectLocalGlb` and `createAssetCatalog`. It admits up to 512 materials and unused declarations
+  of `KHR_lights_punctual` and `KHR_materials_emissive_strength`. Extensions with payloads, required
+  extensions, skins, morph targets and clips remain outside this profile. `assetCatalogProfile`
+  reports the chosen profile. Existing catalogs retain their limits.
+- **Native actor hosts** can use `ActorWalker`, `actor_is_supported` and `advance_actor` in
+  `this_3d_native_world` to query support and obtain an `ActorMotion` for one 1/60 s tick.
+  The host refreshes collision queries and steps the world once after scheduling the motion.
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.

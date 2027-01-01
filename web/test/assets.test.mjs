@@ -3,7 +3,7 @@ import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {AnimationMixer} from 'three';
 import {cookStaticMeshGlb,cookStaticMeshGlbParts} from '../authoring/mesh-asset.js';
-import {ASSET_LIMITS,MEASURED_STATIC_PROFILE,createAssetCatalog,inspectLocalGlb} from '../src/asset-catalog.js';
+import {ASSET_LIMITS,MEASURED_STATIC_PROFILE,POSITION_MORPH_PROFILE,assetCatalogProfile,createAssetCatalog,inspectLocalGlb} from '../src/asset-catalog.js';
 import {loadAssetGlb} from '../src/asset-three.js';
 
 // Entirely synthetic: triangle and a named two-key translation clip.
@@ -241,6 +241,7 @@ test('explicit measured static profile preserves original bytes and all geometry
   throws(()=>inspectLocalGlb(bytes),/extensions are not supported/);
   throws(()=>inspectLocalGlb(measuredSource(d=>delete d.extensionsUsed)),/materials budget/);
   const c=await createAssetCatalog([record(bytes)],{},profile);
+  equal(assetCatalogProfile(c),profile);
   equal(c.metadata('sample').triangles,142);
   equal(c.metadata('sample').still,true);
   deepEqual(Buffer.from(c.read('sample')),bytes);
@@ -249,11 +250,14 @@ test('explicit measured static profile preserves original bytes and all geometry
   equal(meshes,142);
   throws(()=>inspectLocalGlb(bytes,{nodes:141},profile),/nodes budget/);
   throws(()=>inspectLocalGlb(bytes,{vertices:425},profile),/geometry budget/);
+  equal(inspectLocalGlb(measuredSource(d=>d.materials.push(...Array(370).fill({}))),{},profile).triangles,142);
+  throws(()=>inspectLocalGlb(bytes,{},POSITION_MORPH_PROFILE),/extensions are not supported/);
   throws(()=>inspectLocalGlb(measuredSource(d=>d.materials.push(...Array(371).fill({}))),{},profile),/materials budget/);
 });
 test('explicit measured static profile rejects all extension payloads and references',async()=>{
   const profile=MEASURED_STATIC_PROFILE;
   for(const [edit,error] of [
+    [d=>d.meshes[0].primitives[0].targets=[{POSITION:0}],/without morph targets/],
     [d=>d.extensionsUsed.push('KHR_texture_basisu'),/extension declaration/],
     [d=>d.extensionsUsed=['KHR_lights_punctual','KHR_lights_punctual'],/extension declaration/],
     [d=>d.extensionsRequired=['KHR_lights_punctual'],/required extension/],
