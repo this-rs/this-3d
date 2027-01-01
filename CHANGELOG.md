@@ -12,6 +12,14 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **[Measured generation](docs/nadir-measured-generation.md)** connects bounded choices,
+  source receipts and native terrain to the existing solver. Places can resolve a measured
+  parcel, fitted room, explicit vault bays and door partitions. The native world accepts
+  bounded convex cells for fixed and kinematic bodies.
+- **[Static ground replay](docs/nadir-native-ground-material-witness.md)** compares the
+  original Nadir district and terrain to native CLUS and PICS. The independent GI ledger,
+  optical boundary records and metric chart planner are available in `this-3d-clusters`.
+
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.
@@ -111,6 +119,11 @@ This file starts on 24 December 2026. What came before is told by the
 - **The matrix of capabilities** and this file, both held to the tree by CI.
 
 ### Changed
+
+- **Rust source compatibility in Places.** When constructing `shapes::Mesh` by literal,
+  add `material_chart: None` for uncharted meshes. Exhaustive matches on `dress::Surface`
+  must handle `Plaster`, `Paper`, `BookCloth`, `BookLeather` and `BookBoard`.
+  Halls validates explicit `vault_bays` when supplied. Omission retains automatic layout.
 
 - **A view of virtual geometry that says nothing of its `environment` is a photograph.** It used to be light as it is: that is now `environment: {}`, and natively
   `Environment::AS_IT_IS`. What a scene says of its environment is shown as before.
