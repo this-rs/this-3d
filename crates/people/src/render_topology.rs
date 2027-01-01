@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Edge = (u32, u32);
 type Triangle = [u32; 3];
+type SplitMap = BTreeMap<usize, Vec<([u32; 2], u32)>>;
 
 fn edge(a: u32, b: u32) -> Edge {
     (a.min(b), a.max(b))
@@ -358,7 +359,7 @@ impl RenderTopology {
             anchor_transport: Vec::new(),
         });
         let mut became = p.became.clone();
-        let mut splits: [BTreeMap<usize, Vec<([u32; 2], u32)>>; 2] =
+        let mut splits: [SplitMap; 2] =
             std::array::from_fn(|_| BTreeMap::new());
         for t in &transitions {
             let c = t.coarse;
