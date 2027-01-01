@@ -15,7 +15,17 @@ This file starts on 24 December 2026. What came before is told by the
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.
+  A body has the measures of people of its height, weight, age and strength (fitted on 6,068 of them), the muscles and bones that show under a skin, toes, and hands that hang;
+  its cloth is drawn thread by thread (`living_thread`, `living_cloth_light`).
+  With `"for": "scene"` it is light enough to stand in a SceneV2 of this-3d: about 70,000 triangles, 6 MB, eight expressions, core glTF only; three to a scene.
+  With `"for": "lead"` it is the one that a scene is about: 170,000 triangles, 16 to 21 MB, and each of its hairs (`extras.this.meches`) for a reader that draws them.
+  Breasts are solved, not drawn (a membrane that holds a weight), and set where they were measured on 156 women; the breadth of shoulders, waist and hips can be asked, and `beauty` says how
+  near to what people find beautiful a face and a body are drawn. People stand as they do when nobody measures them. A sports top, a tank top, leggings and cycling shorts are cut to a pattern
+  and drawn tight, with their band, their seams and their creases.
   What each point of a mouth or of a shoe is made of is an attribute of its own (`_KIND`), never a part of its colour, and no triangle is of two matters.
+- **[Surface](docs/surface.md)** (`this-3d-surface`, experimental): where any surface made of layers folds when it is pressed, or tears when it is pulled, by one law and one solver
+  asked again at every thickness. The lines of a face are its first use: they come from what this person's face does and from their age, no longer from twenty-four lines that everyone
+  shared, so a sheet gives another skin than before. Pores have their own places on everyone.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the

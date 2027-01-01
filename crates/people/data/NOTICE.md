@@ -18,3 +18,9 @@ identity, its 53 expressions): the same shapes, in metres, rounded to a thousand
 `body.bin` is made by `examples/pack_body.rs` from [Momentum Human Rig](https://github.com/facebookresearch/MHR) (its mean body at the second level of detail, the first twenty of
 its ways of differing for the body and its five for the hands, its skin weights brought onto 53 joints): the same shapes, in metres, without the head. Copyright (c) Meta
 Platforms, Inc. and affiliates, licensed under the Apache License, Version 2.0: `LICENSE-Apache-2.0.txt`. The shapes were cut, rounded and re-rigged as said above.
+
+`flesh.bin` is made by `examples/pack_flesh.rs` from the same Momentum Human Rig: its joints, its skin weights and its corrective shapes were posed about three thousand times, and what our own bones lack
+of its skin was fitted, joint by joint. None of its files is kept: only those fits. Same copyright, same license.
+
+The tables of `src/survey.rs` are least-squares fits made on the public working databases of the 2012 Anthropometric Survey of U.S. Army Personnel (ANSUR II, NATICK/TR-15/007), a work
+of the United States Government, in the public domain. No line of anyone in it is kept.

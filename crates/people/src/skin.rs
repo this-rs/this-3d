@@ -10,29 +10,9 @@ use crate::zones::{self, Place, SIDE};
 use glam::{Vec2, Vec3};
 use image::{Rgb, RgbImage};
 
-/// The colour of the skin (in light) from the fairest to the darkest, as the pigment thickens.
-const TONES: [Vec3; 7] = [
-    Vec3::new(0.585, 0.345, 0.25),
-    Vec3::new(0.54, 0.298, 0.194),
-    Vec3::new(0.46, 0.235, 0.137),
-    Vec3::new(0.345, 0.163, 0.087),
-    Vec3::new(0.215, 0.096, 0.05),
-    Vec3::new(0.115, 0.053, 0.03),
-    Vec3::new(0.058, 0.0295, 0.0195),
-];
-
-/// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary).
+/// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary): that of its tissue.
 pub fn tone(melanin: f32, blood: f32) -> Vec3 {
-    let x = melanin.clamp(0.0, 1.0) * (TONES.len() - 1) as f32;
-    let i = (x as usize).min(TONES.len() - 2);
-    let (a, b) = (TONES[i], TONES[i + 1]);
-    let t = x - i as f32;
-    let c = Vec3::from_array(std::array::from_fn(|k| {
-        (a[k].ln() * (1.0 - t) + b[k].ln() * t).exp()
-    }));
-    // (Under much melanin, the blood shows less.)
-    let k = (blood - 1.0) * (1.0 - 0.55 * melanin);
-    c * Vec3::new((-0.05 * k).exp(), (-0.34 * k).exp(), (-0.27 * k).exp())
+    crate::tissue::colour(melanin, blood)
 }
 
 pub(crate) fn to_picture(c: f32) -> f32 {
@@ -152,202 +132,15 @@ pub struct Maps {
     pub flesh: RgbImage,
 }
 
-/// A fold: the way it goes on the picture, how wide it is (metres), how deep a life makes it, from which age, and what pulls it.
-struct Fold {
-    line: &'static [(f32, f32)],
-    wide: f32,
-    deep: f32,
-    from: f32,
-}
-/// The folds of the right half of a face; the left has the same, not quite.
-const FOLDS: [Fold; 24] = [
-    // The forehead, that lifts the brows.
-    Fold {
-        line: &[(300.0, 158.0), (400.0, 150.0), (512.0, 158.0)],
-        wide: 0.0011,
-        deep: 0.000_30,
-        from: 28.0,
-    },
-    Fold {
-        line: &[(285.0, 128.0), (400.0, 118.0), (512.0, 124.0)],
-        wide: 0.0011,
-        deep: 0.000_34,
-        from: 26.0,
-    },
-    Fold {
-        line: &[(300.0, 97.0), (410.0, 88.0), (512.0, 92.0)],
-        wide: 0.0011,
-        deep: 0.000_30,
-        from: 30.0,
-    },
-    Fold {
-        line: &[(330.0, 66.0), (420.0, 58.0), (512.0, 60.0)],
-        wide: 0.001,
-        deep: 0.000_2,
-        from: 40.0,
-    },
-    // Between the brows.
-    Fold {
-        line: &[(489.0, 232.0), (485.0, 206.0), (482.0, 172.0)],
-        wide: 0.0011,
-        deep: 0.000_42,
-        from: 30.0,
-    },
-    Fold {
-        line: &[(505.0, 226.0), (504.0, 204.0), (500.0, 184.0)],
-        wide: 0.001,
-        deep: 0.000_16,
-        from: 45.0,
-    },
-    // The corner of the eye.
-    Fold {
-        line: &[(314.0, 284.0), (290.0, 268.0), (262.0, 246.0)],
-        wide: 0.0008,
-        deep: 0.000_24,
-        from: 30.0,
-    },
-    Fold {
-        line: &[(312.0, 290.0), (284.0, 286.0), (250.0, 278.0)],
-        wide: 0.0008,
-        deep: 0.000_28,
-        from: 28.0,
-    },
-    Fold {
-        line: &[(312.0, 296.0), (286.0, 304.0), (252.0, 312.0)],
-        wide: 0.0008,
-        deep: 0.000_26,
-        from: 29.0,
-    },
-    Fold {
-        line: &[(318.0, 304.0), (296.0, 322.0), (264.0, 344.0)],
-        wide: 0.0008,
-        deep: 0.000_2,
-        from: 36.0,
-    },
-    // Under the eye.
-    Fold {
-        line: &[(338.0, 308.0), (370.0, 314.0), (408.0, 308.0)],
-        wide: 0.0007,
-        deep: 0.000_16,
-        from: 24.0,
-    },
-    Fold {
-        line: &[(326.0, 316.0), (366.0, 327.0), (416.0, 316.0)],
-        wide: 0.0008,
-        deep: 0.000_18,
-        from: 34.0,
-    },
-    Fold {
-        line: &[(330.0, 334.0), (372.0, 344.0), (424.0, 326.0)],
-        wide: 0.0014,
-        deep: 0.000_26,
-        from: 38.0,
-    },
-    // From the nose to the corner of the mouth, and down from there.
-    Fold {
-        line: &[
-            (404.0, 424.0),
-            (390.0, 462.0),
-            (374.0, 512.0),
-            (366.0, 560.0),
-        ],
-        wide: 0.0018,
-        deep: 0.000_62,
-        from: 24.0,
-    },
-    Fold {
-        line: &[(386.0, 584.0), (376.0, 616.0), (372.0, 652.0)],
-        wide: 0.0014,
-        deep: 0.000_42,
-        from: 40.0,
-    },
-    // Around the lips, late.
-    Fold {
-        line: &[(446.0, 512.0), (442.0, 494.0)],
-        wide: 0.0006,
-        deep: 0.000_2,
-        from: 48.0,
-    },
-    Fold {
-        line: &[(466.0, 505.0), (464.0, 488.0)],
-        wide: 0.0006,
-        deep: 0.000_2,
-        from: 50.0,
-    },
-    Fold {
-        line: &[(490.0, 502.0), (490.0, 486.0)],
-        wide: 0.0006,
-        deep: 0.000_18,
-        from: 52.0,
-    },
-    Fold {
-        line: &[(426.0, 522.0), (418.0, 506.0)],
-        wide: 0.0006,
-        deep: 0.000_2,
-        from: 46.0,
-    },
-    // Under the lower lip.
-    Fold {
-        line: &[(446.0, 676.0), (480.0, 682.0), (512.0, 684.0)],
-        wide: 0.0018,
-        deep: 0.000_2,
-        from: 30.0,
-    },
-    // The neck.
-    Fold {
-        line: &[(250.0, 846.0), (380.0, 872.0), (512.0, 880.0)],
-        wide: 0.0014,
-        deep: 0.000_42,
-        from: 24.0,
-    },
-    Fold {
-        line: &[(230.0, 912.0), (380.0, 938.0), (512.0, 944.0)],
-        wide: 0.0014,
-        deep: 0.000_4,
-        from: 30.0,
-    },
-    // The cheeks, very late.
-    Fold {
-        line: &[(286.0, 420.0), (300.0, 480.0), (306.0, 540.0)],
-        wide: 0.001,
-        deep: 0.000_2,
-        from: 58.0,
-    },
-    Fold {
-        line: &[(256.0, 430.0), (266.0, 500.0), (276.0, 570.0)],
-        wide: 0.001,
-        deep: 0.000_2,
-        from: 62.0,
-    },
-];
-
-/// How far a point is from a fold, in units of the picture, and how far along it.
-fn from_line(p: Vec2, line: &[(f32, f32)]) -> (f32, f32) {
-    let mut best = (f32::MAX, 0.0);
-    let n = (line.len() - 1) as f32;
-    for (i, w) in line.windows(2).enumerate() {
-        let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
-        let d = b - a;
-        let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-        let l = p.distance(a + d * t);
-        if l < best.0 {
-            best = (l, (i as f32 + t) / n);
-        }
-    }
-    best
+/// Where the chance of this person is: the pores of one are not those of another.
+pub(crate) fn grain(g: &Genes) -> Vec3 {
+    let mut d = crate::genes::Dice(g.seed ^ 0x6A41);
+    Vec3::new(d.both(), d.both(), d.both()) * 0.5
 }
 
-/// The height of the skin here, in metres, over its smooth shape. `metres`: what one unit of the picture is worth here.
-fn height(
-    g: &Genes,
-    folds: &crate::ear::Folds,
-    part: Part,
-    p: Vec2,
-    at: &Point,
-    z: &Place,
-    metres: f32,
-) -> f32 {
-    let q = at.place;
+/// The height of the skin here, in metres, over its smooth shape: all but the folds that its life has left on it (`wear`).
+fn height(g: &Genes, folds: &crate::ear::Folds, part: Part, p: Vec2, at: &Point, z: &Place) -> f32 {
+    let q = at.place + grain(g);
     let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
     let still = 1.0 - z.lips;
     // The pores: wide on the nose, round on the cheeks, small elsewhere; deeper with age.
@@ -431,40 +224,6 @@ fn height(
         }
         // The rim of the lips.
         h += 0.000_16 * (-((zones::lips(p) + 2.0) / 5.0).powi(2)).exp();
-        // The folds. (Each side has its own.)
-        let left = p.x > SIDE * 0.5;
-        let m = Vec2::new(if left { SIDE - p.x } else { p.x }, p.y);
-        let middle = lisse(512.0, 470.0, m.x);
-        let wander = (Vec2::new(cloud(q, 0.011, 500) * middle, cloud(q, 0.009, 501)) * 0.0014
-            + Vec2::new(cloud(q, 0.0033, 502) * middle, cloud(q, 0.003, 503)) * 0.000_4)
-            / metres.max(1e-6);
-        for (k, f) in FOLDS.iter().enumerate() {
-            // (A fold begins a little earlier for some.)
-            let whole = f.line[f.line.len() - 1].0 > 511.0;
-            let begins = f.from
-                + 9.0
-                    * (crate::noise::draw(
-                        glam::IVec3::new(k as i32, g.seed as i32, (left && !whole) as i32),
-                        9,
-                    ) - 0.5);
-            let life = ((g.age - begins) / 45.0).clamp(0.0, 1.1).powf(0.8);
-            if life <= 0.0 {
-                continue;
-            }
-            let (d, t) = from_line(m + wander, f.line);
-            let d = d * metres;
-            if d > f.wide * 5.0 {
-                continue;
-            }
-            let ends = lisse(0.0, 0.16, t) * (if whole { 1.0 } else { lisse(1.0, 0.8, t) });
-            let broken = 0.66 + 0.34 * cloud(q, 0.006, 700 + k as u32);
-            h += f.deep
-                * life
-                * ends
-                * broken
-                * (-(-(d / f.wide).powf(1.5)).exp()
-                    + 0.3 * (-((d - 2.2 * f.wide) / (1.3 * f.wide)).powi(2)).exp());
-        }
     }
     h
 }
@@ -482,16 +241,13 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let mut m = g.melanin;
     let deep = 0.25 + g.melanin;
     m += deep
-        * (0.05 * (sun - 0.5) + 0.075 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
+        * (0.05 * (sun - 0.5) + 0.08 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
             - 0.045 * z.cheek * (1.0 - z.beard)
             - 0.05 * z.neck);
-    m += 0.028
-        * deep
-        * (cloud(q, 0.009, own + 1)
-            + 0.9 * cloud(q, 0.0034, own + 2)
-            + 1.1 * cloud(q, 0.0013, own + 3)
-            + 1.0 * cloud(q, 0.000_55, own + 5)
-            + 1.4 * cloud(q, 0.03, own + 4));
+    // What a real skin was measured to vary by, at each scale: in pigment, in blood, and in how light it is. (`matched`)
+    let [dm, db, dw] = crate::matched::varies(q, z.cheek.max(z.nose).max(0.6 * z.chin), own);
+    // (The pigment follows how much of it there is; it is a dark skin that has the most to lose or gain.)
+    m += dm * (deep / 0.31).min(2.2) + 0.04 * deep * cloud(q, 0.03, own + 4);
     let freckles =
         g.freckles * fair * sun * lisse(0.25, 0.9, z.cheek.max(z.nose).max(0.5 * z.forehead) + 0.2);
     m += 0.5
@@ -519,21 +275,17 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
                 + 0.05 * deep * cloud(q, 0.012, own + 31));
     let mole = spots(q, 0.027, 0.03, [0.000_45, 0.001_3], own + 40);
     // Its blood.
-    let mut b = g.blood;
+    let mut b = g.blood + crate::limbs::MORE;
     b += 0.55 * z.nose
         + 0.6 * z.cheek
         + z.ear * (0.75 + 0.55 * lisse(0.85, 0.25, at.seen))
         + 0.3 * z.chin
         + 0.35 * z.lid
-        + 0.9 * z.canthus
+        + 0.5 * z.canthus
         - 0.25 * z.forehead
         - 0.2 * z.neck
         - 0.25 * z.beard;
-    b += 0.2 * cloud(q, 0.0065, own + 50)
-        + 0.24 * cloud(q, 0.0022, own + 51)
-        + 0.22 * cloud(q, 0.018, own + 52)
-        + 0.24 * cloud(q, 0.000_9, own + 53)
-        + 0.14 * cloud(q, 0.000_45, own + 54);
+    b += db + 0.3 * cloud(q, 0.018, own + 52);
     b +=
         0.8 * spots(
             q,
@@ -564,6 +316,16 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     b -= (0.32 + 0.3 * z.ear) * ridge * (1.0 - z.lips);
     m -= 0.02 * ridge * (0.4 + g.melanin) * (1.0 - z.lips);
     let mut c = tone(m.clamp(0.0, 1.0), b);
+    // How light it is, from one part of a face to another: a forehead is lighter than its temples, the hollow under an eye darker. (The means of the same skin, zone by zone.)
+    c *= (dw + 0.08 * z.forehead
+        - 0.05 * z.hollow
+        - 0.10
+            * lisse(5.2, 7.2, q.x.abs() * 100.0)
+            * lisse(-1.0, 2.0, q.y * 100.0)
+            * (1.0 - z.ear)
+        - 0.07 * z.neck
+        + 0.03 * z.cheek)
+        .exp();
     // Under thin skin, the veins: blue, and faint.
     let vein = {
         let (a, d, _) = cells(
@@ -591,7 +353,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
             1.0 + (1.35 + 0.45 * z.lower + 1.9 * inner) * (1.0 - 0.25 * old) * (1.0 - 0.45 * dark),
         );
         let patch = 1.0 + 0.09 * cloud(q, 0.0028, own + 90) + 0.07 * cloud(q, 0.000_9, own + 91);
-        let ripe = rose * Vec3::new(0.86, 0.74, 0.84) * patch;
+        let ripe = rose * Vec3::new(0.76, 0.63, 0.70) * patch;
         // (The rim is not a line: it fades over a millimetre, unevenly.)
         c = c.lerp(
             ripe,
@@ -618,7 +380,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     }
     // Under hair that stands, the skin is in the shade of it, and takes its colour.
     let dye = crate::hair::dye(g.hair.brown, g.hair.red).lerp(Vec3::splat(0.4), g.hair.grey);
-    let shade = (z.scalp * lisse(0.002, 0.016, g.hair.top.min(g.hair.sides * 1.6)))
+    let long = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y * 100.0);
+    let shade = (z.scalp * lisse(0.001, 0.010, long))
         .max(0.75 * z.brow * g.hair.brows.min(1.2) * (1.0 - 0.6 * g.hair.grey))
         .max(if g.sex > 0.0 {
             z.beard * lisse(0.002, 0.008, g.hair.beard)
@@ -627,11 +390,11 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         });
     c = c.lerp(
         c * (dye * 2.2 + Vec3::splat(0.16)).min(Vec3::ONE),
-        0.72 * shade,
+        0.8 * shade,
     );
     // The bottom of a pore holds shadow and grease.
     let (a, _, who) = cells(
-        at.place,
+        at.place + grain(g),
         0.000_72
             + 0.000_3
                 * z.nose
@@ -663,13 +426,15 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
     let worth = |i: usize, by: usize| worth(&flat, body.places, i, by);
     let (gone, folds) = (g.hair.gone, crate::ear::Folds::of(g));
+    // (The picture of a face is a little over thirty centimetres wide.)
+    let worn = (part == Part::Face)
+        .then(|| crate::wear::folds(g, &crate::wear::Habits::of(g), 0.315 / side as f32));
     pictures(&flat, body.places, tone(g.melanin, g.blood), |i| {
         let (p, at) = (on(i), point(i));
         let z = zones::place(part, p, at.neutral * 100.0, gone);
-        let metres = worth(i, 1)
+        let fine = worth(i, 1)
             .unwrap_or(0.000_05)
-            .max(worth(i, side).unwrap_or(0.000_05))
-            * unit;
+            .max(worth(i, side).unwrap_or(0.000_05));
         let c = colour(g, p, &at, &z);
         // Inside a nostril it is a wet lining, red, and the light that comes through the wing of the nose keeps it from being black.
         let nostril =
@@ -687,10 +452,17 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
             * (1.0 - z.lips)
             + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
+        // (What its life has left on it, and the light that does not reach the bottom of that.)
+        let (lifts, hides) = worn
+            .as_ref()
+            .map_or((0.0, 0.0), |w| w.carved(crate::wear::cell(p), fine));
+        let high = height(g, &folds, part, p, &at, &z) + lifts * keeps;
+        let hidden = hides * keeps;
         Texel {
             colour: c,
-            high: height(g, &folds, part, p, &at, &z, metres),
-            seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))).max(0.2 * nostril),
+            high,
+            seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen)) * (1.0 - hidden))
+                .max(0.2 * nostril),
             rough,
             flesh: at.flesh,
             grain: (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps,
@@ -855,7 +627,7 @@ mod tests {
             assert!(a.x > a.y && a.y > a.z);
         }
         let (pale, flush) = (tone(0.1, 0.7), tone(0.1, 2.0));
-        assert!(flush.x / flush.y > pale.x / pale.y * 1.35);
+        assert!(flush.x / flush.y > pale.x / pale.y * 1.2);
         assert!(
             tone(1.0, 2.0).x / tone(1.0, 2.0).y / (tone(1.0, 0.7).x / tone(1.0, 0.7).y)
                 < flush.x / flush.y / (pale.x / pale.y),

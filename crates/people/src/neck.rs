@@ -12,11 +12,14 @@ pub const JOINTS: [Vec3; 3] = [
     Vec3::new(0.0, -0.018, -0.014),
 ];
 
+/// How high a head ends there: at a line that goes from under the chin, up to the ears, and level to the nape.
+pub fn edge(p: Vec3) -> f32 {
+    -0.083 + 0.048 * lisse(0.085, 0.012, p.z)
+}
+
 /// How much this point of the neutral skin follows the chest, the neck and the head (their sum is one).
 pub fn follows(p: Vec3) -> [f32; 3] {
-    // The head ends at a line that goes from under the chin, up to the ears, and level to the nape.
-    let edge = -0.083 + 0.048 * lisse(0.085, 0.012, p.z);
-    let head = lisse(-0.050, 0.004, p.y - edge);
+    let head = lisse(-0.050, 0.004, p.y - edge(p));
     // The chest begins higher behind and on the sides, where the shoulders rise, than at the throat.
     let base = -0.128 + 0.020 * lisse(0.03, -0.05, p.z) + 0.018 * lisse(0.055, 0.10, p.x.abs());
     let chest = lisse(0.030, -0.030, p.y - base) * (1.0 - head);
