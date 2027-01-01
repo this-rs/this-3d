@@ -1,0 +1,24 @@
+{
+  "edition": 2,
+  "historicalEvidence": {
+    "checkout": "e7a9fec330105476718ccc8595e9059d89cda02e",
+    "tree": "1ba7f27b67058659896b4f39953d5bb4f9f63da9",
+    "glbSHA256": "0020efba8c2a3f72ef992c042cf5cbc672cecac872f1339bd9c4015f1142d9ad",
+    "clusSHA256": "69f05f377013e38ef0ff2d45f309d5d5cb3abb1e9ae5d7117cce9a050bc84db4",
+    "stepM": 0.0009765625,
+    "triangles": 271316,
+    "hardwareRun": 52122121154,
+    "failure": "view1 settled Halton phase1, two canonical IDs on source T-junction; no depth or coverage change"
+  },
+  "conformingRecipe": {
+    "stepM": 0.00006103515625,
+    "pieces": 3815,
+    "triangles": 277520,
+    "quality": 90,
+    "levels": 1,
+    "referenceGLBSHA256": "40217683248446af460d390470a734fb5857a743c84da8f8306bc8b03130c465",
+    "referenceCLUSSHA256": "a5f0c3362a8fd03c7ab11a625f9e29ca1bce8b01ea1910c6b46d3d37fe1dd1a9",
+    "referenceOnly": "actual cook hashes verified by same-run receipt and deterministic replay, not an engine-version constraint"
+  },
+  "sourceLicense": "authored numerical fixture, repository license; no external textures"
+}
