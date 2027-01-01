@@ -240,7 +240,7 @@ fn masonry(
     face: Face,
     seed: u64,
     detail_cap: Option<usize>,
-) -> Result<(Mesh, FaceDetailReceipt), String> {
+) -> Result<(Mesh, face_detail::Refinement), String> {
     let (lo, hi) = b.metres();
     let (a, u, n) = (face.axis(), face.along(), face.normal());
     let w = hi[u] - lo[u];
@@ -281,7 +281,7 @@ fn masonry(
     if m.indices.is_empty() || mason.loose != 0 {
         return Err("masonry could not cover its sheet".into());
     }
-    let detail = detail_cap.map_or(Ok(FaceDetailReceipt::default()), |cap| {
+    let detail = detail_cap.map_or(Ok(face_detail::Refinement::default()), |cap| {
         face_detail::refine(&mut m, n, seed as u32 ^ (seed >> 32) as u32, cap)
     })?;
     // Position actual crest exactly at the occupied-envelope face, not the nominal sheet.
@@ -354,16 +354,15 @@ impl Interior {
                     return Err(format!("overlapping occupied envelope: {}", object.id));
                 }
                 let (lo, hi) = b.metres();
-                let (mut mesh, matter) = match object.finish {
-                    Finish::Plain(m) => (box_mesh(lo, hi), m),
+                let (mut mesh, matter, refinement) = match object.finish {
+                    Finish::Plain(m) => (box_mesh(lo, hi), m, None),
                     Finish::Masonry { matter, face, seed } => {
                         if matter.surface != Some(Surface::CutStone) || matter.stone >= 4 {
                             return Err("masonry needs a known cut stone".into());
                         }
                         let remaining = detail_cap.map(|cap| cap - detail.added_triangles);
-                        let (mesh, receipt) = masonry(*b, face, seed, remaining)?;
-                        detail.append(receipt);
-                        (mesh, matter)
+                        let (mesh, refinement) = masonry(*b, face, seed, remaining)?;
+                        (mesh, matter, Some(refinement))
                     }
                 };
                 if matter.kind != Kind::Solid {
@@ -382,6 +381,9 @@ impl Interior {
                     for k in 0..3 {
                         v[k] -= center[k];
                     }
+                }
+                if let Some(refinement) = refinement {
+                    detail.append(refinement.finish(&mesh));
                 }
                 let part = d.parts.len();
                 d.parts.push(Part { mesh, matter });

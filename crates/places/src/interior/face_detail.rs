@@ -47,7 +47,8 @@ const TRI: [[usize; 3]; 20] = [
 ];
 
 /// Measurements of the refinement relative to the original masonry faces.
-/// Residuals are absolute volume differences after rounding positions to f32.
+/// Residuals are absolute volume differences at the final local f32
+/// coordinates, including crest alignment and recentering before export.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FaceDetailReceipt {
     /// Refined stone face cells, each initially a pair of triangles.
@@ -67,6 +68,39 @@ impl FaceDetailReceipt {
         self.max_displacement_m = self.max_displacement_m.max(r.max_displacement_m);
         self.max_volume_residual_m3 = self.max_volume_residual_m3.max(r.max_volume_residual_m3);
         self.sum_abs_volume_residual_m3 += r.sum_abs_volume_residual_m3;
+    }
+}
+
+/// Keep the four original corners and nine inserted vertices of each
+/// patch until all translations baked into the part have been applied.
+#[derive(Default)]
+pub(super) struct Refinement {
+    receipt: FaceDetailReceipt,
+    normal: DVec3,
+    patches: Vec<[u32; 13]>,
+}
+
+impl Refinement {
+    pub(super) fn finish(self, mesh: &Mesh) -> FaceDetailReceipt {
+        let mut r = self.receipt;
+        let n = self.normal;
+        for ids in self.patches {
+            let p = ids.map(|id| mesh.place(id).as_dvec3());
+            let f = [p[0], p[1], p[2], p[3]];
+            let before = volume([p[0], p[1], p[2]], n, p[0]) + volume([p[0], p[2], p[3]], n, p[0]);
+            let after = TRI
+                .iter()
+                .map(|t| volume(t.map(|i| p[i]), n, p[0]))
+                .sum::<f64>();
+            let residual = (after - before).abs();
+            r.max_volume_residual_m3 = r.max_volume_residual_m3.max(residual);
+            r.sum_abs_volume_residual_m3 += residual;
+            for i in 4..13 {
+                let displacement = (p[i] - sample(f, UV[i])).dot(n).abs();
+                r.max_displacement_m = r.max_displacement_m.max(displacement);
+            }
+        }
+        r
     }
 }
 
@@ -117,12 +151,12 @@ fn quad(a: [u32; 3], b: [u32; 3]) -> Option<[u32; 4]> {
 /// then commit once, so a failed budget/geometry check leaves input intact.
 /// No source vertex position, triangle boundary or random sequence is
 /// changed. Same signed weight on every new vertex preserves stone owner.
-pub(crate) fn refine(
+pub(super) fn refine(
     m: &mut Mesh,
     normal: Vec3,
     seed: u32,
     cap: usize,
-) -> Result<FaceDetailReceipt, String> {
+) -> Result<Refinement, String> {
     if cap > super::MAX_MASONRY_DETAIL_TRIANGLES
         || m.vertices.len() / STRIDE > u32::MAX as usize - cap / 2
         || m.material_chart.is_some()
@@ -143,6 +177,7 @@ pub(crate) fn refine(
         ..Mesh::default()
     };
     let mut receipt = FaceDetailReceipt::default();
+    let mut patches = Vec::new();
     let mut at = 0;
     let (mut run_end, mut lo, mut hi) = (0, f64::INFINITY, f64::NEG_INFINITY);
     while at < old.len() {
@@ -309,17 +344,14 @@ pub(crate) fn refine(
         }
         receipt.cells += 1;
         receipt.added_triangles = added;
-        let actual = (4..13)
-            .map(|i| (p[i] - sample(f, UV[i])).dot(n).abs())
-            .fold(0., f64::max);
-        receipt.max_displacement_m = receipt.max_displacement_m.max(actual);
         let residual = (after - before).abs();
         let vol_epsilon = area_epsilon * span;
         if (ideal_after - before).abs() > vol_epsilon || residual > round_bound + 2. * vol_epsilon {
             return Err("masonry detail volume balance failed".into());
         }
-        receipt.max_volume_residual_m3 = receipt.max_volume_residual_m3.max(residual);
-        receipt.sum_abs_volume_residual_m3 += residual;
+        // Preserve the local balance check above. The exported receipt
+        // is measured later, after the remaining f32 coordinate changes.
+        patches.push(ids);
         if out.count() < m.count() {
             return Err("masonry detail vertex count overflow".into());
         }
@@ -328,7 +360,11 @@ pub(crate) fn refine(
         out.smooth((0, 0));
         *m = out;
     }
-    Ok(receipt)
+    Ok(Refinement {
+        receipt,
+        normal: n,
+        patches,
+    })
 }
 
 #[cfg(test)]
@@ -394,7 +430,7 @@ mod tests {
     fn metric_patch_preserves_boundary_volume_and_owner_under_budget() {
         let old = patch();
         let mut new = old.clone();
-        let r = refine(&mut new, Vec3::Y, 17, 18).unwrap();
+        let r = refine(&mut new, Vec3::Y, 17, 18).unwrap().finish(&new);
         assert_eq!(
             (r.cells, r.added_triangles, new.count(), new.triangles()),
             (1, 18, 13, 20)

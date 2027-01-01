@@ -65,3 +65,46 @@ fn masonry_detail_preserves_other_items_and_the_default_after_a_refusal() {
         room.compile().unwrap().glb(64).unwrap()
     );
 }
+
+#[test]
+fn receipt_bounds_exported_local_coordinates_after_crest_and_centring() {
+    // At z=0 the raw face has finer f32 spacing than the coordinates
+    // stored relative to the centre of this wall. Integrate the actual
+    // mesh triangles using signed tetrahedra, independently of cell IDs.
+    let mut room = Interior::default();
+    room.objects.push(Object::solid(
+        "west-facing",
+        BoxMm::new([0, 0, 0], [520, 240, 280]).unwrap(),
+        Finish::Masonry {
+            matter: Matter::plain([0.3; 3], [0.4; 3])
+                .of(Surface::CutStone, 1.5)
+                .from(1),
+            face: Face::NegZ,
+            seed: 42,
+        },
+    ));
+    let base = room.compile().unwrap();
+    let (detail, receipt) = room
+        .compile_with_masonry_face_detail(MAX_MASONRY_DETAIL_TRIANGLES)
+        .unwrap();
+    assert_eq!(
+        base.dressing.stands[0].spots,
+        detail.dressing.stands[0].spots
+    );
+    let measure = |mesh: &this_3d_places::shapes::Mesh| {
+        let mut sum = 0.;
+        let mut magnitude = 0.;
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| mesh.place(i).as_dvec3());
+            sum += a.dot(b.cross(c)) / 6.;
+            magnitude += a.length() * b.length() * c.length();
+        }
+        (sum, magnitude)
+    };
+    let (a, x) = measure(&base.dressing.parts[0].mesh);
+    let (b, y) = measure(&detail.dressing.parts[0].mesh);
+    let delta = (a - b).abs();
+    let bound = receipt.sum_abs_volume_residual_m3;
+    eprintln!("absolute volume difference {delta:e} m3, per-cell sum {bound:e} m3");
+    assert!(delta <= bound + 16. * f64::EPSILON * (x + y));
+}
