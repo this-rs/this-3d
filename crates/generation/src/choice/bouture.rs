@@ -10,6 +10,7 @@ use std::sync::Arc;
 struct Slot<T> {
     path: String,
     item: Arc<T>,
+    original: Arc<ChoiceModel>,
     axes: Range<usize>,
 }
 
@@ -19,7 +20,7 @@ struct Slot<T> {
 /// Identity comes from that payload, never from the display name.
 #[derive(Debug)]
 pub struct Bouture<T> {
-    model: ChoiceModel,
+    model: Arc<ChoiceModel>,
     preferred: Vec<i32>,
     slots: Vec<Slot<T>>,
 }
@@ -38,10 +39,12 @@ impl<T> Bouture<T> {
             return Err(Refusal::Invalid);
         }
         let axes = 0..preferred.len();
+        let model = Arc::new(model);
         Ok(Self {
             slots: vec![Slot {
                 path: String::new(),
                 item,
+                original: Arc::clone(&model),
                 axes,
             }],
             model,
@@ -93,6 +96,7 @@ impl<T> Bouture<T> {
                 slots.push(Slot {
                     path,
                     item: Arc::clone(&s.item),
+                    original: Arc::clone(&s.original),
                     axes: base + s.axes.start..base + s.axes.end,
                 });
             }
@@ -113,7 +117,7 @@ impl<T> Bouture<T> {
             preferred.extend_from_slice(&child.preferred);
         }
         Ok(Self {
-            model,
+            model: Arc::new(model),
             preferred,
             slots,
         })
@@ -146,7 +150,7 @@ impl<T> Bouture<T> {
             }
             axes.push(s.axes.start + local);
         }
-        self.model.require(&axes, valid)
+        Arc::make_mut(&mut self.model).require(&axes, valid)
     }
 
     pub fn solve(&self, seed: u64, budget: Budget) -> Result<Solution<'_, T>, Refusal> {
@@ -162,6 +166,34 @@ impl<T> Bouture<T> {
 impl<T> Solution<'_, T> {
     pub fn witness(&self) -> &Resolved {
         &self.witness
+    }
+
+    /// Recheck the local assignment against the original leaf, even when
+    /// the host added further restrictions. Variables and clauses describe
+    /// that leaf. Metrics belong to the joint solve and must not be summed.
+    pub fn project(&self, path: &str) -> Result<crate::CheckedChoice<T>, Refusal>
+    where
+        T: Clone + PartialEq,
+    {
+        let slot = self
+            .plan
+            .slots
+            .iter()
+            .find(|s| s.path == path)
+            .ok_or(Refusal::Invalid)?;
+        let model = slot.original.as_ref();
+        let local = Resolved {
+            values: self.witness.values[slot.axes.clone()].to_vec(),
+            variables: model.variables,
+            clauses: model.clauses.len(),
+            metrics: self.witness.metrics,
+        };
+        model.verify(&local)?;
+        Ok(crate::CheckedChoice::from_verified(
+            slot.item.as_ref().clone(),
+            model.clone(),
+            local,
+        ))
     }
 
     pub fn instances(&self) -> impl Iterator<Item = (&str, &T, &[i32])> {

@@ -4,7 +4,10 @@
 //! editable distinct parts. Ergonomic ranges, support-region and ideal pin fit
 //! are design constraints, not a seating standard or material-strength proof.
 
-use crate::design_choice::{ChoiceModel, Refusal};
+use crate::design_choice::{
+    ChoiceModel, Refusal,
+    bouture::{Bouture, Solution},
+};
 use crate::shapes::{MaterialChart, Mesh};
 use glam::Vec3;
 use serde_json::{Value, json};
@@ -62,6 +65,36 @@ impl Design {
         Self::solve_with(brief, BUDGET)
     }
     pub fn solve_with(b: Brief, budget: Budget) -> Result<Self, Refusal> {
+        let (m, preferred) = Self::model(b)?;
+        let witness = m.resolve_for(b, &preferred, b.seed, budget)?;
+        Self::checked(witness)
+    }
+
+    /// Build the original ten-axis model without choosing dimensions yet.
+    /// The first three ports are seat width, depth and height in millimetres.
+    pub fn bouture(b: Brief) -> Result<Bouture<Brief>, Refusal> {
+        let (m, preferred) = Self::model(b)?;
+        Bouture::leaf(std::sync::Arc::new(b), m, preferred.to_vec())
+    }
+
+    /// Reuse a joint decision without running a new independent solver.
+    /// Reject substitute models, even when the ten numbers look plausible.
+    pub fn from_solution(solution: &Solution<'_, Brief>, path: &str) -> Result<Self, Refusal> {
+        let witness = solution.project(path)?;
+        let b = *witness.brief();
+        let (m, _) = Self::model(b)?;
+        witness.verify_for(&b, &m)?;
+        Self::checked(witness)
+    }
+
+    fn checked(witness: CheckedChoice<Brief>) -> Result<Self, Refusal> {
+        let b = *witness.brief();
+        let out = Self { witness };
+        out.check(b).map_err(|_| Refusal::Unverified)?;
+        Ok(out)
+    }
+
+    fn model(b: Brief) -> Result<(ChoiceModel, [i32; 10]), Refusal> {
         if b.footprint_mm.iter().any(|&x| !(250..=1000).contains(&x))
             || !(500..=1500).contains(&b.height_mm)
             || b.seat_height_mm[0] > b.seat_height_mm[1]
@@ -117,7 +150,7 @@ impl Design {
         let preferred = [
             (b.footprint_mm[0] - 42).min(500),
             (b.footprint_mm[1] - 80).min(440),
-            (b.seat_height_mm[0] + b.seat_height_mm[1]) / 2,
+            b.seat_height_mm[0].midpoint(b.seat_height_mm[1]),
             380,
             36,
             14,
@@ -126,10 +159,7 @@ impl Design {
             12,
             8,
         ];
-        let witness = m.resolve_for(b, &preferred, b.seed, budget)?;
-        let out = Self { witness };
-        out.check(b).map_err(|_| Refusal::Unverified)?;
-        Ok(out)
+        Ok((m, preferred))
     }
     fn mm(&self, i: usize) -> f64 {
         f64::from(self.witness.resolved().values[i]) * 0.001
