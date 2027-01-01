@@ -42,7 +42,16 @@ replay and could reveal the answer if exposed to the research policy.
 ## Separate allocation holdout
 
 The [24 new coupons](holdout.json) and their [protocol](HOLDOUT.md)
-were frozen in `6dbe330`. Probe meanings and wire fields stay unchanged.
+were frozen in `6dbe330`.
+
+**Protocol deviation.** The frozen document miscounts the initial
+wetting conditions in two families. Felt has three dry coupons and one
+prewetted coupon. Textile has one dry and three prewetted. The other four
+families have two of each. The total is 12 dry and 12 prewetted.
+The first producer test exposed the discrepancy. All 24 frozen inputs
+remain in place, and the test checks the exact counts by family.
+
+Probe meanings and wire fields stay unchanged.
 Object and stream now use `3d/holdout-{index}-{probe}`. The following
 example buys one challenge, with indices 0–23 and probes 0–5.
 

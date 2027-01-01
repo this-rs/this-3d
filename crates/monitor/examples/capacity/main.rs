@@ -167,13 +167,24 @@ mod tests {
         for case in cases().unwrap().iter().chain(&bank) {
             assert!(seen.insert(serde_json::to_string(&case.coupon).unwrap()));
         }
+        // Audit the frozen stimuli themselves. See README.md for the two
+        // exceptions to the planned per-family wetting balance.
         let mut conditions = BTreeMap::new();
         for case in &bank {
-            let key = (&case.family, case.coupon.absorbed_nl > 0);
-            *conditions.entry(key).or_insert(0) += 1;
+            let counts = conditions.entry(case.family.as_str()).or_insert([0; 2]);
+            counts[usize::from(case.coupon.absorbed_nl > 0)] += 1;
         }
-        assert_eq!(conditions.len(), 12);
-        assert!(conditions.values().all(|count| *count == 2));
+        assert_eq!(
+            conditions,
+            BTreeMap::from([
+                ("cellulose", [2, 2]),
+                ("ceramic", [2, 2]),
+                ("felt", [3, 1]),
+                ("sandstone", [2, 2]),
+                ("textile", [1, 3]),
+                ("wood", [2, 2]),
+            ])
+        );
         check_grid(&bank, "holdout");
     }
 
