@@ -320,7 +320,25 @@ impl File {
         for i in [nodes, colours] {
             self.reads[i]["normalized"] = json!(true);
         }
-        json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
+        let mut result = json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for});
+        if let Some(anchors) = &h.root_anchors {
+            let count = h.colours.len();
+            result["rootAnchors"] = if let Some((ints, floats)) =
+                crate::hair_anchor::encode(anchors, count)
+            {
+                let ids = self.read(ints, 5125, count * 8, "SCALAR");
+                let fields = self.read(floats, 5126, count * 8, "SCALAR");
+                let eligible = anchors.iter().filter(|a| a.locally_eligible()).count();
+                json!({"version":2,"status":"source-ground-only","count":count,"locallyEligibleCount":eligible,"localMaskRejectedCount":count-eligible,"ids":ids,"fields":fields,
+                    "idLayout":["part","triangle","vertex0","vertex1","vertex2","seedLo","seedHi","sourceOrdinal"],
+                    "fieldLayout":["bary0","bary1","bary2","normalX","normalY","normalZ","scalpMaskAtTriangleCentre","scalpMaskAtBarycentricRoot"],
+                    "sourceDomain":"Ground.triangles before skin export; requires verified correspondence",
+                    "rootOffsetM":-0.0004,"rootMaskProfile":"continuous-74-88-v1","physicalAttachmentQualified":false})
+            } else {
+                json!({"version":2,"status":"invalid-or-missing-source-anchor","physicalAttachmentQualified":false})
+            };
+        }
+        result
     }
     /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
@@ -464,9 +482,81 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
 
 /// Writes it for this use.
 pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8>, String> {
-    write_impl(p, plays, form, HeadExport::Normal)
+    write_impl(p, plays, form, ExportPlan::legacy())
 }
 
+/// Separate opt-in export; the legacy write path never emits root metadata.
+pub fn write_with_root_anchors(
+    owner: &crate::person::PersonWithRootAnchors,
+    plays: &[(&str, Play)],
+    form: Form,
+) -> Result<Vec<u8>, String> {
+    write_impl(
+        owner.person(),
+        plays,
+        form,
+        ExportPlan {
+            head: HeadExport::Normal,
+            roots: Some(owner),
+        },
+    )
+}
+
+fn validate_root_sidecar(
+    guides: &[Vec<Long>; 2],
+    roots: &[Vec<crate::hair_anchor::RootAnchor>; 2],
+) -> Result<(), String> {
+    for (part, (guides, roots)) in guides.iter().zip(roots).enumerate() {
+        if guides.len() != roots.len()
+            || roots
+                .iter()
+                .zip(guides)
+                .any(|(a, l)| a.part != part as u32 || a.triangle != l.on)
+            || (!guides.is_empty() && crate::hair_anchor::encode(roots, guides.len()).is_none())
+        {
+            return Err("invalid or mismatched root sidecar".into());
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod root_sidecar_tests {
+    use super::*;
+    use crate::hair_anchor::RootAnchor;
+    #[test]
+    fn refuses_wrong_rank_part_count_and_invalid_source() {
+        let l = Long {
+            nodes: [Vec3::ZERO; crate::locks::NODES],
+            colour: Vec3::ONE,
+            wide: 0.0001,
+            on: 9,
+        };
+        let a = RootAnchor {
+            part: 0,
+            triangle: 9,
+            vertices: [1, 2, 3],
+            seed: 1,
+            ordinal: 7,
+            bary: [1., 0., 0.],
+            normal: [0., 1., 0.],
+            scalp_mask: 0.4,
+            root_mask: 0.3,
+        };
+        let guides = [vec![l], vec![]];
+        assert!(validate_root_sidecar(&guides, &[vec![a], vec![]]).is_ok());
+        assert!(validate_root_sidecar(&guides, &[vec![], vec![]]).is_err());
+        for bad in [
+            RootAnchor { triangle: 8, ..a },
+            RootAnchor { part: 1, ..a },
+            RootAnchor {
+                bary: [1., 1., 1.],
+                ..a
+            },
+        ] {
+            assert!(validate_root_sidecar(&guides, &[vec![bad], vec![]]).is_err());
+        }
+    }
+}
 /// Both GLBs are made from one native Person and one source hair draw.
 /// The two head skins are kept at their complete native tessellation in
 /// BOTH members. All other Lead prepasses stay on the original Person.
@@ -489,13 +579,55 @@ pub fn write_lead_transition_pair(
     }
     let (person, render) = crate::person::make_with_render_topology(genes, wears, finish);
     let render = render.map_err(|why| format!("render transition refused: {why:?}"))?;
+    write_pair(&person, plays, &render, None)
+}
+
+/// Explicit combined diagnostic; root metadata remains the original source
+/// ground in both pair members. No claim that a split render triangle owns it.
+pub fn write_lead_transition_pair_with_root_anchors(
+    genes: &crate::genes::Genes,
+    wears: &crate::attire::Attire,
+    finish: crate::person::Finish,
+    plays: &[(&str, Play)],
+    admit: bool,
+) -> Result<LeadTransitionPair, String> {
+    if finish.body {
+        return Err("lead transition pair requires head-only source".into());
+    }
+    let (owner, render) =
+        crate::person::make_with_root_anchors_and_render_topology(genes, wears, finish, admit);
+    let render = render.map_err(|why| format!("render transition refused: {why:?}"))?;
+    write_pair(owner.person(), plays, &render, Some(&owner))
+}
+
+fn write_pair(
+    person: &Person,
+    plays: &[(&str, Play)],
+    render: &crate::render_topology::RenderTopology,
+    roots: Option<&crate::person::PersonWithRootAnchors>,
+) -> Result<LeadTransitionPair, String> {
     if person.body.is_some() || render.transitions.is_empty() {
         return Err("no qualified source transition for this head".into());
     }
-    // The RenderTopology cannot be supplied by an outside caller or by a
-    // different Person. It was generated synchronously from this producer.
-    let source = write_impl(&person, plays, Form::Lead, HeadExport::Source)?;
-    let conforming = write_impl(&person, plays, Form::Lead, HeadExport::Conforming(&render))?;
+    // Both optional products were generated synchronously from this producer.
+    let source = write_impl(
+        person,
+        plays,
+        Form::Lead,
+        ExportPlan {
+            head: HeadExport::Source,
+            roots,
+        },
+    )?;
+    let conforming = write_impl(
+        person,
+        plays,
+        Form::Lead,
+        ExportPlan {
+            head: HeadExport::Conforming(render),
+            roots,
+        },
+    )?;
     Ok(LeadTransitionPair { source, conforming })
 }
 
@@ -506,12 +638,36 @@ enum HeadExport<'a> {
     Conforming(&'a crate::render_topology::RenderTopology),
 }
 
+// One export dispatcher; additional physical source sidecars must be
+// composed here against the same immutable Person rather than a second owner.
+#[derive(Clone, Copy)]
+struct ExportPlan<'a> {
+    head: HeadExport<'a>,
+    roots: Option<&'a crate::person::PersonWithRootAnchors>,
+}
+
+impl ExportPlan<'_> {
+    fn legacy() -> Self {
+        Self {
+            head: HeadExport::Normal,
+            roots: None,
+        }
+    }
+}
+
 fn write_impl(
     p: &Person,
     plays: &[(&str, Play)],
     form: Form,
-    head_export: HeadExport<'_>,
+    export: ExportPlan<'_>,
 ) -> Result<Vec<u8>, String> {
+    let head_export = export.head;
+    if let Some(owner) = export.roots {
+        if !std::ptr::eq(owner.person(), p) {
+            return Err("root sidecar belongs to a different source Person".into());
+        }
+        validate_root_sidecar(&p.locks, owner.root_anchors())?;
+    }
     let full_head = !matches!(head_export, HeadExport::Normal);
     if full_head && (form != Form::Lead || p.body.is_some()) {
         return Err("invalid head transition export domain".into());
@@ -768,7 +924,10 @@ fn write_impl(
         let mut m = json!({"primitives": hair});
         if form == Form::Lead {
             // (And each hair, for one that draws them.)
-            let sets: Vec<Value> = crate::stage::hairs(p).iter().map(|h| f.hairs(h)).collect();
+            let sets: Vec<Value> = crate::stage::hairs(p, export.roots.map(|s| s.root_anchors()))
+                .iter()
+                .map(|h| f.hairs(h))
+                .collect();
             m["extras"] = json!({"this": {"meches": sets}});
         }
         meshes.push(m);
@@ -961,6 +1120,19 @@ fn write_impl(
     }
     if let Some(v) = living {
         doc["extras"] = json!({"this": {"live": v}});
+    }
+    if let Some(receipts) = export.roots.and_then(|s| s.hair_admission()) {
+        doc["extras"]["this"]["longHairAdmission"] = json!({
+            "status":"source-ground-only",
+            "rootMaskProfile":"continuous-74-88-v1",
+            "parts": receipts.iter().map(|r| json!({
+                "sourceCount":r.source_count,"keptCount":r.kept_count,
+                "rejectedCount":r.rejected.len(),"widthAdjusted":r.width_adjusted,
+                "outsideMask":r.rejected.iter().filter(|(_,why)|*why == crate::locks::RootRejection::OutsideMask).count(),
+                "densityTransition":r.rejected.iter().filter(|(_,why)|*why == crate::locks::RootRejection::DensityTransition).count(),
+                "invalidAnchor":r.rejected.iter().filter(|(_,why)|*why == crate::locks::RootRejection::InvalidAnchor).count(),
+            })).collect::<Vec<_>>(),
+        });
     }
     if animations.is_empty() {
         doc.as_object_mut().map(|o| o.remove("animations"));
@@ -1249,8 +1421,10 @@ mod lead_transition_tests {
             for field in ["noeuds", "de", "grand", "vaut"] {
                 assert_eq!(x[field], y[field]);
             }
-            // The subsequent RootAnchor source-only export, if present,
-            // must remain identical through this paired producer too.
+            // Legacy paired producer remains opt-out. Combined explicit
+            // source-root export is independently exercised below.
+            assert!(x.get("rootAnchors").is_none());
+            assert!(y.get("rootAnchors").is_none());
             match (x.get("rootAnchors"), y.get("rootAnchors")) {
                 (Some(ra), Some(rb)) => {
                     let mut xa = ra.clone();
@@ -1271,9 +1445,77 @@ mod lead_transition_tests {
     }
 
     #[test]
+    fn combined_pair_preserves_source_root_sidecar_across_render_transition() {
+        let seed = 31;
+        let g = Genes::drawn(seed, -1.0, 26.0, 0.4);
+        let wear = Attire::drawn(seed);
+        let finish = Finish {
+            side: 256,
+            rounds: 0,
+            hair: 0.03,
+            close: false,
+            body: false,
+        };
+        let pair =
+            write_lead_transition_pair_with_root_anchors(&g, &wear, finish, &[], true).unwrap();
+        let (a, ba) = document(&pair.source);
+        let (b, bb) = document(&pair.conforming);
+        let ca = hair_mesh(&a)["extras"]["this"]["meches"]
+            .as_array()
+            .unwrap();
+        let cb = hair_mesh(&b)["extras"]["this"]["meches"]
+            .as_array()
+            .unwrap();
+        assert_eq!(ca.len(), cb.len());
+        let mut long = 0;
+        for (x, y) in ca.iter().zip(cb) {
+            for field in ["points", "teintes"] {
+                same_data(&a, ba, &x[field], &b, bb, &y[field]);
+            }
+            if x["noeuds"] != 20 {
+                assert!(x.get("rootAnchors").is_none() && y.get("rootAnchors").is_none());
+                continue;
+            }
+            long += 1;
+            let (ra, rb) = (&x["rootAnchors"], &y["rootAnchors"]);
+            assert_eq!(ra["status"], "source-ground-only");
+            assert_eq!(rb["status"], "source-ground-only");
+            assert_eq!(ra["physicalAttachmentQualified"], false);
+            assert_eq!(rb["physicalAttachmentQualified"], false);
+            assert_eq!(ra["localMaskRejectedCount"], 0);
+            assert_eq!(ra["count"], rb["count"]);
+            assert!(rank(&ra["count"]) > 0);
+            for field in ["ids", "fields"] {
+                same_data(&a, ba, &ra[field], &b, bb, &rb[field]);
+            }
+        }
+        assert_eq!(long, 1);
+        assert_eq!(
+            a["extras"]["this"]["longHairAdmission"],
+            b["extras"]["this"]["longHairAdmission"]
+        );
+        assert_eq!(
+            a["extras"]["this"]["longHairAdmission"]["status"],
+            "source-ground-only"
+        );
+        // Source-ground roots are not rewritten to the candidate visible ranks.
+        let pa = a["meshes"][0]["primitives"].as_array().unwrap();
+        let pb = b["meshes"][0]["primitives"].as_array().unwrap();
+        for k in 0..2 {
+            assert_eq!(metadata(&pa[k])["status"], "source-topology-unreduced");
+            assert_eq!(metadata(&pb[k])["status"], "render-topology-candidate");
+            assert_eq!(metadata(&pb[k])["physicalAttachmentQualified"], false);
+        }
+    }
+
+    #[test]
     fn lead_transition_pair_refuses_unqualified_body_domain() {
         let g = Genes::drawn(31, -1.0, 26.0, 0.4);
         let wear = Attire::drawn(31);
         assert!(write_lead_transition_pair(&g, &wear, Finish::default(), &[]).is_err());
+        assert!(
+            write_lead_transition_pair_with_root_anchors(&g, &wear, Finish::default(), &[], true)
+                .is_err()
+        );
     }
 }
