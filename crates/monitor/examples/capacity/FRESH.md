@@ -62,5 +62,5 @@ supplies = [310, 540, 980, 2670, 3720] * 4 + [540, 980, 2670, 3720]
 random.Random(512026).shuffle(supplies)
 for row, supply in zip(rows, supplies):
     row["novel"] = supply
-print("[\\n  " + ",\\n  ".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\\n]")
+print("[\n  " + ",\n  ".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n]")
 ```
