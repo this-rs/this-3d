@@ -7,12 +7,33 @@ existing native CLUS/PICS cooker and the exact `nadir_scene` source fixture
 from commit `9efc25a3a48bf8e2a0be64e68d917f93c394ef7e`, tree
 `ade68f7e8a724044aa0ab2e32dfd5082398735fd`.
 
-## Reproduction
+## Replay from the cumulative checkout
 
-Use the existing `.github/workflows/nadir-native-world.yml` to reproduce the
-source terrain/district fixture and baseline scene. Preserve the actual source
-`source.json` and the binary fields it hashes. Place its `source` directory
-as `<run>/fixture/native-source` and scene as `<run>/scene/native-scene-uv`.
+The original baseline below is historical. The replay now builds both native
+examples from the checkout being tested. It reads the web source from a clean
+detached #476 tree and the parcel input from the original #462 workflow's
+pinned producer. Neither source worktree is merged. Both commits are ancestors
+of the held reference or its head. With Node 24, Chromium and Rust installed,
+run from the repository root with unused sibling paths.
+
+```sh
+git fetch origin refs/pull/476/head
+git worktree add --detach ../nadir-source 45babd877bfb75e78e9b24eb3e2cb50882bf20fd
+git worktree add --detach ../parcel-source 984a7186eedf46bdda21f2f3091c92b3d1e1152a
+npm ci --prefix ../nadir-source/web --ignore-scripts --no-audit --no-fund
+CHROMIUM_BIN="$(command -v chromium)" scripts/check-nadir-ground.sh ../nadir-source ../parcel-source ../ground-run
+cargo test --locked -p this-3d-clusters --features ground-material-witness --example nadir_ground_material
+```
+
+The driver verifies both revisions and trees, the pinned parcel GLB, original
+source fields, district ownership, floor clearance, and all three decoded
+triangle counts. The material oracle also checks the oriented geometry,
+camera, lamps, texture charts and unchanged interior and district bytes.
+The output records the actual source revision, toolchain, file digests and
+candidate commit. Canvas rasterization may depend on browser and system fonts.
+
+## Historical inputs
+
 The static source fixture and old cooked scene used for qualification have
 archive SHA-256 respectively
 `5e64ec9f73ed50462fb670cbbf8b9063cb7ae1724b182499dbac31ace3f57017` and
@@ -22,22 +43,7 @@ These are evidence identities, not required binary objects committed to Git.
 The input producer imports the authentic Nadir ground, substrate, path, bedding,
 wind, and sediment chart modules from the source checkout. It writes the input
 files and the manifest; each sampled position belongs to the source terrain.
-For historical, reproducible layout `<run>/source` as this checkout:
 
-```sh
-cd <run>/source/web
-npm ci --no-audit --no-fund
-node test/nadir-native-ground-inputs.mjs
-cd ..
-cargo run --release --locked -p this-3d-clusters --features ground-material-witness \
-  --example nadir_ground_material -- \
-  ../fixture/native-source ../scene/native-scene-uv ../ground-inputs \
-  web/examples/descent/materials ../ground-native-scene-roundtrip
-node web/test/nadir-native-ground-verify.mjs ../fixture/native-source \
-  ../scene/native-scene-uv ../ground-native-scene-roundtrip ../ground-inputs
-cargo test --locked -p this-3d-clusters --features ground-material-witness \
-  --example nadir_ground_material
-```
 
 The standalone qualification used the exact `crates/clusters` sources, its
 resolved dependency versions and Rust 1.101.0; the feature isolates JSON

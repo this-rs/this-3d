@@ -9,6 +9,21 @@ assert.ok(inputs,'usage: native-source base-scene candidate-scene ground-inputs'
 const bytes=(dir,file)=>fs.readFileSync(path.join(dir,file));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const json=(dir,file)=>JSON.parse(bytes(dir,file));
+const origin=json(source,'source.json'),receipt=json(base,'receipt.json'),scene=json(base,'scene.json');
+for(const [name,expected] of Object.entries(origin.hashes)){const data=bytes(source,name);assert.equal(data.length,expected.bytes);assert.equal(hash(data),expected.sha256);}
+assert.equal(origin.terrain.independentSourceTriangles,396882);assert.equal(origin.terrain.independentSelectedTriangles,159901);
+assert.equal(origin.terrain.staticFloorTriangles,3);assert.ok(origin.terrain.staticMaxUnderfloorMm<-110);
+assert.equal(origin.district.sourceBuildings,61);assert.equal(origin.district.omitted,'7398:8114');
+assert.equal(receipt.interior.triangles,109447);assert.equal(receipt.district.triangles,19016);assert.equal(receipt.terrain.triangles,159901);
+// Independent actual CLUS level-zero count; header word 13 is only given input.
+for(const [name,expected] of [['interior',109447],['district',19016],['terrain',159901]]){
+  const b=bytes(base,name+'.clus'),u=i=>b.readUInt32LE(4*i);
+  assert.equal(b.toString('ascii',0,4),'CLUS');assert.equal(u(1),3);assert.equal(u(13),expected);
+  let finest=0;for(let i=0;i<u(5);i++){const at=u(4)+20*i;if(((u(at+14)>>>16)&31)===0)finest+=(u(at+12)&127)+1;}
+  assert.equal(finest,expected,name+' actual level-zero count');assert.equal(receipt[name].given,expected);assert.equal(receipt[name].triangles,finest);
+}
+assert.ok(receipt.interiorMirrorErrorMm<.001);assert.equal(scene.things.length,3);assert.equal(scene.lamps.length,2);
+assert.equal(scene.views.length,16);assert.ok(scene.views.every(v=>v.bounced&&v.shadow&&v.reflections));
 const roundRust=x=>Math.sign(x)*Math.floor(Math.abs(x)+.5);
 const f32=Math.fround;
 const canonical=t=>[0,1,2].map(k=>[t[k],t[(k+1)%3],t[(k+2)%3]].map(v=>v.join(',')).join(';')).sort()[0];
@@ -40,7 +55,7 @@ function unpack(dir){
   return {step,triangles,painted,count,uvError,sourceCount:u(13)};
 }
 const a=unpack(base),b=unpack(candidate);assert.equal(a.step,b.step);assert.equal(a.sourceCount,159901);assert.equal(b.sourceCount,159901);sameCount(a.triangles,b.triangles);assert.equal(a.triangles.size,159901);assert.deepEqual(a.count,[159901,0]);assert.deepEqual(b.count,[159298,603]);assert.ok(b.uvError<=1/16384+a.step/256);
-const m=json(source,'source.json'),pos=bytes(source,'terrain-position.f32'),index=bytes(source,'terrain-index.u32'),owners=bytes(source,'terrain-original-triangles.u32');
+const m=origin,pos=bytes(source,'terrain-position.f32'),index=bytes(source,'terrain-index.u32'),owners=bytes(source,'terrain-original-triangles.u32');
 const q=Array.from({length:pos.length/12},(_,i)=>[0,1,2].map(k=>roundRust(f32(f32(pos.readFloatLE(12*i+4*k)-m.frame[k])/a.step))));
 const sourceKeys=new Map(),rays={};for(let i=0;i<index.length/12;i++){
   const t=[0,1,2].map(k=>q[index.readUInt32LE(12*i+4*k)]),key=canonical(t);increment(sourceKeys,key);
