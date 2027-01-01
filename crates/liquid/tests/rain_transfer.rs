@@ -14,7 +14,11 @@ fn supplied_volume(radii: &[(u32, f64)], confirmed_contact: bool) -> Option<f64>
     let mut ids = BTreeSet::new();
     let mut volume = 0.0;
     for &(id, radius_m) in radii {
-        if !ids.insert(id) || !radius_m.is_finite() || !(0.0..=0.01).contains(&radius_m) || radius_m == 0.0 {
+        if !ids.insert(id)
+            || !radius_m.is_finite()
+            || !(0.0..=0.01).contains(&radius_m)
+            || radius_m == 0.0
+        {
             return None;
         }
         volume += 4.0 * PI / 3.0 * radius_m.powi(3);
@@ -39,7 +43,10 @@ fn prescribed_merge_and_native_deposit_conserve_volume() {
     spec.gravity = 0.0;
     let mut film = Film::new(spec).unwrap();
     let old = film.state().clone();
-    assert!(film.advance(0.001, &[(5, volume), (5, volume)], None).is_err());
+    assert!(
+        film.advance(0.001, &[(5, volume), (5, volume)], None)
+            .is_err()
+    );
     assert_eq!(film.state(), &old);
     assert!(film.advance(0.001, &[(5, -volume)], None).is_err());
     assert_eq!(film.state(), &old);
@@ -52,7 +59,10 @@ fn prescribed_merge_and_native_deposit_conserve_volume() {
 fn coupled(captured: f64, permeability: f64) -> (f64, f64, f64) {
     let m = rain_patch::native_patch(captured, permeability, 12, 4, 50).unwrap();
     let total = m.accounted();
-    assert!((total - captured).abs() < 1e-13, "captured {captured:e}, total {total:e}");
+    assert!(
+        (total - captured).abs() < 1e-13,
+        "captured {captured:e}, total {total:e}"
+    );
     assert!(m.film_m3 >= 0.0 && m.held_m3 >= 0.0 && m.held_m3 <= m.capacity_m3);
     assert_eq!(m.entered_m3, 0.0);
     assert_eq!(m.left_m3, 0.0);
