@@ -75,6 +75,8 @@ pub mod rays;
 #[cfg(feature = "make")]
 pub mod relief;
 #[cfg(feature = "make")]
+pub mod render_topology;
+#[cfg(feature = "make")]
 pub mod sheet;
 #[cfg(feature = "make")]
 pub mod shoe;

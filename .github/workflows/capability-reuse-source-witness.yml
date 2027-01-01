@@ -1,0 +1,97 @@
+name: Capability reuse source witness
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/capability-reuse-source-witness.yml'
+      - 'experiments/capability-reuse-source-witness/**'
+permissions:
+  contents: read
+jobs:
+  source-and-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      BASE: e83de63117d3949bf02a92d9b9497b233a92ecab
+      BASE_TREE: b12ce08b33327348a4d446762a84ff4d979011fb
+      REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
+      HELD: 45babd877bfb75e78e9b24eb3e2cb50882bf20fd
+      HELD_TREE: bed4721b5129b190410bd823bc4fd6bba5955ce7
+      SUPPORT: 4a426bd8cd9b0fc3ae54ea07787db3445f8b1add
+      SUPPORT_TREE: 9f5984400e9cc1baafaaa270a9eac01d76a54096
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record immutable source lineages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p receipts/fixtures
+          git rev-parse HEAD | tee receipts/head.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/head-tree.txt
+          for rev in "$BASE" "$HELD" "$SUPPORT"; do
+            git cat-file -e "$rev^{commit}" 2>/dev/null || git fetch --no-tags origin "$rev"
+          done
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$HELD^{tree}")" = "$HELD_TREE"
+          test "$(git rev-parse "$SUPPORT^{tree}")" = "$SUPPORT_TREE"
+          git merge-base --is-ancestor "$BASE" "$REVIEW_BASE"
+          git merge-base --is-ancestor "$REVIEW_BASE" HEAD
+          printf '%s %s\n' "$REVIEW_BASE" "$(git rev-parse "$REVIEW_BASE^{tree}")" > receipts/review-base-tree.txt
+          printf '%s\n' "$BASE $BASE_TREE" "$HELD $HELD_TREE" "$SUPPORT $SUPPORT_TREE" > receipts/source-trees.txt
+          git diff --name-only "$REVIEW_BASE" HEAD | sort > receipts/changed-paths.txt
+          printf '%s\n' '.github/workflows/capability-reuse-source-witness.yml' 'experiments/capability-reuse-source-witness/Cargo.toml' 'experiments/capability-reuse-source-witness/README.md' 'experiments/capability-reuse-source-witness/src/lib.rs' | sort > receipts/expected-paths.txt
+          diff -u receipts/expected-paths.txt receipts/changed-paths.txt
+          git show "$BASE:docs/capabilities.json" > receipts/fixtures/main.json
+          git show "$HELD:docs/capabilities.json" > receipts/fixtures/held.json
+          git show "$BASE:crates/people/src/wear.rs" > receipts/fixtures/wear.rs
+          git show "$HELD:crates/people/src/skin.rs" > receipts/fixtures/vascular.rs
+          git show "$SUPPORT:crates/people/src/source_support.rs" > receipts/fixtures/hair_binding.rs
+          git show "$BASE:crates/surface/tests/folds.rs" > receipts/fixtures/surface_tests.rs
+          git show "$BASE:crates/surface/src/lib.rs" > receipts/fixtures/surface.rs
+          git show "$BASE:crates/flora/Cargo.toml" > receipts/fixtures/flora.toml
+          git show "$BASE:scripts/fixtures/consumers/liquids-consumer.mts" > receipts/fixtures/liquids_consumer.mts
+          git show "$BASE:scripts/fixtures/consumers/lattice-consumer.mts" > receipts/fixtures/lattice_consumer.mts
+          for source in receipts/fixtures/*; do printf '%s %s\n' "$(git hash-object "$source")" "$source"; done | tee receipts/fixture-blobs.txt
+          rustc -Vv | tee receipts/rustc.txt
+          cargo -V | tee receipts/cargo.txt
+      - name: Run source gate witness
+        shell: bash
+        run: |
+          set -euo pipefail
+          export REGISTRY_FIXTURES="$PWD/receipts/fixtures"
+          cargo test --manifest-path experiments/capability-reuse-source-witness/Cargo.toml -- --nocapture 2>&1 | tee receipts/source-gate.log
+          grep -F 'CAPABILITY_SOURCE_RECEIPT main=70 held=77 variants=147 identifiers=78 source_links=3 analogy_only=2 real_native_admissions=0' receipts/source-gate.log
+          grep -F 'CAPABILITY_GATE_RECEIPT synthetic_admit=1 rejected=38 real_native_admissions=0' receipts/source-gate.log
+          cp experiments/capability-reuse-source-witness/Cargo.lock receipts/sidecar-Cargo.lock
+      - name: Actual native source tests on exact main tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/receipts"
+          git worktree add --detach "$RUNNER_TEMP/capability-native-main" "$BASE"
+          cd "$RUNNER_TEMP/capability-native-main"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$BASE_TREE"
+          cp Cargo.lock "$out/native-Cargo.lock"
+          cargo test --locked -p this-3d-surface --test folds -- --nocapture 2>&1 | tee "$out/surface.log"
+          grep -F 'a_trunk_that_swells_tears_along_its_height ... ok' "$out/surface.log"
+          grep -F 'a_plate_folds_across_what_presses_it_as_far_apart_as_its_thickness_says ... ok' "$out/surface.log"
+          cargo test --locked -p this-3d-people --features make --lib wear::tests -- --nocapture 2>&1 | tee "$out/wear.log"
+          grep -F 'folds_come_where_faces_have_them_and_nobody_drew_them ... ok' "$out/wear.log"
+          grep -F 'no_two_people_have_the_same_folds ... ok' "$out/wear.log"
+          cargo test --locked -p this-3d-liquid --test tray every_drop_is_on_the_tray_in_the_coupon_or_gone -- --nocapture 2>&1 | tee "$out/liquid.log"
+          grep -F 'every_drop_is_on_the_tray_in_the_coupon_or_gone ... ok' "$out/liquid.log"
+          cargo test --locked -p this-3d-lattice --test lattice two_balls_on_a_spring_far_too_stiff_for_the_step_keep_momentum_and_energy -- --nocapture 2>&1 | tee "$out/lattice.log"
+          grep -F 'two_balls_on_a_spring_far_too_stiff_for_the_step_keep_momentum_and_energy ... ok' "$out/lattice.log"
+      - name: Retain receipts including failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capability-reuse-source-receipts
+          path: receipts/
+          if-no-files-found: error
