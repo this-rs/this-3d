@@ -81,6 +81,17 @@ writes them, and any server of files shows the page.
   the colours of what glows by its heat, so that a fire is warm and not orange; and one part in fifteen of the light goes astray in
   the lens, near and far, so that what is too bright looks so. It does so by the light of the frame itself: at once
   at first sight and after a `cut`, and then as an eye does, some frames long. `exposure` is how much brighter than that it is to be. `environment: {}` is light as it is, for whoever measures it.
+  Both photographic modes apply a bounded contrast curve around 18% grey after AgX. At the display limits they reduce chroma
+  along the same colour direction so that a single saturated channel cannot flatten neighbouring highlights.
+  Opt in to `toneMapping: "photograph-hdr"` (native `Tone::PhotographHdr`) for an extended AgX display range. Above unit diffuse white,
+  the stops of the largest inset channel approach the existing high stop smoothly, while all three channels retain their linear ratios.
+  This changes only the display mapping. The eye, physical light and lens scatter stay the same. The default remains `photograph`.
+  Both modes output sRGB, with no calibrated HDR display transfer.
+  To compare the modes, run the native `frames` example twice with `THIS_3D_PHOTOMETRY_WITNESS=1` and separate empty output directories.
+  Use at most 64 whole photographic views with `show: 0`, changing only the tone. The `photometry` entry in `told.json` identifies eye and
+  view buffers at frames 15, 31 and the last frame (zero-based), plus the final `light`, `steady` and depth buffers. Compare those bytes
+  before judging the display images. An isolated comparison requires identical inputs except for view word 70.
+  If independent runs diverge in temporal accumulation, replay both curves on a single measured buffer.
 - **A thing whose light lamps tell** is told so by an `emissive` less than nothing: a flame is seen to burn, and lights nothing twice. (Small
   and bright as it is, it would besides be met by chance, and leave stains on the walls.)
 - **A picture told from many frames**, if `steady` is asked for. Each frame looks at another place within
