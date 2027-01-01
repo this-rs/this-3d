@@ -18,14 +18,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Record exact source tree
         run: git rev-parse HEAD && git rev-parse 'HEAD^{tree}'
-      - name: Diagnose generated resolver lock
-        run: |
-          cp experimental/resolver-stair/Cargo.lock "$RUNNER_TEMP/lock.before"
-          cargo generate-lockfile --manifest-path experimental/resolver-stair/Cargo.toml
-          echo "GENERATED_LOCK_BASE64_BEGIN"
-          base64 -w0 experimental/resolver-stair/Cargo.lock
-          echo
-          echo "GENERATED_LOCK_BASE64_END"
-          git status --short
       - name: Run native solver, shaped geometry and physical walker tests
         run: cargo test --locked --manifest-path experimental/resolver-stair/Cargo.toml -- --nocapture
