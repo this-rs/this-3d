@@ -235,7 +235,11 @@ where light came from of late, as each part of the world has found out, and coun
 a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
 half of the way to what lights it. Where two surfaces share it, a post and what is behind it, it shows now one and now the other, and keeps
 what it knows of each. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
-as much. A pixel takes the light of the tiles beside it that lie on the same surface.
+as much. A pixel takes the light of the tiles beside it that lie on the same surface. The gather checks the distance to the
+tile's plane and agreement with the surface normal before the normal map is applied. It normalizes the weights of the
+surviving samples. With no sample it contributes zero indirect light for that frame, since assuming a clear view of the
+sky can light a closed room. A thin feature can therefore be dark when none of the tiles samples it. Parallel surfaces
+facing the same way within the half-tile plane tolerance may still share light.
 
 **Reflections**. For one pixel of each two by two of a smooth surface, another one each frame of four where a picture is `steady`, the eye's
 way is mirrored and followed through `near` to what it meets first (`glance.wgsl`). That is lit by the sun and the lamps, past what stands
