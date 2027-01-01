@@ -21,7 +21,7 @@ jobs:
       - name: Diagnose generated resolver lock
         run: |
           cp experimental/resolver-stair/Cargo.lock "$RUNNER_TEMP/lock.before"
-          cargo generate-lockfile
+          cargo generate-lockfile --manifest-path experimental/resolver-stair/Cargo.toml
           diff -u "$RUNNER_TEMP/lock.before" experimental/resolver-stair/Cargo.lock || true
           git status --short
       - name: Run native solver, shaped geometry and physical walker tests
