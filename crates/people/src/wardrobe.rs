@@ -61,6 +61,7 @@ pub fn admit(solution: &Solution<'_, Design>, path: &str) -> Result<AdmittedPers
 
 /// Retain the native bindings for all cloth pieces of a verified occurrence.
 /// Shoes have no textile state. A missing or ambiguous garment aborts the set.
+#[derive(PartialEq, Eq)]
 pub enum Textile {
     Sewn { name: &'static str, bytes: Vec<u8> },
     Fitted { name: &'static str, bytes: Vec<u8> },
@@ -155,6 +156,14 @@ mod tests {
             assert!(gym.evidence().materials.iter().any(|m| m.part == name));
         }
         assert!(!gym.evidence().surfaces.iter().any(|s| s.part == "boots"));
+
+        // Solving the cuts together must preserve the exact native garment,
+        // including the retained skin, seam order and UV split ranks.
+        let direct = realization::admit(&expected).unwrap();
+        assert_eq!(gym.evidence(), direct.evidence());
+        let fitted = textiles(&gym).unwrap();
+        assert_eq!(fitted.len(), 2);
+        assert!(fitted == textiles(&direct).unwrap());
     }
 
     #[test]
@@ -205,6 +214,9 @@ mod tests {
         shirt.resume().unwrap();
         assert_eq!(shirt.render.len(), body.worn[0].mesh.places.len());
         let leg = body.worn.iter().find(|i| i.name == "leggings").unwrap();
+        let neighbours = &leg.fitted_cloth.as_ref().unwrap().around;
+        assert!(neighbours.iter().any(|row| row.len() == 2));
+        assert!(neighbours.iter().all(|row| row.is_sorted()));
         let lift = glam::Vec3::Y * body.lift;
         assert_ne!(body.lift, 0.0);
         let binding = shirt.bind.as_ref().unwrap();

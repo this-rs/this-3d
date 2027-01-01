@@ -514,16 +514,6 @@ pub fn put(
     }
 
     // Drawn tight over the skin.
-    let mut around: Vec<Vec<u32>> = vec![Vec::new(); out.places.len()];
-    for t in out.indices.as_chunks::<3>().0.iter() {
-        for k in 0..3 {
-            around[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
-        }
-    }
-    for a in &mut around {
-        a.sort_unstable();
-        a.dedup();
-    }
     // (Its edge is one line, not the steps of the triangles that it was cut through.)
     let mut sides: HashMap<(u32, u32), i32> = HashMap::new();
     for t in out.indices.as_chunks::<3>().0.iter() {
@@ -550,8 +540,11 @@ pub fn put(
         a.dedup();
     }
     for i in &near {
-        if let Some(n) = next.get(&(*i as u32)) {
-            around[*i] = n.clone();
+        if let Some(mut n) = next.remove(&(*i as u32)) {
+            // HashMap iteration can reverse boundary neighbours. Their order
+            // affects smooth_up's floating-point sum and the retained record.
+            n.sort_unstable();
+            around[*i] = n;
         }
     }
     let skins = skin_candidates(&near, &out.places, &skin.places, &one, &far);
