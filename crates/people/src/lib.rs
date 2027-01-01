@@ -101,6 +101,8 @@ pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
 #[cfg(feature = "make")]
+pub mod wardrobe;
+#[cfg(feature = "make")]
 pub mod wear;
 #[cfg(feature = "make")]
 pub mod zones;
