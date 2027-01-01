@@ -6,6 +6,11 @@
 
 use this_inert_generator::cdcl_open::{Budget, Metrics, Options, Solver, Witness, rup_refutes};
 
+pub mod bouture;
+
+const MAX_AXES: usize = 24;
+const MAX_CLAUSES: usize = 262_144;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChoiceModel {
     domains: Vec<Vec<i32>>,
@@ -31,7 +36,7 @@ pub enum Refusal {
 impl ChoiceModel {
     pub fn new(domains: Vec<Vec<i32>>) -> Result<Self, Refusal> {
         if domains.is_empty()
-            || domains.len() > 24
+            || domains.len() > MAX_AXES
             || domains
                 .iter()
                 .any(|d| d.is_empty() || d.len() > 32 || d.windows(2).any(|p| p[0] >= p[1]))
@@ -82,7 +87,7 @@ impl ChoiceModel {
             .iter()
             .map(|&a| self.domains[a].len())
             .product::<usize>();
-        if count > 65_536 || self.clauses.len() + count > 262_144 {
+        if count > 65_536 || self.clauses.len() + count > MAX_CLAUSES {
             return Err(Refusal::Invalid);
         }
         for mut k in 0..count {
