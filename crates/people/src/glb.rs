@@ -464,6 +464,58 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
 
 /// Writes it for this use.
 pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8>, String> {
+    write_impl(p, plays, form, HeadExport::Normal)
+}
+
+/// Both GLBs are made from one native Person and one source hair draw.
+/// The two head skins are kept at their complete native tessellation in
+/// BOTH members. All other Lead prepasses stay on the original Person.
+/// This is a geometry diagnostic, not admission of physical attachment.
+pub struct LeadTransitionPair {
+    pub source: Vec<u8>,
+    pub conforming: Vec<u8>,
+}
+
+/// Opt-in diagnostic only. Head-only is explicit: body-cut / post-lift
+/// correspondence and LIVE skin are separate gates, not silently omitted.
+pub fn write_lead_transition_pair(
+    genes: &crate::genes::Genes,
+    wears: &crate::attire::Attire,
+    finish: crate::person::Finish,
+    plays: &[(&str, Play)],
+) -> Result<LeadTransitionPair, String> {
+    if finish.body {
+        return Err("lead transition pair requires head-only source".into());
+    }
+    let (person, render) = crate::person::make_with_render_topology(genes, wears, finish);
+    let render = render.map_err(|why| format!("render transition refused: {why:?}"))?;
+    if person.body.is_some() || render.transitions.is_empty() {
+        return Err("no qualified source transition for this head".into());
+    }
+    // The RenderTopology cannot be supplied by an outside caller or by a
+    // different Person. It was generated synchronously from this producer.
+    let source = write_impl(&person, plays, Form::Lead, HeadExport::Source)?;
+    let conforming = write_impl(&person, plays, Form::Lead, HeadExport::Conforming(&render))?;
+    Ok(LeadTransitionPair { source, conforming })
+}
+
+#[derive(Clone, Copy)]
+enum HeadExport<'a> {
+    Normal,
+    Source,
+    Conforming(&'a crate::render_topology::RenderTopology),
+}
+
+fn write_impl(
+    p: &Person,
+    plays: &[(&str, Play)],
+    form: Form,
+    head_export: HeadExport<'_>,
+) -> Result<Vec<u8>, String> {
+    let full_head = !matches!(head_export, HeadExport::Normal);
+    if full_head && (form != Form::Lead || p.body.is_some()) {
+        return Err("invalid head transition export domain".into());
+    }
     let stage = form != Form::Portrait;
     // (Few points, and each as it is; or many, and none of them alone.)
     let small = form == Form::Scene;
@@ -486,7 +538,11 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let mut f = File::default();
     // (Whoever has a body stands on the ground; a head alone is where it was made.)
     let p = &raised(p);
-    let low = stage.then(|| crate::stage::lighter(p, form)).transpose()?;
+    let low = if full_head {
+        Some(crate::stage::lighter_full_head(p)?)
+    } else {
+        stage.then(|| crate::stage::lighter(p, form)).transpose()?
+    };
     let p = low.as_ref().map_or(&**p, |l| &l.0);
     let to = if p.body.is_some() {
         [frame::NECK as u8 - 1, frame::NECK as u8, frame::HEAD as u8]
@@ -494,7 +550,10 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         [0, 1, 2]
     };
     // (The skin of a head goes on over a neck and the top of a chest: it moves there as they do.)
-    let own = [&p.skins[0].0, &p.skins[1].0];
+    let own = match head_export {
+        HeadExport::Conforming(render) => [&render.skins[0].mesh, &render.skins[1].mesh],
+        _ => [&p.skins[0].0, &p.skins[1].0],
+    };
     let links = p.body.as_ref().filter(|_| !stage).map(|b| {
         own.map(|m| {
             let follows: Vec<Follows> = m
@@ -531,6 +590,75 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     for (v, l) in primitives.iter_mut().zip(links.iter().flatten()) {
         f.lives(v, l);
     }
+    // Source-domain triangle ranks are not visible triangle indices. Keep
+    // these extras independent from all existing hair attributes and only
+    // emit them for the opt-in paired Lead geometry.
+    match head_export {
+        HeadExport::Normal => {}
+        HeadExport::Source => {
+            for primitive in &mut primitives[..2] {
+                primitive["extras"]["this"]["renderTopology"] = json!({
+                    "version":1,"status":"source-topology-unreduced",
+                    "physicalAttachmentQualified":false,
+                });
+            }
+        }
+        HeadExport::Conforming(render) => {
+            for (k, primitive) in primitives[..2].iter_mut().enumerate() {
+                let skin = &render.skins[k];
+                let bytes = |values: &[u32]| {
+                    values
+                        .iter()
+                        .flat_map(|x| x.to_le_bytes())
+                        .collect::<Vec<_>>()
+                };
+                let source = f.read(
+                    bytes(&skin.source_vertices),
+                    5125,
+                    skin.source_vertices.len(),
+                    "SCALAR",
+                );
+                let parents = f.read(
+                    bytes(&skin.parent_ranks),
+                    5125,
+                    skin.parent_ranks.len(),
+                    "SCALAR",
+                );
+                let bary = f.read(
+                    numbers(skin.parent_barycentrics.iter().flatten().flatten().copied()),
+                    5126,
+                    9 * skin.parent_barycentrics.len(),
+                    "SCALAR",
+                );
+                let transport: Vec<u32> = skin
+                    .anchor_transport
+                    .iter()
+                    .flat_map(|state| {
+                        use crate::render_topology::AnchorTransport::*;
+                        match state {
+                            Unchanged { render_rank } => [0, *render_rank],
+                            NeedsRequalification => [1, u32::MAX],
+                            Hidden => [2, u32::MAX],
+                        }
+                    })
+                    .collect();
+                let transport_id = f.read(bytes(&transport), 5125, transport.len(), "SCALAR");
+                primitive["extras"]["this"]["renderTopology"] = json!({
+                    "version":1,"status":"render-topology-candidate",
+                    "sourceDomain":"native Ground/Surface before skin export; not render rank",
+                    "physicalAttachmentQualified":false,
+                    "sourceVertexIds":source,"parentSourceRanks":parents,
+                    "parentBarycentrics":bary,"sourceTransport":transport_id,
+                    "transportStatusLayout":["unchanged","needs-requalification","hidden"],
+                    "transportStride":2,"noRenderRank":u32::MAX,
+                    "transitions":render.transitions.iter().filter(|t| t.coarse == k).map(|t|
+                        json!({"ends":t.ends,"middle":t.middle})
+                    ).collect::<Vec<_>>(),
+                });
+            }
+        }
+    }
+
     // (Lashes go with the lids: they are among the skins, and have their expressions.)
     if let Some((_, lashes)) = &low {
         primitives.push(f.grouped(lashes, &p.names, 3, to));
@@ -860,4 +988,292 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     }
     s.extend(&f.bin);
     Ok(s)
+}
+
+#[cfg(test)]
+mod lead_transition_tests {
+    use super::*;
+    use crate::{attire::Attire, genes::Genes, person::Finish};
+
+    fn document(blob: &[u8]) -> (Value, &[u8]) {
+        assert_eq!(&blob[..4], b"glTF");
+        let length = u32::from_le_bytes(blob[12..16].try_into().unwrap()) as usize;
+        assert_eq!(&blob[16..20], b"JSON");
+        let doc = serde_json::from_slice(&blob[20..20 + length]).unwrap();
+        assert_eq!(&blob[24 + length..28 + length], b"BIN\0");
+        (doc, &blob[28 + length..])
+    }
+
+    fn rank(v: &Value) -> usize {
+        usize::try_from(v.as_u64().unwrap()).unwrap()
+    }
+
+    fn view<'a>(doc: &Value, bin: &'a [u8], id: &Value) -> &'a [u8] {
+        let v = &doc["bufferViews"][rank(id)];
+        let offset = rank(&v["byteOffset"]);
+        let length = rank(&v["byteLength"]);
+        &bin[offset..offset + length]
+    }
+
+    fn data<'a>(doc: &Value, bin: &'a [u8], id: &Value) -> &'a [u8] {
+        let a = &doc["accessors"][rank(id)];
+        assert!(a.get("sparse").is_none());
+        assert_eq!(
+            a.get("byteOffset")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+            0
+        );
+        view(doc, bin, &a["bufferView"])
+    }
+
+    fn u32s(bytes: &[u8]) -> Vec<u32> {
+        let (array, rest) = bytes.as_chunks::<4>();
+        assert!(rest.is_empty());
+        array.iter().copied().map(u32::from_le_bytes).collect()
+    }
+
+    fn f32s(bytes: &[u8]) -> Vec<f32> {
+        let (array, rest) = bytes.as_chunks::<4>();
+        assert!(rest.is_empty());
+        array.iter().copied().map(f32::from_le_bytes).collect()
+    }
+
+    fn indices(doc: &Value, bin: &[u8], primitive: &Value) -> Vec<u32> {
+        let id = &primitive["indices"];
+        let bytes = data(doc, bin, id);
+        match rank(&doc["accessors"][rank(id)]["componentType"]) {
+            5121 => bytes.iter().map(|x| u32::from(*x)).collect(),
+            5123 => bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
+                .map(u32::from)
+                .collect(),
+            5125 => u32s(bytes),
+            _ => panic!("unexpected index component"),
+        }
+    }
+
+    fn same_data(a: &Value, ba: &[u8], ia: &Value, b: &Value, bb: &[u8], ib: &Value) {
+        assert_eq!(data(a, ba, ia), data(b, bb, ib));
+    }
+
+    fn hair_mesh(doc: &Value) -> &Value {
+        let node = doc["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == "hair")
+            .unwrap();
+        &doc["meshes"][rank(&node["mesh"])]
+    }
+
+    fn metadata(p: &Value) -> &Value {
+        &p["extras"]["this"]["renderTopology"]
+    }
+
+    #[test]
+    fn actual_native_lead_pair_only_changes_head_render_topology() {
+        let seed = 31;
+        let g = Genes::drawn(seed, -1.0, 26.0, 0.4);
+        let wear = Attire::drawn(seed);
+        let finish = Finish {
+            side: 256,
+            rounds: 0,
+            hair: 0.03,
+            close: false,
+            body: false,
+        };
+        let pair = write_lead_transition_pair(&g, &wear, finish, &[]).unwrap();
+        let (a, ba) = document(&pair.source);
+        let (b, bb) = document(&pair.conforming);
+        let pa = a["meshes"][0]["primitives"].as_array().unwrap();
+        let pb = b["meshes"][0]["primitives"].as_array().unwrap();
+        assert_eq!(pa.len(), pb.len());
+        let mut added = 0;
+        for k in 0..2 {
+            assert_eq!(metadata(&pa[k])["status"], "source-topology-unreduced");
+            let info = metadata(&pb[k]);
+            assert_eq!(info["status"], "render-topology-candidate");
+            assert_eq!(info["physicalAttachmentQualified"], false);
+            let va = rank(&a["accessors"][rank(&pa[k]["attributes"]["POSITION"])]["count"]);
+            let vb = rank(&b["accessors"][rank(&pb[k]["attributes"]["POSITION"])]["count"]);
+            assert!(vb >= va);
+            added += vb - va;
+            // Each existing source attribute survives byte for byte.
+            for field in ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"] {
+                let x = data(&a, ba, &pa[k]["attributes"][field]);
+                let y = data(&b, bb, &pb[k]["attributes"][field]);
+                assert_eq!(x, &y[..x.len()]);
+            }
+            let ta = pa[k]["targets"].as_array().unwrap();
+            let tb = pb[k]["targets"].as_array().unwrap();
+            assert_eq!(ta.len(), 8);
+            assert_eq!(ta.len(), tb.len());
+            for (x, y) in ta.iter().zip(tb) {
+                let x = data(&a, ba, &x["POSITION"]);
+                let y = data(&b, bb, &y["POSITION"]);
+                assert_eq!(x, &y[..x.len()]);
+            }
+            let source = u32s(data(&b, bb, &info["sourceVertexIds"]));
+            let parents = u32s(data(&b, bb, &info["parentSourceRanks"]));
+            let params = f32s(data(&b, bb, &info["parentBarycentrics"]));
+            let transport = u32s(data(&b, bb, &info["sourceTransport"]));
+            let old = indices(&a, ba, &pa[k]);
+            let new = indices(&b, bb, &pb[k]);
+            assert_eq!(source.len(), vb);
+            assert_eq!(old.len() / 3, transport.len() / 2);
+            assert_eq!(new.len() / 3, parents.len());
+            assert_eq!(params.len(), parents.len() * 9);
+            let mut covered = vec![0usize; old.len() / 3];
+            let old_uv = f32s(data(&a, ba, &pa[k]["attributes"]["TEXCOORD_0"]));
+            let new_uv = f32s(data(&b, bb, &pb[k]["attributes"]["TEXCOORD_0"]));
+            for (rank, &parent) in parents.iter().enumerate() {
+                let parent = parent as usize;
+                covered[parent] += 1;
+                for corner in 0..3 {
+                    let vertex = new[rank * 3 + corner] as usize;
+                    let w = &params[rank * 9 + corner * 3..rank * 9 + corner * 3 + 3];
+                    assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+                    for j in 0..2 {
+                        let expect: f32 = (0..3)
+                            .map(|i| w[i] * old_uv[old[parent * 3 + i] as usize * 2 + j])
+                            .sum();
+                        assert!((new_uv[vertex * 2 + j] - expect).abs() < 2e-6);
+                    }
+                }
+            }
+            assert!(covered.iter().all(|n| *n > 0));
+            for (parent, t) in transport.as_chunks::<2>().0.iter().enumerate() {
+                match t[0] {
+                    0 => {
+                        assert_eq!(covered[parent], 1);
+                        let child = t[1] as usize;
+                        assert_eq!(parents[child] as usize, parent);
+                        assert_eq!(
+                            &old[parent * 3..parent * 3 + 3],
+                            &new[child * 3..child * 3 + 3]
+                        );
+                    }
+                    1 => {
+                        assert_eq!(t[1], u32::MAX);
+                        assert!(covered[parent] > 1);
+                    }
+                    2 => assert_eq!(t[1], u32::MAX),
+                    _ => panic!("invented transport state"),
+                }
+            }
+            // Appended coarse points consume the actual shared fine sample:
+            // all fields except the coarse chart must agree at the new point.
+            let fine = 1 - k;
+            let fine_ids = u32s(data(&b, bb, &metadata(&pb[fine])["sourceVertexIds"]));
+            for (i, &sample) in source.iter().enumerate().skip(va) {
+                let j = fine_ids.iter().position(|v| *v == sample).unwrap();
+                for (field, stride) in [
+                    ("POSITION", 12),
+                    ("NORMAL", 12),
+                    ("JOINTS_0", 4),
+                    ("WEIGHTS_0", 4),
+                ] {
+                    let coarse = data(&b, bb, &pb[k]["attributes"][field]);
+                    let fine = data(&b, bb, &pb[fine]["attributes"][field]);
+                    assert_eq!(
+                        &coarse[i * stride..i * stride + stride],
+                        &fine[j * stride..j * stride + stride]
+                    );
+                }
+                for (x, y) in pb[k]["targets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .zip(pb[fine]["targets"].as_array().unwrap())
+                {
+                    let coarse = data(&b, bb, &x["POSITION"]);
+                    let fine = data(&b, bb, &y["POSITION"]);
+                    assert_eq!(&coarse[i * 12..i * 12 + 12], &fine[j * 12..j * 12 + 12]);
+                }
+            }
+        }
+        assert!(added > 0);
+        // All textures and material values, not just textures on the face,
+        // come from the same original native prepass.
+        assert_eq!(a["materials"], b["materials"]);
+        assert_eq!(
+            a["images"].as_array().unwrap().len(),
+            b["images"].as_array().unwrap().len()
+        );
+        for (x, y) in a["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(b["images"].as_array().unwrap())
+        {
+            assert_eq!(
+                view(&a, ba, &x["bufferView"]),
+                view(&b, bb, &y["bufferView"])
+            );
+        }
+        // Hair ribbons and every packed guide are unchanged. No source on
+        // rank is overwritten or interpreted as a render triangle.
+        let ha = hair_mesh(&a);
+        let hb = hair_mesh(&b);
+        assert_eq!(
+            ha["primitives"].as_array().unwrap().len(),
+            hb["primitives"].as_array().unwrap().len()
+        );
+        for (x, y) in ha["primitives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(hb["primitives"].as_array().unwrap())
+        {
+            assert_eq!(
+                x["attributes"].as_object().unwrap().len(),
+                y["attributes"].as_object().unwrap().len()
+            );
+            for (name, id) in x["attributes"].as_object().unwrap() {
+                same_data(&a, ba, id, &b, bb, &y["attributes"][name]);
+            }
+            assert_eq!(indices(&a, ba, x), indices(&b, bb, y));
+        }
+        let ca = ha["extras"]["this"]["meches"].as_array().unwrap();
+        let cb = hb["extras"]["this"]["meches"].as_array().unwrap();
+        assert_eq!(ca.len(), cb.len());
+        for (x, y) in ca.iter().zip(cb) {
+            for field in ["points", "teintes"] {
+                same_data(&a, ba, &x[field], &b, bb, &y[field]);
+            }
+            for field in ["noeuds", "de", "grand", "vaut"] {
+                assert_eq!(x[field], y[field]);
+            }
+            // The subsequent RootAnchor source-only export, if present,
+            // must remain identical through this paired producer too.
+            match (x.get("rootAnchors"), y.get("rootAnchors")) {
+                (Some(ra), Some(rb)) => {
+                    let mut xa = ra.clone();
+                    let mut xb = rb.clone();
+                    for field in ["ids", "fields"] {
+                        if !ra[field].is_null() {
+                            same_data(&a, ba, &ra[field], &b, bb, &rb[field]);
+                            xa.as_object_mut().unwrap().remove(field);
+                            xb.as_object_mut().unwrap().remove(field);
+                        }
+                    }
+                    assert_eq!(xa, xb);
+                }
+                (None, None) => {}
+                _ => panic!("root provenance changed"),
+            }
+        }
+    }
+
+    #[test]
+    fn lead_transition_pair_refuses_unqualified_body_domain() {
+        let g = Genes::drawn(31, -1.0, 26.0, 0.4);
+        let wear = Attire::drawn(31);
+        assert!(write_lead_transition_pair(&g, &wear, Finish::default(), &[]).is_err());
+    }
 }

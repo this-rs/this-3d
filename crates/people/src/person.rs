@@ -291,6 +291,33 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> {
 
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
 pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
+    make_internal(g, wears, finish, false).0
+}
+
+/// Produce the original Person and an independent conforming render candidate.
+/// The original source support and hair ranks are never replaced. A split
+/// triangle has no automatic anchor transport admission.
+pub fn make_with_render_topology(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+) -> (
+    Person,
+    Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>,
+) {
+    let (p, render) = make_internal(g, wears, finish, true);
+    (p, render.expect("render topology requested"))
+}
+
+fn make_internal(
+    g: &Genes,
+    wears: &Attire,
+    finish: Finish,
+    conform: bool,
+) -> (
+    Person,
+    Option<Result<crate::render_topology::RenderTopology, crate::render_topology::Refusal>>,
+) {
     let m = Model::shipped();
     let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
@@ -1266,7 +1293,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
     }
-    Person {
+    let person = Person {
         genes: g.clone(),
         names: m.expressions.iter().map(|e| e.0.clone()).collect(),
         skins,
@@ -1276,7 +1303,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         joints,
         body: dressed,
         became,
-    }
+    };
+    let render =
+        conform.then(|| crate::render_topology::RenderTopology::from_person(&person, s, &points));
+    (person, render)
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
