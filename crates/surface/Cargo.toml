@@ -1,0 +1,10 @@
+[package]
+name = "this-3d-surface"
+version = "0.1.0"
+edition = "2024"
+description = "Any surface made of layers, and where it folds or tears: one law and one solver, asked again at every thickness"
+publish = false
+
+[dependencies]
+glam = { version = "0.33", default-features = false, features = ["libm", "i32", "f64"] }
+this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "0b4055e74e9425b2e986f4c369c59912f26b5b73" }

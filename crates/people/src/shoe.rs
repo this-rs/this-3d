@@ -607,11 +607,10 @@ mod tests {
         let top = m.neutral.iter().map(|p| p.y).fold(f32::MIN, f32::max);
         for (seed, sex) in [(3, 1.0), (4, -1.0)] {
             let s = Stand::new(
-                &Genes::drawn(seed, sex, 30.0, 0.3),
+                crate::body::Posed::new(&Genes::drawn(seed, sex, 30.0, 0.3), top),
                 &m.neutral,
                 &m.neutral,
                 &t,
-                top,
                 crate::neck::JOINTS,
             );
             for last in [TRAINER, BOOT] {

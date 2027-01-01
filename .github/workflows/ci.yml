@@ -100,17 +100,31 @@ jobs:
           bash wasm/build.sh --fluid3d
           node scripts/check-fluid3d-parity.mjs
           cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
+      - name: Surfaces that fold and tear, by one law at every thickness
+        run: |
+          cargo fmt -p this-3d-surface -- --check
+          cargo test --locked --release -p this-3d-surface
+          cargo clippy --locked -p this-3d-surface --all-targets -- -D warnings
+          cargo check --locked -p this-3d-surface --target wasm32-unknown-unknown
       - name: People made from a sheet, and what any reader of glTF is given of them
         run: |
           cargo test --locked --release -p this-3d-people
           cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
           cargo check --locked -p this-3d-people --no-default-features --target wasm32-unknown-unknown
+          cargo run --release --locked --quiet -p this-3d-people --example someone -- '{"seed":7,"sex":"woman","age":31,"for":"scene"}' "$RUNNER_TEMP/person-in-scene.glb"
+          node scripts/check-person-in-scene.mjs "$RUNNER_TEMP/person-in-scene.glb"
       - name: Halls and caves, their shape and what is seen of them
         run: |
           cargo fmt -p this-3d-places -- --check
           cargo test --locked --release -p this-3d-places
           cargo clippy --locked -p this-3d-places --all-targets -- -D warnings
           cargo check --locked -p this-3d-places --target wasm32-unknown-unknown
+      - name: Trees, from their roots to the veins of a leaf, and what lies under them
+        run: |
+          cargo fmt -p this-3d-flora -- --check
+          cargo test --locked --release -p this-3d-flora --features glb
+          cargo clippy --locked -p this-3d-flora --all-targets --features glb -- -D warnings
+          cargo check --locked -p this-3d-flora --target wasm32-unknown-unknown
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check

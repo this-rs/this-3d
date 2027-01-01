@@ -7,7 +7,7 @@
 use crate::dress::{Dressing, Kind, Plant, Seen, Spot, Surface, of_fire};
 use crate::matter::{Face, Picture, cover, cut, quarry};
 use crate::shapes::{Mesh, STRIDE, tube};
-use glam::{Quat, Vec3, Vec4};
+use glam::{DVec2, Quat, Vec2, Vec3, Vec4};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -145,6 +145,28 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
 }
 /// The same with pictures of so many texels on a side, a power of two: for whoever looks from afar, or has no time.
 pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
+    write_impl(d, view, side, None)
+}
+
+/// The same exporter, with one editable object name for each stand (a group may name several
+/// parts). No alternate material or mesh path is used. Names are attached only to mesh nodes;
+/// ordinary halls and caves keep their existing output when no labels are supplied.
+pub fn write_labeled(
+    d: &Dressing,
+    view: View,
+    side: usize,
+    labels: &[String],
+) -> Result<Vec<u8>, String> {
+    if !(16..=4096).contains(&side) || !side.is_power_of_two() {
+        return Err("invalid quarry picture size".into());
+    }
+    if labels.len() != d.stands.len() || labels.iter().any(|id| id.is_empty() || id.len() > 128) {
+        return Err("labels do not match the dressing stands".into());
+    }
+    Ok(write_impl(d, view, side, Some(labels)))
+}
+
+fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) -> Vec<u8> {
     let mut f = File {
         bin: Vec::new(),
         views: Vec::new(),
@@ -156,7 +178,13 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
     let mut faces: HashMap<(usize, bool), (Vec<Picture>, Vec<usize>)> = HashMap::new();
     let mut images: Vec<Value> = Vec::new();
     let mut flame = None;
-    for s in &d.stands {
+    for (stand, s) in d.stands.iter().enumerate() {
+        let name = |n: &mut Value| {
+            if let Some(labels) = labels {
+                n["name"] = json!(labels[stand]);
+                n["extras"]["placeObject"] = json!(labels[stand]);
+            }
+        };
         let shown = match s.seen {
             Seen::Always => true,
             Seen::FromBelow(_) => view == View::Inside,
@@ -187,6 +215,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
                 n["rotation"] =
                     json!(Quat::from_rotation_y(40.0 * (p.p.x + 1.7 * p.p.z)).to_array());
                 n["extras"] = json!({"kind": "flame", "colour": m.colours[0]});
+                name(&mut n);
                 n
             }));
             continue;
@@ -222,7 +251,10 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
                     .unzip()
             });
             let sheets = if raw {
-                vec![cover(&part.mesh, QUARRY.0)]
+                // (The matter says over how many metres its picture is
+                // spread: a wall and a dripstone do not show the quarry at
+                // the same size, or the small thing is marbled smooth.)
+                vec![cover(&part.mesh, m.metres)]
             } else {
                 cut(&part.mesh, &pictures[0], &pictures[1]).to_vec()
             };
@@ -258,13 +290,14 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
                 materials.push(json!({
                     "pbrMetallicRoughness": {"baseColorTexture": {"index": first}, "metallicRoughnessTexture": {"index": first + 2}, "metallicFactor": 0.0},
                     "normalTexture": {"index": first + 1}, "occlusionTexture": {"index": first + 2},
-                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": QUARRY.0, "alpha": "roughness"},
+                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": if raw { m.metres } else { QUARRY.0 }, "alpha": "roughness"},
                 }));
             }
             meshes.push(json!({"primitives": primitives}));
             nodes.extend(s.spots.iter().map(|p| {
                 let mut n = placed(p);
                 n["mesh"] = json!(meshes.len() - 1);
+                name(&mut n);
                 n
             }));
             continue;
@@ -308,31 +341,118 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
         nodes.extend(s.spots.iter().map(|p| {
             let mut n = placed(p);
             n["mesh"] = json!(meshes.len() - 1);
+            name(&mut n);
             n
         }));
     }
     for w in &d.waters {
-        // A sheet, square after square: whoever draws water works out its waves.
-        let corners: Vec<Vec3> = w
+        // A sheet, square after square: its structure is the squares, and
+        // they are not redrawn here. Its relief is the world's own water:
+        // the swell spectrum (`this_3d::swell`, 24 Gerstner modes at
+        // finite-depth dispersion) read at the scale of a still cave lake —
+        // a breath of wind, the lake's own depth — displacing the sheet and
+        // tilting its normals together, as the ocean is drawn. The sine
+        // ripple this replaces had one wavelength and no spectrum, and a
+        // torch found one white nail on blue glass. The relief fades at
+        // the shore, so the waterline the rock was cut for does not move.
+        // Only a quarter of the vertical displacement reaches the sheet.
+        // Its horizontal coordinates stay fixed to the surveyed shoreline.
+        const FINE: usize = 8;
+        let seed = w
+            .squares
+            .first()
+            .map_or(1, |q| (q[0] * 131.0 + q[1] * 17.0) as i32 as u32 ^ 0x1A4E);
+        let sea = this_3d::swell::Swell::new(6.0, 0.42, 0.95, seed)
+            .expect("a cave lake is inside the swell's ranges");
+        let wet: std::collections::HashSet<(i32, i32)> = w
             .squares
             .iter()
-            .flat_map(|q| {
-                [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
-                    .map(|(u, v)| Vec3::new(q[0] + u, w.height, q[1] + v))
-            })
+            .map(|q| (q[0].floor() as i32, q[1].floor() as i32))
             .collect();
+        // How far from dry rock, near enough: the nearest square that is
+        // not water, within two cells.
+        let ashore = |x: f32, z: f32| {
+            let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+            let mut near = 2.0f32;
+            let (mut low, mut high) = (Vec2::ZERO, Vec2::ZERO);
+            for j in cz - 2..=cz + 2 {
+                for i in cx - 2..=cx + 2 {
+                    if wet.contains(&(i, j)) {
+                        continue;
+                    }
+                    let p = Vec2::new(x - i as f32, z - j as f32);
+                    let delta = p - p.clamp(Vec2::ZERO, Vec2::ONE);
+                    let distance = delta.length();
+                    if distance < near {
+                        near = distance;
+                        low = delta;
+                        high = delta;
+                    } else if distance == near {
+                        // At a tie, take the centred slope on each axis.
+                        low = low.min(delta);
+                        high = high.max(delta);
+                    }
+                }
+            }
+            const WIDTH: f32 = 0.8;
+            let t = (near / WIDTH).clamp(0.0, 1.0);
+            // In the derivative of smoothstep the factor t cancels the
+            // distance denominator, including the zero slope at the bank.
+            let gradient = (low + high) * (3.0 * (1.0 - t) / (WIDTH * WIDTH));
+            (t * t * (3.0 - 2.0 * t), gradient)
+        };
+        let mut corners: Vec<Vec3> = Vec::new();
+        let mut normals: Vec<Vec3> = Vec::new();
+        let mut tris: Vec<u32> = Vec::new();
+        for q in &w.squares {
+            let base = corners.len() as u32;
+            for j in 0..=FINE {
+                for i in 0..=FINE {
+                    let (x, z) = (q[0] + i as f32 / FINE as f32, q[1] + j as f32 / FINE as f32);
+                    let (fade, bank) = ashore(x, z);
+                    let at = DVec2::new(f64::from(x), f64::from(z));
+                    let s = sea
+                        .sample(at.x, at.y, 0.0)
+                        .expect("a cave lake is inside the swell's ranges");
+                    let rise = s.position[1] as f32;
+                    corners.push(Vec3::new(x, w.height + fade * 0.25 * rise, z));
+                    // The full Gerstner normal includes horizontal motion.
+                    // Differentiate the vertical modes at time zero and
+                    // the shore mask that multiplies their sum.
+                    let slope = sea.waves().iter().fold(DVec2::ZERO, |sum, wave| {
+                        let k = DVec2::new(wave.kx, wave.kz);
+                        sum + k * (wave.amplitude * (k.dot(at) + wave.phase).cos())
+                    });
+                    let tilt = (slope.as_vec2() * fade + bank * rise) * 0.25;
+                    normals.push(Vec3::new(-tilt.x, 1.0, -tilt.y).normalize());
+                }
+            }
+            for j in 0..FINE as u32 {
+                for i in 0..FINE as u32 {
+                    let k = base + j * (FINE as u32 + 1) + i;
+                    tris.extend([
+                        k,
+                        k + FINE as u32 + 1,
+                        k + 1,
+                        k + 1,
+                        k + FINE as u32 + 1,
+                        k + FINE as u32 + 2,
+                    ]);
+                }
+            }
+        }
         if corners.is_empty() {
             continue;
         }
-        let attributes = json!({"POSITION": f.threes(&corners, true), "NORMAL": f.threes(&vec![Vec3::Y; corners.len()], false)});
+        let attributes =
+            json!({"POSITION": f.threes(&corners, true), "NORMAL": f.threes(&normals, false)});
         let indices = f.hold(
-            (0..w.squares.len() as u32)
-                .flat_map(|k| [0, 1, 2, 0, 2, 3].map(|i| (4 * k + i).to_le_bytes())),
+            tris.iter().map(|i| i.to_le_bytes()),
             34963,
-            json!({"componentType": 5125, "count": 6 * w.squares.len(), "type": "SCALAR"}),
+            json!({"componentType": 5125, "count": tris.len(), "type": "SCALAR"}),
         );
         meshes.push(json!({"name": "water", "primitives": [{"attributes": attributes, "indices": indices, "material": materials.len()}]}));
-        materials.push(json!({"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.002, 0.005, 0.006, 0.72], "roughnessFactor": 0.05, "metallicFactor": 0.0}, "extras": {"kind": "water"}}));
+        materials.push(json!({"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.004, 0.007, 0.007, 0.72], "roughnessFactor": 0.2, "metallicFactor": 0.0}, "extras": {"kind": "water"}}));
         nodes.push(json!({"name": "water", "mesh": meshes.len() - 1}));
     }
     nodes.extend(d.greens.iter().map(|g| {
@@ -462,6 +582,43 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn water_normals_follow_the_exported_height_through_the_shore() {
+        // A three-metre square with a corner missing. This gives straight
+        // banks, a rounded inner bank and points equally near two shores.
+        let mut d = Dressing::default();
+        let squares = (0..3)
+            .flat_map(|x| (0..3).map(move |z| [x as f32, z as f32]))
+            .filter(|q| *q != [2.0, 2.0])
+            .collect();
+        d.waters.push(dress::Water {
+            height: 1.5,
+            squares,
+        });
+        let lake = this_3d_clusters::glb::read(&write_with(&d, View::Inside, 64)).unwrap();
+        let sea = this_3d::swell::Swell::new(6.0, 0.42, 0.95, 0x1A4E).unwrap();
+        let height = |x: f64, z: f64| {
+            let corner = (2.0 - x).max(0.0).hypot((2.0 - z).max(0.0));
+            let bank = x.min(z).min(3.0 - x).min(3.0 - z).min(corner);
+            let t = (bank / 0.8).clamp(0.0, 1.0);
+            1.5 + 0.25 * t * t * (3.0 - 2.0 * t) * sea.sample(x, z, 0.0).unwrap().position[1]
+        };
+        assert_eq!(lake.positions.len(), 8 * 9 * 9);
+        assert_eq!(lake.normals.len(), lake.positions.len());
+        for (&p, &n) in lake.positions.iter().zip(&lake.normals) {
+            let [x, y, z] = p.map(f64::from);
+            assert!((height(x, z) - y).abs() < 1e-6);
+            let e = 1e-5;
+            let dx = (height(x + e, z) - height(x - e, z)) / (2.0 * e);
+            let dz = (height(x, z + e) - height(x, z - e)) / (2.0 * e);
+            let expected = Vec3::new(-dx as f32, 1.0, -dz as f32).normalize();
+            assert!(
+                Vec3::from(n).distance(expected) < 1e-5,
+                "{p:?}: {n:?} vs {expected}"
+            );
+        }
+    }
+
     /// A cave: its lake, its flames, what grows, its lights, all of them told.
     #[test]
     fn what_a_file_cannot_draw_is_named() {

@@ -25420,8 +25420,8 @@
    "issue": 392,
    "why": "That another place is looked at is not heard.",
    "file": "crates/clusters-gpu/src/lib.rs",
-   "find": "(u32::from(!view.cut && !self.fresh) << 6)",
-   "replace": "(u32::from(!self.fresh) << 6)",
+   "find": "let known = !view.cut && !self.fresh && lighting == self.previous_lighting;",
+   "replace": "let known = !self.fresh && lighting == self.previous_lighting;",
    "command": [
     "cargo",
     "test",
@@ -29202,8 +29202,8 @@
    "issue": 407,
    "why": "A frame that is cut short takes what is all another than before for seen, and the pages of before stay.",
    "file": "crates/clusters-gpu/src/lib.rs",
-   "find": "if full {\n            self.fresh = false;",
-   "replace": "if true {\n            self.fresh = false;",
+   "find": "if full {\n            self.previous_lighting = lighting;\n            self.fresh = false;\n            self.stood.anew = false;\n        }",
+   "replace": "if full {\n            self.previous_lighting = lighting;\n        }\n        self.fresh = false;\n        self.stood.anew = false;",
    "command": [
     "cargo",
     "test",
@@ -29546,6 +29546,71 @@
    "any_reader_sees_coloured_hair_and_eyes_with_their_whites"
   ]
  },
+  {
+    "id": "person-for-a-scene-kept-whole",
+    "issue": 407,
+    "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
+    "file": "crates/people/src/glb.rs",
+    "find": "stage.then(|| crate::stage::lighter(p, form))",
+    "replace": "stage.then(|| Ok::<_, String>((p.clone().into_owned(), Mesh::default())))",
+    "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
+    "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
+  },
+  {
+    "id": "person-for-a-scene-whose-anger-says-nothing",
+    "issue": 407,
+    "why": "The frown of the brows is asked of nothing: some feelings cannot be told on the face.",
+    "file": "crates/people/src/stage.rs",
+    "find": "            (\"browDown_L\", 0.5),\n            (\"browDown_R\", 0.5),\n            (\"noseSneer_L\", 0.25),\n            (\"noseSneer_R\", 0.25),\n",
+    "replace": "",
+    "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
+    "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
+  },
+  {
+    "id": "person-for-a-scene-that-cannot-blink",
+    "issue": 407,
+    "why": "The blink of a scene moves a lid by a fifth of its way.",
+    "file": "crates/people/src/stage.rs",
+    "find": "shape: &[(\"eyeBlink_L\", 1.0), (\"eyeBlink_R\", 1.0)]",
+    "replace": "shape: &[(\"eyeBlink_L\", 0.2), (\"eyeBlink_R\", 0.2)]",
+    "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
+    "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
+  },
+  {"id": "person-for-a-scene-whose-lid-goes-past-the-other", "issue": 407, "why": "Made on the coarse surface, an eyelid that shuts ends in a beak, on the cheek.", "file": "crates/people/src/design.rs", "find": "    rounds: 1,", "replace": "    rounds: 0,", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"], "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]},
+  {"id": "person-for-a-scene-whose-lashes-stay-up", "issue": 407, "why": "Lashes stay in the air when the eye shuts.", "file": "crates/people/src/stage.rs", "find": "if d != Vec3::ZERO {", "replace": "if false {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"], "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]},
+  {"id": "brows-that-are-not-painted", "issue": 407, "why": "At a distance a brow is a few needles, and the skin under it is bare.", "file": "crates/people/src/stage.rs", "find": "                if k > 0.0 {", "replace": "                if k > 9.0 {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"], "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]},
+  {"id": "body-whose-measures-are-no-ones", "issue": 407, "why": "A body is a mixture that nobody has: its waist is not that of its weight.", "file": "crates/people/src/tailor.rs", "find": "for _ in 0..8 {", "replace": "for _ in 0..0 {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "bodies_have"], "fails": ["tailor::tests::bodies_have_the_measures_of_people"]},
+  {"id": "feet-without-toes", "issue": 407, "why": "A bare foot ends in a wedge, as in a sock.", "file": "crates/people/src/feet.rs", "find": "let grow = lisse(", "replace": "let grow = 0.0 * lisse(", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]},
+  {"id": "neck-that-shows-where-it-is-joined", "issue": 407, "why": "The skin of the head and that of the body are two, and a line goes around the neck.", "file": "crates/people/src/person.rs", "find": "let (on, under) = (lisse(0.87, 0.79, w),", "replace": "let (on, under) = (0.0 * lisse(0.87, 0.79, w),", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]},
+  {"id": "arms-held-out-from-the-body", "issue": 407, "why": "Someone stands with their arms open, as if about to fight.", "file": "crates/people/src/body.rs", "find": "if gap < need {", "replace": "if gap < need + 0.15 {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]},
+  {"id": "legs-that-part-too-low", "issue": 407, "why": "A trunk too long over legs too short.", "file": "crates/people/src/tailor.rs", "find": "Of::Crotch => 0.004,", "replace": "Of::Crotch => 0.030,", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "tailor"], "fails": ["tailor::tests::bodies_have_the_measures_of_people"]},
+  {"id": "bones-of-the-length-of-no-one", "issue": 407, "why": "An upper arm is a fifth too short: elbows are at the ribs.", "file": "crates/people/src/tailor.rs", "find": "s[of(\"lowarm\")] = Vec3::splat(self.upper);", "replace": "s[of(\"lowarm\")] = Vec3::splat(0.8 * self.upper.min(1.0));", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]},
+  {"id": "collar-torn-by-its-own-shoulders", "issue": 407, "why": "Each side of a collar is held by its own shoulder, and the two pull it apart.", "file": "crates/people/src/drape.rs", "find": "if far > *long && b.y - a.y > 0.5 * far {", "replace": "if far > *long {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_shirt"], "fails": ["a_shirt_is_not_torn_by_the_arms_that_come_down_in_it"]},
+  {"id": "men-without-a-chest", "issue": 407, "why": "The sheets of muscle are left out: every man is thin.", "file": "crates/people/src/atlas.rs", "find": "sum += (s.high * much * on * full * faces / soft).exp() - 1.0;", "replace": "sum += 0.0 * (s.high * much * on * full * faces / soft).exp();", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_strong_man"], "fails": ["a_strong_man_has_a_chest_and_a_woman_has_breasts"]},
+  {"id": "women-without-breasts", "issue": 407, "why": "What a woman has over her chest is left out.", "file": "crates/people/src/breast.rs", "find": "let to = b.deep * b.sheet(at, foot.high);", "replace": "let to = -1.0 + 0.0 * b.sheet(at, foot.high);", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "breasts_are"], "fails": ["body::tests::breasts_are_where_women_have_them"]},
+  {"id": "breasts-that-weigh-nothing", "issue": 407, "why": "The load does not grow with depth: the tip is in the middle.", "file": "crates/people/src/breast.rs", "find": "            high / (2.0 / wide.powi(2) + 6.0 / high.powi(2)),", "replace": "            0.001 * high / (2.0 / wide.powi(2) + 6.0 / high.powi(2)),", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "what_hangs"], "fails": ["breast::tests::what_hangs_from_a_chest_has_its_tip_two_fifths_up"]},
+  {"id": "breasts-pressed-together", "issue": 407, "why": "Tips are set where the chest is thickest, not where women have them.", "file": "crates/people/src/breast.rs", "find": "at += across * ((self.span - goes.x * self.deep - at.x) / across.x);", "replace": "at += across * ((0.70 * self.span - goes.x * self.deep - at.x) / across.x);", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "breasts_are"], "fails": ["body::tests::breasts_are_where_women_have_them"]},
+  {"id": "outlines-that-nothing-follows", "issue": 407, "why": "A waist is asked for and thighs, depths and hips do not go with it.", "file": "crates/people/src/tailor.rs", "find": "                    .map(|j| with(k, OUTLINE[j] as usize) * by[j] as f32)", "replace": "                    .map(|j| f32::from(u8::from(k == OUTLINE[j] as usize)) * with(k, k) * by[j] as f32)", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "an_outline"], "fails": ["tailor::tests::an_outline_is_the_one_that_was_asked"]},
+  {"id": "people-who-stand-to-be-measured", "issue": 407, "why": "Thighs fall straight: hips are over the heels.", "file": "crates/people/src/body.rs", "find": "Vec3::new(0.030, -1.0, -0.052)", "replace": "Vec3::new(0.030, -1.0, 0.030)", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "people_stand"], "fails": ["body::tests::people_stand_as_they_do_when_nobody_measures_them"]},
+  {"id": "eyes-that-stare", "issue": 407, "why": "The lids stay where the mean of many scans, eyes wide open, had them.", "file": "crates/people/src/person.rs", "find": "const UNDER: f32 = 0.005_1;", "replace": "const UNDER: f32 = 0.009;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "an_eye_at_rest"], "fails": ["an_eye_at_rest_does_not_stare_and_the_skin_beside_it_is_whole"]},
+  {"id": "temple-pushed-out-by-an-eye", "issue": 407, "why": "The front of the ball is carried on past its edge, and pushes out the skin beside the eye.", "file": "crates/people/src/eyes.rs", "find": "if d.z <= 0.0 || r > 6.6 {", "replace": "let r = r.min(11.9);\n    if d.z <= 0.0 {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "an_eye_at_rest"], "fails": ["an_eye_at_rest_does_not_stare_and_the_skin_beside_it_is_whole"]},
+  {"id": "faces-askew", "issue": 407, "why": "What is only of one side of a face is drawn as large as in the scans.", "file": "crates/people/src/genes.rs", "find": "if LOPSIDED.contains(&k) { 0.42 } else { 0.78 }", "replace": "if LOPSIDED.contains(&k) { 1.3 } else { 0.78 }", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "two_halves"], "fails": ["two_halves_of_a_face_are_almost_the_same"]},
+  {"id": "trunks-bent-to-suit-ankles", "issue": 407, "why": "A limb has no girth of its own: the ways of the whole body are bent until a calf is right.", "file": "crates/people/src/tailor.rs", "find": "free[WAYS + 9 + k] = 0.12;", "replace": "free[WAYS + 9 + k] = 0.000_1;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "tailor"], "fails": ["tailor::tests::bodies_have_the_measures_of_people"]},
+  {"id": "trunks-with-a-dent", "issue": 407, "why": "A waist is drawn in at the level of the tape alone.", "file": "crates/people/src/tailor.rs", "find": "(a - b) / 0.010", "replace": "(a - b) / 10.0", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "tailor"], "fails": ["tailor::tests::bodies_have_the_measures_of_people"]},
+  {"id": "hinges-that-answer-to-twists", "issue": 407, "why": "A knee has the flesh of a bent one because it turned about its own length.", "file": "crates/people/src/live.rs", "find": "if h != [0.0; 3] {", "replace": "if false {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "live"], "fails": ["live::tests::a_hinge_answers_to_its_own_way_alone_and_a_file_starts_where_it_stands"]},
+  {"id": "flesh-past-what-was-seen", "issue": 407, "why": "A polynomial is asked for turns that no one was seen to make: a foot that an animation breaks swells to the size of a room.", "file": "crates/people/src/live.rs", "find": "(self.within, self.most) = (within, most);", "replace": "let _ = (within, most);", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "live"], "fails": ["live::tests::a_joint_that_is_broken_has_the_flesh_of_one_bent_as_far_as_people_do"]},
+  {"id": "flesh-in-the-frame-of-another-pose", "issue": 407, "why": "The turn of a joint is told as if the file held the body arms out.", "file": "crates/people/src/body.rs", "find": "let turn = first[p].turn * own * first[k].turn.conjugate();", "replace": "let turn = own;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "a_file_that"], "fails": ["body::tests::a_file_that_moves_keeps_the_flesh_of_its_body"]},
+  {"id": "a-hand-that-shades-a-thigh", "issue": 407, "why": "What an arm hides of the light, in the pose a file is made in, is painted on the thigh it hangs by.", "file": "crates/people/src/attire.rs", "find": "Some(_) if n.starts_with(\"l_\") || n.starts_with(\"r_\") => 1 + right,", "replace": "Some(_) if n.starts_with(\"l_\") || n.starts_with(\"r_\") => 0,", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "attire"], "fails": ["attire::tests::a_hand_leaves_no_shade_on_the_thigh_it_hung_by"]},
+  {"id": "sleeves-that-go-with-a-chest", "issue": 407, "why": "A point goes with the nearest skin, whoever's bones bear it.", "file": "crates/people/src/flesh.rs", "find": "const OTHER: f32 = 0.06;", "replace": "const OTHER: f32 = 0.0;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "flesh"], "fails": ["flesh::tests::a_sleeve_goes_with_the_arm_that_lies_against_a_chest"]},
+  {"id": "cheeks-that-go-with-shoulders", "issue": 407, "why": "The skin of a head goes with the nearest points of a body, however far they are.", "file": "crates/people/src/glb.rs", "find": "File::links(b, (&m.places, &follows), 0.03)", "replace": "File::links(b, (&m.places, &follows), 0.10)", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "changes"], "fails": ["a_body_that_changes_stays_one_skin_on_its_feet"]},
+  {"id": "necks-that-run-along-their-skin", "issue": 407, "why": "A point of a neck goes to where the same point is on another body, and not with the skin that it is on.", "file": "crates/people/src/body.rs", "find": "let w = lisse(0.2, 0.7, self.neck[i]);", "replace": "let w = 0.0 * self.neck[i];", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "changes"], "fails": ["a_body_that_changes_stays_one_skin_on_its_feet"]},
+  {"id": "tops-drawn-from-one-breast-to-the-other", "issue": 407, "why": "A top goes straight between two breasts, as a cloth tied around the chest would.", "file": "crates/people/src/close.rs", "find": "0.008 + 0.022 * lisse(0.008, 0.060, q.x.abs())", "replace": "0.030 + 0.0 * lisse(0.008, 0.060, q.x.abs())", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "what_is_worn"], "fails": ["what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin"]},
+  {"id": "patterns-laid-on-one-another", "issue": 407, "why": "The pieces of a garment are painted on the same place of its picture: each has the seams of the others.", "file": "crates/people/src/close.rs", "find": "left += (b.1.x - b.0.x).max(0.0) + gap;", "replace": "left += gap;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "what_is_worn"], "fails": ["what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin"]},
+  {"id": "leggings-on-hands", "issue": 407, "why": "Leggings cover all that is lower than a waist, and a hand that hangs is.", "file": "crates/people/src/close.rs", "find": "// (A hand hangs lower than a hip, and is no part of it.)\n                [top.min(leg).min(0.30 - x), top, leg_side]", "replace": "// (A hand hangs lower than a hip, and is no part of it.)\n                [top.min(leg), top, leg_side]", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "what_is_worn"], "fails": ["what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin"]},
+  {"id": "hairs-told-in-the-order-they-grow", "issue": 407, "why": "The first hairs of a file are those of one side of the head: a reader that takes a part of them leaves the rest bald.", "file": "crates/people/src/stage.rs", "find": "all.swap(i, j.min(of - 1));", "replace": "let _ = j;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_person_who"], "fails": ["a_person_who_is_looked_at_has_each_of_its_hairs"]},
+  {"id": "hair-that-hides-nothing", "issue": 407, "why": "A hair at the root of thousands sees as much of the sky as one on top.", "file": "crates/people/src/stage.rs", "find": "open += share * (-deep).exp()", "replace": "open += share * (-0.0 * deep).exp()", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_person_who"], "fails": ["a_person_who_is_looked_at_has_each_of_its_hairs"]},
+  {"id": "hair-that-breaks-on-a-shoulder", "issue": 407, "why": "A hair is lifted where it would go into a shoulder, and what is beside it is not: it breaks there.", "file": "crates/people/src/stage.rs", "find": "line[k] = was[k].lerp((was[k - 1] + was[k + 1]) * 0.5, 0.8 * sharp);", "replace": "line[k] = was[k].lerp((was[k - 1] + was[k + 1]) * 0.5, 0.0 * sharp);", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_person_who"], "fails": ["a_person_who_is_looked_at_has_each_of_its_hairs"]},
+  {"id": "shoulders-as-high-as-arms-held-out", "issue": 407, "why": "Shoulders stay where the measured body has them, its arms half out.", "file": "crates/people/src/body.rs", "find": "shape.low += above;", "replace": "let _ = above;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]},
  {
   "id": "mouth-triangles-of-two-matters",
   "issue": 407,
@@ -29615,6 +29680,203 @@
    "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
   ]
  },
+  {
+   "id": "fold-along-what-presses",
+   "issue": 0,
+   "why": "A fold runs the way it is pressed, not across it.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "let across = up.cross(way);",
+   "replace": "let across = way;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_plate_folds_across_what_presses_it_as_far_apart_as_its_thickness_says",
+    "around_a_hole_that_closes_folds_are_rays"
+   ]
+  },
+  {
+   "id": "fold-at-any-distance",
+   "issue": 0,
+   "why": "Folds come as near one another as chance puts them.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "const NEAR: f32 = 0.78;",
+   "replace": "const NEAR: f32 = 0.2;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_plate_folds_across_what_presses_it_as_far_apart_as_its_thickness_says"
+   ]
+  },
+  {
+   "id": "fold-of-what-is-pulled",
+   "issue": 0,
+   "why": "A surface that is stretched folds as if it were pressed.",
+   "file": "crates/surface/src/load.rs",
+   "find": "Way::Pressed => -more,",
+   "replace": "Way::Pressed => more.abs(),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "what_it_bears_does_not_fold_it"
+   ]
+  },
+  {
+   "id": "fold-that-turns-a-corner",
+   "issue": 0,
+   "why": "A fold turns as short as what presses it does.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "const BENDS: f32 = 0.98;",
+   "replace": "const BENDS: f32 = -1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_fold_does_not_turn_a_corner"
+   ]
+  },
+  {
+   "id": "fold-under-a-deeper-one",
+   "issue": 0,
+   "why": "A thinner layer folds as if the thicker one had taken nothing.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "for k in 0..rank {",
+   "replace": "for k in rank..rank {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_thinner_layer_folds_where_the_thicker_one_left_something"
+   ]
+  },
+  {
+   "id": "folds-measured-on-the-picture",
+   "issue": 0,
+   "why": "The way of a fold is told on the picture, however the picture stretches the surface.",
+   "file": "crates/surface/src/sheet.rs",
+   "find": "Vec2::new(c * p - b * q, a * q - b * p) / (a * c - b * b)",
+   "replace": "Vec2::new(p, q) / (0.5 * (a + c))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "a_picture_that_stretches_a_plate_does_not_change_its_folds"
+   ]
+  },
+  {
+   "id": "fold-lit-to-the-bottom",
+   "issue": 0,
+   "why": "The bottom of a fold sees as much of the sky as what is around it.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "(h, 1.0 - seen)",
+   "replace": "(h, 0.0 * seen)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds"
+   ],
+   "fails": [
+    "the_bottom_of_a_fold_is_in_its_own_shade"
+   ]
+  },
+  {
+   "id": "one-life-for-everyone",
+   "issue": 0,
+   "why": "Everyone makes the same expressions, each as much as anyone.",
+   "file": "crates/people/src/wear.rs",
+   "find": "let mut d = Dice(g.seed ^ 0x4AB1);",
+   "replace": "let mut d = Dice(0x4AB1);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "each_makes_faces_of_their_own"
+   ]
+  },
+  {
+   "id": "folds-of-the-other-half",
+   "issue": 0,
+   "why": "What the right of a face does presses its left.",
+   "file": "crates/people/src/wear.rs",
+   "find": "Some(\"R\") if stem.ends_with('_') => right,",
+   "replace": "Some(\"R\") if stem.ends_with('_') => 0.0 * right,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "folds_come_where_faces_have_them_and_nobody_drew_them"
+   ]
+  },
   {
    "id": "reflection-that-stops-short",
    "issue": 426,
@@ -30298,6 +30560,301 @@
    ]
   },
   {
+   "id": "leaves-that-shade-nothing",
+   "issue": 434,
+   "why": "Light goes through a crown as if it had no leaves.",
+   "file": "crates/flora/src/light.rs",
+   "find": "(-0.5 * thick * step).exp()",
+   "replace": "(-0.0 * thick * step).exp()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "light::"
+   ],
+   "fails": [
+    "a_layer_of_leaves_takes_what_beer_and_lambert_say"
+   ]
+  },
+  {
+   "id": "neighbours-that-hide-no-sky",
+   "issue": 434,
+   "why": "A tree in a wood has as much light as one in the open, and keeps its lowest branches.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "Site::Among(gap) => gap,",
+   "replace": "Site::Among(_) => return 1.0,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "shade_bares"
+   ],
+   "fails": [
+    "shade_bares_the_stem"
+   ]
+  },
+  {
+   "id": "leaves-in-the-air",
+   "issue": 434,
+   "why": "Twigs too thin to be seen from afar are not drawn at all, and what they bear hangs from nothing.",
+   "file": "crates/flora/src/mesh.rs",
+   "find": "} else if dead {",
+   "replace": "} else if thin {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "all_comes_out_of_the_wood"
+   ],
+   "fails": [
+    "all_comes_out_of_the_wood"
+   ]
+  },
+  {
+   "id": "wood-that-does-not-bend",
+   "issue": 434,
+   "why": "A branch stays as straight as it was born, whatever it carries.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "a.shoots[i].0 = (turn * a.shoots[i].0).normalize();",
+   "replace": "a.shoots[i].0 = a.shoots[i].0.normalize();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "bends_as_a_rod"
+   ],
+   "fails": [
+    "a_branch_bends_as_a_rod_does"
+   ]
+  },
+  {
+   "id": "wood-thinner-than-what-it-bears",
+   "issue": 434,
+   "why": "A stem has half the section of all that grows on it.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "above = a.wood[i].max(above);",
+   "replace": "above = a.wood[i].max(0.5 * above);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "wood_is_as_thick"
+   ],
+   "fails": [
+    "wood_is_as_thick_as_what_it_feeds"
+   ]
+  },
+  {
+   "id": "joints-that-balance-nothing",
+   "issue": 434,
+   "why": "A limb goes straight on past the branch that it bears, however thick that is, and all branches leave at one angle.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "left += self.species.joints * *by;",
+   "replace": "left += 0.0 * *by;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "joint"
+   ],
+   "fails": [
+    "a_joint_is_in_balance"
+   ]
+  },
+  {
+   "id": "needles-that-are-blades",
+   "issue": 432,
+   "why": "A shoot of a spruce has four broad needles on a centimetre, and looks like a fern.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "crowd: 1.5,",
+   "replace": "crowd: 0.36,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "as_they_were_measured"
+   ],
+   "fails": [
+    "as_they_were_measured"
+   ]
+  },
+  {
+   "id": "leaves-beside-their-twig",
+   "issue": 432,
+   "why": "The blade of a beech starts a little off its stalk, and hangs in the air beside it.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "let at = foot + to * stalk - Vec3::Z * 0.2;",
+   "replace": "let at = foot + to * stalk - Vec3::Z * 0.2;\n        let foot = foot + Vec3::X * 6.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "nothing_floats"
+   ],
+   "fails": [
+    "nothing_floats"
+   ]
+  },
+  {
+   "id": "roots-that-end-in-the-air",
+   "issue": 432,
+   "why": "A root that is thin enough stops where it is, and on a slope one looks into its open end.",
+   "file": "crates/flora/src/root.rs",
+   "find": "y - 0.12 * k * stem",
+   "replace": "y + 0.12 * k * stem",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "roots_hold_the_stem"
+   ],
+   "fails": [
+    "roots_hold_the_stem_and_go_under"
+   ]
+  },
+  {
+   "id": "a-ridge-that-bears-nothing-more",
+   "issue": 432,
+   "why": "The foot of a tree is as high all the way out as at the stem: a wall and not a root.",
+   "file": "crates/flora/src/root.rs",
+   "find": "let asked = m.abs().sqrt().max(1.0 / 12.0);",
+   "replace": "let asked = m.abs().max(1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_ridge_bears"
+   ],
+   "fails": [
+    "a_ridge_bears_the_same_everywhere"
+   ]
+  },
+  {
+   "id": "cracks-that-ease-nothing",
+   "issue": 432,
+   "why": "A crack in the bark leaves what is beside it as tight as before, and the next one runs along its lip.",
+   "file": "crates/flora/src/bark.rs",
+   "find": "*eased = eased.max(part);",
+   "replace": "*eased = eased.max(0.0 * part);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "cracks_keep"
+   ],
+   "fails": [
+    "cracks_keep_their_distance"
+   ]
+  },
+  {
+   "id": "veins-as-thick-as-they-like",
+   "issue": 432,
+   "why": "The veins of a leaf go by their flow and not by its square root of the cube: a fork has more wood than what feeds it.",
+   "file": "crates/flora/src/leaf.rs",
+   "find": "0.5 * q.powf(2.0 / 3.0).max(1e-7)",
+   "replace": "0.5 * q.powf(1.0).max(1e-7)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_beech_leaf"
+   ],
+   "fails": [
+    "a_beech_leaf"
+   ]
+  },
+  {
+   "id": "a-crown-that-thins-with-distance",
+   "issue": 432,
+   "why": "A tree further away has fewer leaves, and they are no larger: it is bare before it is far.",
+   "file": "crates/flora/src/model.rs",
+   "find": "let grown = (count as f32 / sprays.len() as f32).sqrt().recip();",
+   "replace": "let grown = 1.0f32;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_tree_that_goes"
+   ],
+   "fails": [
+    "a_tree_that_goes_away"
+   ]
+  },
+  {"id": "a-portrait-of-whole-cards", "issue": 432, "why": "A portrait shows the cards that the twigs are on, and not the leaves on them: a tree far away has no gaps.", "file": "crates/flora/src/far.rs", "find": "if cover < 110.0 || z < deep[k] {", "replace": "if cover < 1.0 || z < deep[k] {", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_tree_that_goes"], "fails": ["a_tree_that_goes_away"]},
+  {"id": "a-crown-beside-its-stem", "issue": 432, "why": "The cards of a portrait stand upright where the stem leans: from the side its crown is beside it.", "file": "crates/flora/src/far.rs", "find": "let deep = view.up * middle.dot(view.up);", "replace": "let deep = 0.0 * view.up * middle.dot(view.up);", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "cards_that_bend"], "fails": ["cards_that_bend_with_the_stem"]},
+  {"id": "portrait-error-per-coordinate", "issue": 432, "why": "Taking the larger coordinate error accepts a bend of 8 cm on each axis although its radial displacement exceeds 10 cm.", "file": "crates/flora/src/far.rs", "find": "let error = off.x.hypot(off.z) + roundoff;", "replace": "let error = off.x.abs().max(off.z.abs()) + roundoff;", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "adaptive_rows_certify"], "fails": ["adaptive_rows_certify_review_witnesses"]},
+  {"id": "portrait-mask-loses-edge-pixel", "issue": 432, "why": "Clipping at the final pixel's lower edge before testing its centre drops narrow triangles along the texture boundary.", "file": "crates/flora/examples/qualify_lod.rs", "find": "Vec2::splat(N as f32 - 0.5)", "replace": "Vec2::splat(N as f32 - 1.0)", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--example", "qualify_lod", "mask_includes"], "fails": ["mask_includes_the_last_pixel_centre"]},
+  {"id": "portrait-rows-collide-on-export", "issue": 432, "why": "Adjacent texture rows remain distinct on the mesh but coincide after the GLB writer flips the vertical coordinate.", "file": "crates/flora/src/far.rs", "find": "v[i] = previous + f32::EPSILON;", "replace": "v[i] = previous.next_up();", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "adjacent_heights"], "fails": ["adjacent_heights_keep_distinct_texture_rows"]},
+  {"id": "sprays-by-chance", "issue": 432, "why": "Each spray stays or goes on its own: there may be more of them than what was asked for allows.", "file": "crates/flora/src/model.rs", "find": "if !chosen.next() {", "replace": "if chosen.dice.draw() >= count as f32 / sprays.len() as f32 {", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "as_many_sprays"], "fails": ["as_many_sprays_as_asked_for"]},
+  {"id": "roots-that-are-near-only-when-one-is-on-them", "issue": 432, "why": "How far the bark is counts a root only within a hand of it: what asks for a metre of room is told that there is one, and grows through the root.", "file": "crates/flora/src/root.rs", "find": "            if off < near {\n                sum =", "replace": "            if off > 6.0 * soft {\n                continue;\n            }\n            if off < near {\n                sum =", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_distance_that_can"], "fails": ["a_distance_that_can_be_walked"]},
+  {"id": "bark-drawn-out-along-a-root", "issue": 432, "why": "A root takes its bark from the stem beside it, and the picture of it is drawn out all along.", "file": "crates/flora/src/root.rs", "find": "let share = |d: f32| (-d / soft).clamp(-40.0, 40.0).exp();", "replace": "let share = |d: f32| if of == 0 { 1.0 } else { 0.0 * d };", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "its_bark_fits"], "fails": ["its_bark_fits_everywhere"]},
+  {"id": "leaves-that-lie-in-each-other", "issue": 432, "why": "A leaf comes to rest at the mean height of what is under it, with half of itself in the others.", "file": "crates/flora/src/litter.rs", "find": "            .fold(f32::MIN, f32::max)\n    };", "replace": "            .sum::<f32>()\n            / on.len() as f32\n    };", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "what_comes_down"], "fails": ["what_comes_down_lies_on_three_points"]},
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",
@@ -30317,6 +30874,138 @@
    "fails": [
     "rock_that_is_cut_finer_has_no_hole"
    ]
-  }
+  },
+ {
+  "id": "roots-through-roots",
+  "issue": 432,
+  "why": "Two stems whose wood would be in each other may both stand: a root goes through a root, as when the lower only gives way to the taller.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "if offer[a].0 == offer[b].0 || self.clash(offer[a], offer[b]) {",
+  "replace": "if offer[a].0 == offer[b].0 {",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "a-stone-half-in-bark",
+  "issue": 432,
+  "why": "What lies at a foot is kept out of the wood by its middle only: a stone comes up half in a root.",
+  "file": "crates/flora/src/ground.rs",
+  "find": ".all(|p| self.wood_off(near, *p) >= t.base()))",
+  "replace": ".all(|p| self.wood_off(near, *p) >= 0.0))",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "moss-on-a-stone-that-is-not-there",
+  "issue": 432,
+  "why": "A patch of moss that only a stone would hold is taken without the stone.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "q.needs.push((m as u32, under));",
+  "replace": "let _ = under;",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ },
+ {
+  "id": "a-receipt-that-forgets-its-neighbours",
+  "issue": 432,
+  "why": "A foot does not keep in its receipt what lies at the feet beside it: it is given back after they have changed.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "lying.extend(self.read_things(n));",
+  "replace": "lying.extend(self.things[n as usize].clone());",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::each_receipt"
+  ],
+  "fails": [
+   "each_receipt_names_what_its_answer_rests_on"
+  ]
+ },
+ {
+  "id": "a-stand-that-does-not-read-its-turns",
+  "issue": 432,
+  "why": "A piece of land does not keep in its receipt how many ways a stem may be turned: it is given back when that changes.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "        self.read(Key::Ways);\n",
+  "replace": "",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::roots_between"
+  ],
+  "fails": [
+   "roots_between_roots"
+  ]
+ },
+ {
+  "id": "a-fern-with-its-fronds-in-a-stem",
+  "issue": 432,
+  "why": "A fern is kept out of the wood by its clump only: its fronds arch into the stem beside it, a plant that grows in a tree.",
+  "file": "crates/flora/src/ground.rs",
+  "find": "(t.kind != Kind::Fern || self.fronds_free(near, t))",
+  "replace": "(t.kind != Kind::Fern || true)",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-flora",
+   "--lib",
+   "ground::tests::nothing_in_wood"
+  ],
+  "fails": [
+   "nothing_in_wood_nor_in_another"
+  ]
+ }
  ]
 }

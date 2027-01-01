@@ -429,6 +429,22 @@ impl Drape {
                 p[a] += by * wa;
                 p[b] -= by * wb;
             }
+            // (A thread gives a little, then no more: what is over that is shared with its neighbours at once, and none is drawn out alone.)
+            for _ in 0..4 {
+                for l in &self.links {
+                    let (a, b) = (l.a as usize, l.b as usize);
+                    let d = p[a] - p[b];
+                    let far = d.length();
+                    let most = l.length * 1.10;
+                    if far <= most {
+                        continue;
+                    }
+                    let (wa, wb) = (self.light[a], self.light[b]);
+                    let by = d * ((most - far) / far / (wa + wb).max(1e-9));
+                    p[a] += by * wa;
+                    p[b] -= by * wb;
+                }
+            }
             for h in &self.hinges {
                 let w = h.who.map(|i| i as usize);
                 let mut c: Vec3 = (0..4).map(|i| p[w[i]] * h.k[i]).sum();
@@ -444,7 +460,8 @@ impl Drape {
             for (i, to, long) in &self.cloth.tethers {
                 let (a, b) = (p[*i as usize], p[*to as usize]);
                 let far = a.distance(b);
-                if far > *long {
+                // (What hangs, only: around a neck, one side does not carry the other, and would be torn from it.)
+                if far > *long && b.y - a.y > 0.5 * far {
                     p[*i as usize] = b + (a - b) * (*long / far);
                 }
             }

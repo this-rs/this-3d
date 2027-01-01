@@ -63,7 +63,7 @@ fn main() -> Result<(), String> {
         "things": [{"surface": 0, "rows": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], "matter": 0}],
         "matters": surface.matters.iter().map(|m| json!({"baseColor": m.base_color, "roughness": m.roughness, "metallic": m.metallic, "ior": m.ior, "emissive": m.emissive, "picture": m.picture})).collect::<Vec<_>>(),
         "lamps": lamps.into_iter().take(LAMPS).map(|l| l.1).collect::<Vec<_>>(),
-        "light": {"sun": [0, 1, 0, 0], "sunlight": [0, 0, 0, 0], "above": [0.004, 0.004, 0.004, 1], "below": [0.004, 0.004, 0.004, 1], "behind": [0, 0, 0, 1], "environment": {"toneMapping": "photograph"}},
+        "light": {"sun": [0, 1, 0, 0], "sunlight": [0, 0, 0, 0], "above": [0.0012, 0.0012, 0.0012, 1], "below": [0.0012, 0.0012, 0.0012, 1], "behind": [0, 0, 0, 1], "environment": {"toneMapping": "photograph"}},
         "views": vec![view; FRAMES],
     });
     std::fs::write(format!("{to}/scene.json"), scene.to_string()).map_err(|e| e.to_string())?;
