@@ -28,6 +28,7 @@ const held = (label: string, size = 0) => { alive.add(label); return {label, siz
 const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, setVertexBuffer() {}, drawIndirect() { asked.push(`${label}: by tiles`); }, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => ({})};
 const device = {
+  limits: {maxStorageBufferBindingSize: 1 << 27, maxBufferSize: 1 << 28},
   queue: {writeBuffer(target: {label: string}, _offset: number, data: ArrayBuffer | ArrayBufferView) {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     written.set(target.label, bytes.slice().buffer);
@@ -55,7 +56,7 @@ device.queue.submit([encoder.finish()]);
 // 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; which pages of the shadows
 // of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen; for nobody said how it is to be
 // shown, the eye of a photographer, that looks at a grid of 160 by 90; and what is shown of it with what is known from before.
-assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
+assert.deepEqual(asked, ['choose: 2 × 1', 'visibility, prepare ranks: 1 × 1', 'visibility, clear ranks: 2 × 1', 'visibility, prefix tiles: 1 × 1', 'visibility, prefix blocks: 1 × 1', 'visibility, emit ranks: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'visibility, dispatch: 1 × 1', 'visibility, late ties', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
   ...['54 × 1', '192 × 1', '20 × 1', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
   'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', ...['225 × 1', '160 × 1', '90 × 1', '1 × 1'].map(many => `eye: ${many}`), 'steady: 3']);
 const before = asked.length;
@@ -134,5 +135,9 @@ assert.deepEqual([bone(lifted(.5)), bone(lifted(.75))], [[32, 0], [48, 32]]);
 // What moves is looked for in each frame, and its shadow is apart from that of what stands.
 assert.equal(asked.filter(step => step === 'shadow, pages: 1 × 1').length >= 2, true);
 arm.dispose();
+const constrained = createVirtualGeometry({...device, limits: {...device.limits, maxStorageBufferBindingSize: 1 << 20}}, {surfaces: [file()], format: 'rgba8unorm'});
+await constrained.ready();
+assert.throws(() => constrained.resize(640, 480), /canonical visibility buffer exceeds device limits/);
+constrained.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
 console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; a picture was hung, and a bone carried what hangs on it.');

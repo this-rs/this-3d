@@ -1,3 +1,4 @@
+import {visibilityAdmission} from './visibility-admission.js';
 import {createGallery, toldOf} from './virtual-geometry-pictures.js';
 import {frame, modules} from './virtual-geometry-program.js';
 
@@ -238,7 +239,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const draws = Array.isArray(program.entry);
     const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
-      binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
+      binding: Number(binding), visibility: draws ? (kind === 'write' ? stage.FRAGMENT : stage.VERTEX | stage.FRAGMENT) : stage.COMPUTE, ...kinds[kind]}))});
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
     // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of. For one sort of pixels alone,
     // with what they have and nothing else, and tile by tile.
@@ -254,7 +255,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           ...sort !== null && {buffers: [{arrayStride: 4, stepMode: 'instance', attributes: [{format: 'uint32', offset: 0, shaderLocation: 0}]}]}},
         fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
         primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
-        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}};
+        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: program.depth !== 'equal', depthCompare: program.depth === 'equal' ? 'equal' : 'greater'}}};
       return waited ? device.createRenderPipelineAsync(render) : device.createRenderPipeline(render);
     };
     const each = sort => (program.without ?? []).map(without => ({without, pipeline: made(without, sort)}));
@@ -266,6 +267,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     .filter(([, {room, if: only = how}]) => room !== 'near' && (!room || held[room]) && only === how)
     .map(([name, program]) => [name, makeProgram(name, program, true)]));
 
+  let canonical = {mode:'dense',size:256,total:0,bases:[],bytes:[5120,1028,8]};
+  const canonicalBuffer=(name,bytes,extra=0)=>{if(buffers[name]?.size!==Math.max(16,bytes)){buffers[name]?.destroy();buffers[name]=buffer(name,bytes,extra);return true;}return false;};
+  const canonicalName=name=>name==='corners, early'&&canonical.mode==='dense'?'corners':name;
   let previousLighting = 0;
   let tile = 1, tiles = [0, 0], blocks = null, size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
   // How many passes of a frame are carried out: all, but for who measures what each of them takes.
@@ -323,12 +327,15 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     blocks = {side: frame.blocks.least, many: size.map(side => Math.ceil(side / frame.blocks.least))};
     while (blocks.many[0] * blocks.many[1] > frame.blocks.most) blocks = {side: 2 * blocks.side, many: size.map(side => Math.ceil(side / (2 * blocks.side)))};
     release();
+    const winnerBytes=4*size[0]*size[1];
+    if(winnerBytes>Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize))throw new TypeError('Virtual geometry: canonical visibility buffer exceeds device limits');
+    canonicalBuffer('canonical winners',winnerBytes);
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
-    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, halves, if: only}]) => {
+    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, halves, storage, if: only}]) => {
       // Of what there is nothing of, one pixel; and so of what light goes on by, until a view asks for it: full-sized and never
       // written, it would be read as it happened to be made, for shade looks into it whether light goes on or not.
       const lacking = only === 'fewer' && !fewer() || only === 'near' && !lit;
-      const made = () => device.createTexture({label, size: lacking ? [1, 1] : whole ? outer : small ? tiles : halves ? size.map(side => Math.ceil(side / 2)) : size, format, usage: small || halves ? usage | GPUTextureUsage.STORAGE_BINDING : usage});
+      const made = () => device.createTexture({label, size: lacking ? [1, 1] : whole ? outer : small ? tiles : halves ? size.map(side => Math.ceil(side / 2)) : size, format, usage: small || halves || storage ? usage | GPUTextureUsage.STORAGE_BINDING : usage});
       return [label, twice ? [made(), made()] : [made()]];
     }));
     let boxes = 0;
@@ -351,6 +358,19 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
    */
   function stand(list) {
     if (list.length > MOST_THINGS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_THINGS} things`);
+    canonical=visibilityAdmission(files.map(x=>x.clusters),list.map(x=>x.surface),device.limits);
+    const sizes=canonical.mode==='dense'?canonical.bytes:[20,4,8];
+    const changedCanonical=[canonicalBuffer('canonical rows',sizes[0]),canonicalBuffer('canonical offsets',sizes[1]),canonicalBuffer('canonical bases',sizes[2]),canonicalBuffer('canonical admission',16,usage.UNIFORM)].some(Boolean);
+    let canonicalResourcesChanged=changedCanonical;
+    if(canonical.mode==='dense'){
+      if(buffers['corners, early']){buffers['corners, early'].destroy();delete buffers['corners, early'];canonicalResourcesChanged=true;}
+      device.queue.writeBuffer(buffers['canonical admission'],0,new Uint32Array([canonical.size,list.length,canonical.total,0]));
+      if(canonical.bases.length)device.queue.writeBuffer(buffers['canonical bases'],0,new Uint32Array(canonical.bases));
+    }else{
+      canonicalResourcesChanged=canonicalBuffer('corners, early',buffers.corners.size,usage.INDEX)||canonicalResourcesChanged;
+      device.queue.writeBuffer(buffers['canonical admission'],0,new Uint32Array([256,0,0,0]));
+    }
+    if(canonicalResourcesChanged)groups=null;
     // Behind all things come the bones of each: first what holds for all of them together, and then one by one.
     let many = list.length;
     const heads = list.map(({surface, bones}) => {
@@ -470,7 +490,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? samplers[what.sampler] : what.sheet ? sheets[what.sheet].createView(frame.sheets[what.sheet].of ? {dimension: '2d-array'} : {}) : what.texture
       ? textureOf(what.texture, what.before ? 1 - turn : turn).createView()
       // The two change places each time that the one that is told is whole.
-      : {buffer: buffers[what.buffer === 'near' && (what.next === true) === (own === world) ? NEXT : what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
+      : {buffer: buffers[what.buffer === 'near' && (what.next === true) === (own === world) ? NEXT : canonicalName(what.buffer)], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
   let gallery = null;
   // Whether light has been asked to go on: until then the world it meets has neither programs nor buffers.
@@ -581,7 +601,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // The shadow of each lamp is looked for at each pixel where no frame came before that knew of what this one shows: later ones look for one of
     // them.
     const byEach = (whole[40] & 368) !== 96;
-    const when = {lamps: lamps > 0, every: byEach, some: !byEach, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, mirrored: view.bounced === true && view.reflections === true, photographed: whole[70] === 6, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
+    const when = {dense:canonical.mode==='dense',replay:canonical.mode==='exact-replay',lamps: lamps > 0, every: byEach, some: !byEach, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, mirrored: view.bounced === true && view.reflections === true, photographed: whole[70] === 6, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
     // Of a program that was also made without what this frame has nothing of, that one.
     const has = {LAMPS: lamps > 0, EACH: byEach, SHOWS: whole[41] > 0};
     const without = list => list.find(({without}) => !without.some(what => has[what]))?.pipeline, pipelineOf = name => without(programs[name].fewer) ?? programs[name].pipeline;
@@ -606,6 +626,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           else if (step.groups) compute.dispatchWorkgroups(...step.groups);
           else if (step.times === 'lumps') compute.dispatchWorkgroups(Math.ceil(held.near / parts), 1, told.all ? parts : 1);
           else if (step.times === 'tiles') compute.dispatchWorkgroups(...tiles.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))), step.deep ?? 1);
+          else if (step.times === 'ranks') compute.dispatchWorkgroups(Math.ceil(canonical.size / step.by));
           else if (step.times === 'pixels') compute.dispatchWorkgroups(...size.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))));
           else if (step.times === 'blocks') compute.dispatchWorkgroups(...blocks.many);
           else if (step.times === 'lamps') compute.dispatchWorkgroups(Math.ceil(lamps * step.each / step.by));
@@ -618,12 +639,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           [buffers.near, buffers[NEXT]] = [buffers[NEXT], buffers.near];
         }
       } else {
-        const {program, indirect, indices, corners, color, depth, load, sorted} = pass.render;
+        const {program, indirect, indices, corners, color, depth, load, sorted,readOnly} = pass.render;
         const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
           colorAttachments: color.map(name => ({view: name === 'screen' ? screen : textureOf(name, turn).createView(), loadOp: load ? 'load' : 'clear',
             clearValue: name === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'})),
-          ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), depthClearValue: 0,
-            depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
+          ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), ...(readOnly?{depthReadOnly:true}:{depthClearValue:0,depthLoadOp:load?'load':'clear',depthStoreOp:'store'})}}});
         render.setBindGroup(0, shared);
         render.setBindGroup(1, own);
         if (sorted && when.sorted) {
@@ -639,7 +659,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
         }
         render.setPipeline(pipelineOf(program));
         if (indirect) {
-          render.setIndexBuffer(buffers[indices.buffer], 'uint32');
+          render.setIndexBuffer(buffers[canonicalName(indices.buffer)], 'uint32');
           render.drawIndexedIndirect(buffers[indirect.buffer], indirect.offset);
         } else render.draw(corners);
         render.end();
@@ -668,12 +688,14 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       const own = slot(name, k), [many, room] = name === 'drawing' ? [5, 6] : [3, 5];
       if (own[many] > own[room]) short.add(roomOf(begins[room].room));
     });
+    const mode = slot('canonical dispatch',0)[6], rankFaults=slot('drawing',0)[7], tieFaults=slot('canonical report',0)[0];
+    if(rankFaults||tieFaults) short.add('canonical visibility');
     if (gallery?.crowded) short.add('leaves');
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
       shadow: {pages: Math.min(sum('fresh pages', 3), held.pages) + slot('parted pages', 0)[1], clusters: sum('casting', 3), waiting: sum('fresh pages', 7), coarser: {sun: (slot('fresh pages', 0)[6] & 0xffff) / 256, lamps: (slot('fresh pages', 0)[6] >>> 16) / 256}}, near: sum('lumps', 3),
-      pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0, coarser: 1}, short: [...short].sort()};
+      pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0, coarser: 1}, canonical:{mode:mode===1?'dense':mode===2?'exact-replay':'not-drawn',rankFaults,tieFaults}, short: [...short].sort()};
   }
 
   return {ready, resize, make, stand, shine, draw, tell, buffers, get lost() { return gallery?.lost ?? []; }, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },

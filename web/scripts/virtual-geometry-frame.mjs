@@ -69,6 +69,14 @@ for (let k = 0; k < 2 ** SORTS.of.length; k++) tally('sorts', [6, 0, 0, 0, 0, 0,
 const sorted = {counts: 'sorts', tiles: 'sorted'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
 const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
+const earlyCorners = {buffer:'corners, early'};
+const canonicalRank = count('canonical rank', null), canonicalDispatch = count('canonical dispatch', null), canonicalReport = count('canonical report', null);
+const rank = {buffer:'canonical rows'}, offsets = {buffer:'canonical offsets'}, bases = {buffer:'canonical bases'}, admission = {buffer:'canonical admission'};
+const rankBinds = {0:drawn_,1:earlyCorners,2:rank,3:offsets,4:bases,5:drawing[0],6:admission};
+const winner = {buffer:'canonical winners'}, depth = {texture:'depth'}, visibility = {texture:'seen'};
+const rankStep = (program,extra) => ({program,...extra,binds:rankBinds});
+const tieDraw = (name,k,only) => ({name,...only&&{if:only},render:{program:'canonical_tie',indirect:drawing[k],indices:k?corners:earlyCorners,binds:{0:drawn_,1:fronts,2:depth,3:winner,4:canonicalReport},color:[],depth:'depth',readOnly:true,load:true}});
+
 // The pictures that lie on surfaces: where each of their pages hangs, and the sheets that they hang on.
 const hung = {11: {buffer: 'leaves'}, 12: {sheet: 'colors'}, 13: {sheet: 'leans'}, 14: {sheet: 'grains'}, 15: {sheet: 'hollows'}, 16: {sampler: 'levels'}};
 
@@ -78,8 +86,8 @@ const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
 const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid, 7: drawn_}});
 // How many vertices that bones carry are drawn, at once and later.
 const load = tally('borne', [0, 0, 0, 0, 0, room('borne'), 0, 0]);
-const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts, 5: load}});
-const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: corners, binds: {0: drawn_, 1: fronts},
+const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: k ? corners : earlyCorners, 4: fronts, 5: load}});
+const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: k ? corners : earlyCorners, binds: {0: drawn_, 1: fronts},
   color: ['seen'], depth: 'depth', load: k > 0}});
 const levels = name => ({name, compute: [
   {program: 'fine', times: 'pixels', by: 32, binds: {0: {texture: 'depth'}, 1: pyramid}},
@@ -91,11 +99,25 @@ passes.push(
   {name: 'choose', compute: [
     {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid, 6: fronts}},
     ...descend(early, clusters, off.nodes), choose(clusters, chosen[0], off.clusters), sift(0)]},
+  {name:'visibility, prepare ranks',if:'dense',compute:[{program:'rank_args',groups:[1],binds:{0:drawing[0],1:canonicalRank}}]},
+  {name:'visibility, clear ranks',if:'dense',compute:[rankStep('reset_ranks',{times:'ranks',by:128})]},
+  {name:'visibility, gather ranks',if:'dense',compute:[rankStep('gather',{indirect:canonicalRank})]},
+  {name:'visibility, prefix tiles',if:'dense',compute:[rankStep('prefix_tiles',{times:'ranks',by:256})]},
+  {name:'visibility, prefix blocks',if:'dense',compute:[rankStep('prefix_blocks',{groups:[1]})]},
+  {name:'visibility, emit ranks',if:'dense',compute:[rankStep('emit',{times:'ranks',by:128})]},
   draw('draw', 0),
   levels('pyramid'),
   {name: 'choose, later', compute: [
     ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
   draw('draw, later', 1),
+  {name:'visibility, dispatch',compute:[
+    {program:'tie_args',if:'dense',groups:[1],binds:{0:drawing[1],1:canonicalDispatch}},
+    {program:'tie_args_all',if:'replay',groups:[1],binds:{0:drawing[1],1:canonicalDispatch}}]},
+  {name:'visibility, seed',compute:[{program:'seed_visibility',indirect:canonicalDispatch,binds:{0:visibility,1:winner}}]},
+  tieDraw('visibility, first ties',0,'replay'),
+  tieDraw('visibility, late ties',1),
+  {name:'visibility, finish',compute:[{program:'finish_visibility',indirect:canonicalDispatch,binds:{1:winner,2:visibility}}]},
+
   levels('pyramid, later'),
   {name: 'pictures, ask', if: 'dressed', compute: [{program: 'ask', times: 'pixels', by: 32, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: 'asked'}, 4: fronts}}]},
   {name: 'shadow, pages', compute: [
@@ -163,7 +185,7 @@ const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.spl
  * What a frame is drawn on: as large as what is drawn, or, `outer`, as the screen; `twice`, as it is and as it was in the frame before;
  * and of what is only used where fewer pixels are drawn than the screen has, one pixel otherwise.
  */
-const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
+const textures = {seen: {format: 'r32uint', storage: true}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
   lit: {format: 'rg8unorm', twice: true}, steady: {format: 'rgba16float', outer: true, twice: true}, mean: {format: 'rgba16float', if: 'fewer'}, spread: {format: 'rgba16float', if: 'fewer'}, known: {format: 'rgba32uint', tiles: true},
   // One for each two by two pixels: where a reflection ends, which way it went, and what came back along it.
   glint: {format: 'rgba32uint', halves: true, if: 'near'}, glint_way: {format: 'rg32uint', halves: true, twice: true, if: 'near'}, glossy: {format: 'rgba16float', halves: true, twice: true, if: 'near'}};
@@ -223,6 +245,7 @@ const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 're
 const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
 export const frame = {
   edition: 1,
+  dynamicBuffers: ['corners, early','canonical rows','canonical offsets','canonical bases','canonical admission','canonical winners'],
   apart: APART,
   ways: WAYS,
   // For so many frames after it last moved a thing counts as one that moves: what stands is drawn again when that begins and when it ends.
@@ -247,6 +270,12 @@ export const frame = {
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
     draw: {...program('borne.wgsl draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: ['seen'], depth: true},
+    ...Object.fromEntries(['reset_ranks','gather','prefix_tiles','prefix_blocks','emit'].map(entry=>[entry,program('canonical-indices.wgsl',entry,{0:'read',1:'write',2:'write',3:'write',4:'read',5:'write',6:'uniform'})])),
+    ...Object.fromEntries(['rank_args','tie_args','tie_args_all'].map(entry=>[entry,program('canonical-args.wgsl',entry,{0:'read',1:'write'})])),
+    seed_visibility:program('canonical-copy.wgsl','seed_visibility',{0:'numbers',1:'write'}),
+    finish_visibility:program('canonical-copy.wgsl','finish_visibility',{1:'write',2:'laid'}),
+    canonical_tie:{...program('borne.wgsl draw.wgsl canonical-ties.wgsl',['corner','canonical_tie'],{0:'read',1:'read',2:'depth',3:'write',4:'write'}),color:[],depth:'equal'},
+
     share_lamps: program('sun.wgsl lamps.wgsl share.wgsl', 'share_lamps', {0: 'write'}),
     ...Object.fromEntries(Object.entries({wipe: [0, 3], wipe_lamps: [0, 4], rouse: [0], stir: [0], stir_lamps: [0, 4], want: [0, 2], want_lamps: [0, 2, 4],
       keep: [0, 1, 3, 4], take: [0, 1, 3, 4], take_lamps: [0, 1, 3, 4], part: [0, 1, 3, 4, 5, 6]}).map(([name, keys]) => [name,

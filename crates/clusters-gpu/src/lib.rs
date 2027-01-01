@@ -1,5 +1,6 @@
 //! Carries out a frame of `this_3d_clusters::gpu` through wgpu: the native twin of `web/src/virtual-geometry.js`. The programs, the
 //! passes and what counts them are data that both read; here there are only the buffers, and the order.
+mod canonical;
 mod pictures;
 mod stood;
 
@@ -444,6 +445,23 @@ impl Lamp {
     }
 }
 
+/// Which exact canonical identity selection the encoded frame used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CanonicalMode {
+    #[default]
+    NotDrawn,
+    Dense,
+    ExactReplay,
+}
+/// Fault masks are zero for an admitted frame; neither mode changes depth.
+/// Nonzero masks mark the frame incomplete in `Told::short`; drawing does not panic on that basis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CanonicalVisibility {
+    pub mode: CanonicalMode,
+    pub rank_faults: u32,
+    pub tie_faults: u32,
+}
+
 /// What a frame counted.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
@@ -465,7 +483,9 @@ pub struct Told {
     pub pictures: [u32; 3],
     /// How many times as coarsely as they should be pictures are looked at, for want of room for all pages of them: 1 is as finely as that.
     pub coarser: f32,
-    /// Which of `Rooms` was too small, by its name: such a frame lacks something.
+    /// Canonical identity of the triangles admitted to visibility.
+    pub canonical: CanonicalVisibility,
+    /// Which of `Rooms` was too small, or visibility refused: such a frame lacks something.
     pub short: Vec<String>,
 }
 
@@ -568,6 +588,8 @@ pub struct Drawing {
     /// What stands there, and what its surfaces hang on.
     stood: Stood,
     bones: Vec<Bones>,
+    cluster_counts: Vec<u32>,
+    canonical_size: Option<u32>,
     /// The lamps, those of the last frame, and whether any of them stands elsewhere now.
     shining: Vec<Lamp>,
     seen: Vec<Lamp>,
@@ -958,6 +980,8 @@ impl Drawing {
             previous_lighting: [false; 2],
             stood: Stood::new(),
             bones: surfaces.iter().map(|own| Bones::read(own)).collect(),
+            cluster_counts: surfaces.iter().map(|own| own[5]).collect(),
+            canonical_size: Some(256),
             shining: Vec::new(),
             seen: Vec::new(),
             turned: false,
@@ -1067,6 +1091,24 @@ impl Drawing {
             block *= 2;
         }
         let blocks = size.map(|side| side.div_ceil(block));
+        let winner_bytes = 4 * u64::from(width) * u64::from(height);
+        let limits = device.limits();
+        assert!(
+            winner_bytes
+                <= limits
+                    .max_storage_buffer_binding_size
+                    .min(limits.max_buffer_size),
+            "canonical visibility buffer exceeds device limits"
+        );
+        self.buffers.insert(
+            "canonical winners".into(),
+            buffer(
+                device,
+                "canonical winners",
+                winner_bytes,
+                wgpu::BufferUsages::STORAGE,
+            ),
+        );
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
             // What light goes on by is one pixel until a view asks for it: full-sized and never written, it would be read as it
@@ -1102,7 +1144,12 @@ impl Drawing {
                     } else {
                         wgpu::TextureUsages::RENDER_ATTACHMENT
                     } | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
+                        | wgpu::TextureUsages::COPY_SRC
+                        | if is("storage") {
+                            wgpu::TextureUsages::STORAGE_BINDING
+                        } else {
+                            wgpu::TextureUsages::empty()
+                        },
                     view_formats: &[],
                     texture_binding_view_dimension: None,
                 })
@@ -1211,6 +1258,9 @@ impl Drawing {
                     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: match name {
                             "pyramid" => &screen.pyramid,
+                            "corners, early" if self.canonical_size.is_some() => {
+                                &self.buffers["corners"]
+                            }
                             "sorted" => &screen.sorted,
                             // The two change places each time that the one that is told is whole.
                             "near" if what.get("next").is_some() == (self.world == world) => {
@@ -1251,6 +1301,73 @@ impl Drawing {
             things.len() <= MOST_THINGS,
             "there is no room for more than {MOST_THINGS} things"
         );
+        let limits = device.limits();
+        let meshes: Vec<_> = things.iter().map(|thing| thing.surface).collect();
+        let admission = canonical::admit(
+            &self.cluster_counts,
+            &meshes,
+            limits.max_storage_buffer_binding_size,
+            limits.max_buffer_size,
+        )
+        .expect("canonical visibility inputs");
+        let (size, total, bases, sizes) = match admission {
+            canonical::Admission::Dense {
+                size,
+                total,
+                bases,
+                bytes,
+            } => (Some(size), total, bases, bytes),
+            canonical::Admission::Replay => (None, 0, Vec::new(), [20, 4, 8]),
+        };
+        let mut canonical_changed = self.canonical_size != size;
+        self.canonical_size = size;
+        for (name, bytes, usage) in [
+            ("canonical rows", sizes[0], wgpu::BufferUsages::STORAGE),
+            ("canonical offsets", sizes[1], wgpu::BufferUsages::STORAGE),
+            ("canonical bases", sizes[2], wgpu::BufferUsages::STORAGE),
+            ("canonical admission", 16, wgpu::BufferUsages::UNIFORM),
+        ] {
+            if self
+                .buffers
+                .get(name)
+                .is_none_or(|b| b.size() != bytes.max(16))
+            {
+                self.buffers
+                    .insert(name.into(), buffer(device, name, bytes, usage));
+                canonical_changed = true;
+            }
+        }
+        if size.is_some() {
+            canonical_changed |= self.buffers.remove("corners, early").is_some();
+        } else if !self.buffers.contains_key("corners, early") {
+            self.buffers.insert(
+                "corners, early".into(),
+                buffer(
+                    device,
+                    "corners, early",
+                    self.buffers["corners"].size(),
+                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
+                ),
+            );
+            canonical_changed = true;
+        }
+        queue.write_buffer(
+            &self.buffers["canonical admission"],
+            0,
+            &bytes(&[
+                size.unwrap_or(256),
+                if size.is_some() {
+                    things.len() as u32
+                } else {
+                    0
+                },
+                total,
+                0,
+            ]),
+        );
+        if !bases.is_empty() {
+            queue.write_buffer(&self.buffers["canonical bases"], 0, &bytes(&bases));
+        }
         self.stood.stand(things, bones, &self.bones);
         let told = self.stood.bytes();
         if (self.buffers.get("things")).is_none_or(|b| b.size() < told.len() as u64) {
@@ -1272,6 +1389,9 @@ impl Drawing {
             let held = buffer(device, "fronts", fronts, wgpu::BufferUsages::STORAGE);
             self.buffers.insert("fronts".to_string(), held);
             self.shared = None;
+            self.bind(device);
+        }
+        if canonical_changed {
             self.bind(device);
         }
         if let Some(near) = &mut self.near
@@ -1604,6 +1724,8 @@ impl Drawing {
         // Whoever wants to see what no picture shows has it from the program that does for all pixels.
         let by_sort = self.sorted && view.show == 0;
         let asked = |only: &str| match only {
+            "dense" => self.canonical_size.is_some(),
+            "replay" => self.canonical_size.is_none(),
             "lamps" => lamps > 0,
             "all" => screen.size == screen.outer,
             "fewer" => screen.size != screen.outer,
@@ -1694,7 +1816,13 @@ impl Drawing {
                     } else {
                         let by = step["by"].as_u64().unwrap_or(1) as u32;
                         let times = text(&step["times"]);
-                        if times == "pixels" || times == "tiles" {
+                        if times == "ranks" {
+                            compute.dispatch_workgroups(
+                                self.canonical_size.expect("dense ranks").div_ceil(by),
+                                1,
+                                1,
+                            );
+                        } else if times == "pixels" || times == "tiles" {
                             let [w, h] = if times == "tiles" {
                                 screen.tiles
                             } else {
@@ -1778,7 +1906,7 @@ impl Drawing {
                 depth_stencil_attachment: told.get("depth").map(|_| {
                     wgpu::RenderPassDepthStencilAttachment {
                         view: &depth,
-                        depth_ops: Some(wgpu::Operations {
+                        depth_ops: (told["readOnly"] != true).then_some(wgpu::Operations {
                             load: if load {
                                 wgpu::LoadOp::Load
                             } else {
@@ -1822,7 +1950,13 @@ impl Drawing {
             };
             render.set_pipeline(pipeline);
             if let Some(indirect) = told.get("indirect") {
-                let corners = &self.buffers[text(&told["indices"]["buffer"])];
+                let name = text(&told["indices"]["buffer"]);
+                let corners =
+                    &self.buffers[if name == "corners, early" && self.canonical_size.is_some() {
+                        "corners"
+                    } else {
+                        name
+                    }];
                 render.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
                 render.draw_indexed_indirect(
                     &self.buffers[text(&indirect["buffer"])],
@@ -1922,6 +2056,9 @@ impl Drawing {
                 }
             }
         }
+        if drawing[0][7] != 0 || slots("canonical report")[0][0] != 0 {
+            short.push("canonical visibility".into());
+        }
         if self.gallery.as_ref().is_some_and(|own| own.crowded) {
             short.push("leaves".into());
         }
@@ -1944,6 +2081,15 @@ impl Drawing {
                 [own.hanging(), own.waiting(), own.lacking].map(|many| many as u32)
             }),
             coarser: (self.gallery.as_ref()).map_or(1., |own| own.finer / FINEST),
+            canonical: CanonicalVisibility {
+                mode: match slots("canonical dispatch")[0][6] {
+                    1 => CanonicalMode::Dense,
+                    2 => CanonicalMode::ExactReplay,
+                    _ => CanonicalMode::NotDrawn,
+                },
+                rank_faults: drawing[0][7],
+                tie_faults: slots("canonical report")[0][0],
+            },
             short,
         }
     }
@@ -2100,7 +2246,9 @@ fn program(
     let entries: Vec<_> = pairs(&told["binds"])
         .map(|(binding, kind)| wgpu::BindGroupLayoutEntry {
             binding: binding.parse().expect("the number of a binding"),
-            visibility: if draws {
+            visibility: if draws && text(kind) == "write" {
+                wgpu::ShaderStages::FRAGMENT
+            } else if draws {
                 wgpu::ShaderStages::VERTEX_FRAGMENT
             } else {
                 wgpu::ShaderStages::COMPUTE
@@ -2180,8 +2328,12 @@ fn program(
                     },
                     depth_stencil: deep.then(|| wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::Greater),
+                        depth_write_enabled: Some(told["depth"] != "equal"),
+                        depth_compare: Some(if told["depth"] == "equal" {
+                            wgpu::CompareFunction::Equal
+                        } else {
+                            wgpu::CompareFunction::Greater
+                        }),
                         stencil: wgpu::StencilState::default(),
                         bias: wgpu::DepthBiasState::default(),
                     }),

@@ -6,7 +6,7 @@
 pub const FRAME: &str = include_str!("../gpu/frame.json");
 
 /// The WGSL that the programs of the frame are made of, by name.
-pub const MODULES: [(&str, &str); 50] = [
+pub const MODULES: [(&str, &str); 54] = [
     ("common.wgsl", include_str!("../gpu/common.wgsl")),
     ("down.wgsl", include_str!("../gpu/down.wgsl")),
     ("cull.wgsl", include_str!("../gpu/cull.wgsl")),
@@ -14,6 +14,22 @@ pub const MODULES: [(&str, &str); 50] = [
     ("pyramid.wgsl", include_str!("../gpu/pyramid.wgsl")),
     ("borne.wgsl", include_str!("../gpu/borne.wgsl")),
     ("draw.wgsl", include_str!("../gpu/draw.wgsl")),
+    (
+        "canonical-indices.wgsl",
+        include_str!("../gpu/canonical-indices.wgsl"),
+    ),
+    (
+        "canonical-args.wgsl",
+        include_str!("../gpu/canonical-args.wgsl"),
+    ),
+    (
+        "canonical-copy.wgsl",
+        include_str!("../gpu/canonical-copy.wgsl"),
+    ),
+    (
+        "canonical-ties.wgsl",
+        include_str!("../gpu/canonical-ties.wgsl"),
+    ),
     ("matter.wgsl", include_str!("../gpu/matter.wgsl")),
     ("light.wgsl", include_str!("../gpu/light.wgsl")),
     ("air.wgsl", include_str!("../gpu/air.wgsl")),

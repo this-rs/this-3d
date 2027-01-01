@@ -12,6 +12,8 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **Canonical virtual-geometry visibility** (`./virtual-geometry`): within the triangles admitted to visibility, exact equal stored depth selects the least canonical (thing, cluster, triangle) instead of GPU emission order. Dense admitted ranks are compacted in order for the first pass, and remaining late ties are compared against the exact depth. Larger scenes use exact two-list replay, not a quality downgrade. The receipt reports the mode and fault masks; a nonzero fault marks the frame incomplete via `short`. Drawing does not automatically throw; callers requiring an admitted frame must check `tell().short`. The pass list gains named visibility stages, so `only(n)` counts the current list (derive `n` from `passes` by name rather than persisting ordinals across versions). The depth/coverage and HZB selection rules are unchanged; conservative HZB bounds at numerical equality remain a separate qualification. The runtime changes regenerate the checkpoint producer; old producer checkpoints remain refused by default.
+
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.

@@ -5,7 +5,7 @@
  */
 
 /** What is asked of a `GPUDevice`, for those who have no types of WebGPU. */
-export interface Device {createBuffer: unknown; createTexture: unknown; createShaderModule: unknown; createCommandEncoder: unknown; queue: object}
+export interface Device {readonly limits: {readonly maxStorageBufferBindingSize: number; readonly maxBufferSize: number}; createBuffer: unknown; createTexture: unknown; createShaderModule: unknown; createCommandEncoder: unknown; queue: object}
 /** The same of a `GPUCommandEncoder`. */
 export interface Encoder {beginRenderPass: unknown; beginComputePass: unknown; copyBufferToBuffer: unknown}
 export type Triple = readonly [number, number, number];
@@ -265,8 +265,10 @@ export interface Told {
    * at, for want of room (`rooms.leaves`): 1 is as finely as that.
    */
   pictures: {hanging: number; waiting: number; lacking: number; coarser: number};
-  /** Which of `rooms` was too small. Such a frame lacks something. */
-  short: Exclude<keyof Rooms, 'lamps'>[];
+  /** Canonical identity selection over the triangles admitted to visibility. A nonzero fault mask marks the frame incomplete in short; draw does not automatically throw. */
+  canonical: {mode: 'dense' | 'exact-replay' | 'not-drawn'; rankFaults: number; tieFaults: number};
+  /** Which room was too small, or a visibility invariant failed. Such a frame lacks something. */
+  short: (Exclude<keyof Rooms, 'lamps'> | 'canonical visibility')[];
 }
 
 export interface VirtualGeometry {
