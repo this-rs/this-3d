@@ -39,6 +39,10 @@ required-features = ["make"]
 name = "render_transition_pair"
 required-features = ["make"]
 
+[[example]]
+name = "compare_root_poles"
+required-features = ["make"]
+
 [[test]]
 name = "person"
 required-features = ["make"]

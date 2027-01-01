@@ -53,7 +53,7 @@ jobs:
           cmp Cargo.lock corrected-baseline/Cargo.lock
           {
             rustc -Vv
-            sha256sum "$witness"
+            sha256sum "$witness" crates/people/examples/compare_root_poles.rs
             for checkout in legacy-baseline legacy-with-roots corrected-baseline .; do
               git -C "$checkout" rev-parse HEAD HEAD^{tree}
               sha256sum "$checkout/Cargo.lock"
@@ -82,7 +82,8 @@ jobs:
               cmp "$results/old/$name-$form.glb" "$results/new/$name-$form.glb"
             done
           done
-          python3 experiments/people-root-legacy/compare-poles.py "$results/legacy" "$results/new"
+          cargo test --locked --release -p this-3d-people --example compare_root_poles
+          cargo run --locked --release -p this-3d-people --example compare_root_poles -- "$results/legacy" "$results/new"
           sha256sum "$results"/{legacy,legacy-roots,old,new}/*.glb > "$results/GLB-SHA256SUMS"
       - name: Native root masks, adverse sidecar and empty root export
         run: |
