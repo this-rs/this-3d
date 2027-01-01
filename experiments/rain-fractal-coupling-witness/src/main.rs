@@ -356,7 +356,24 @@ fn fixture() -> Vec<Region> {
     })
     .collect()
 }
+// The executable receipt must also exercise the unsupported material, not
+// only its test target. Do not construct a fictitious fibre measurement.
+fn verify_unknown_material_refusal() -> R<()> {
+    let material = Material::UnknownIndividualFibre;
+    let eligible = REGIMES.map(|mode| supported(material, mode));
+    if permeability(material).is_some()
+        || eligible.iter().any(|&v| v)
+        || prove_finite(&eligible)?["why"][0]["verdict"] != "ruled_out"
+        || exact_one(&eligible, vec![1, 1])
+            .choose(0, Limits::default().each)
+            .is_ok()
+    {
+        return Err("unsupported individual fibre admitted".into());
+    }
+    Ok(())
+}
 fn demonstrate() -> R<Value> {
+    verify_unknown_material_refusal()?;
     let regions = fixture();
     let deposits = exact_deposits(&regions, 1)?;
     let total_pl = regions
@@ -420,12 +437,6 @@ mod tests {
         let mut r = fixture();
         r[0].packets[0].contact_admitted = false;
         assert!(exact_deposits(&r, 1).is_err());
-        let v = REGIMES.map(|mode| supported(Material::UnknownIndividualFibre, mode));
-        assert_eq!(prove_finite(&v).unwrap()["why"][0]["verdict"], "ruled_out");
-        assert!(
-            exact_one(&v, vec![1, 1])
-                .choose(0, Limits::default().each)
-                .is_err()
-        );
+        verify_unknown_material_refusal().unwrap();
     }
 }
