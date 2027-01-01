@@ -26,6 +26,17 @@ pub struct Uptake {
     pub wet_depth: f64,
 }
 
+/// Snapshot of one committed step. All volumes in m³, duration in s.
+/// The uptake also gives the wet depth in m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transfer {
+    pub before: Inventory,
+    pub after: Inventory,
+    pub duration: f64,
+    pub capacity: f64,
+    pub uptake: Uptake,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UptakeError {
     Material,
@@ -66,6 +77,26 @@ impl Patch {
 
     pub fn capacity(self) -> f64 {
         self.capacity
+    }
+
+    /// Advance once and report the transition to a caller-owned observer.
+    /// No callback runs on rejection. A failed observer cannot undo a transfer.
+    pub fn advance_observed<T>(
+        self,
+        inventory: &mut Inventory,
+        dt: f64,
+        observe: impl FnOnce(Transfer) -> T,
+    ) -> Result<(Uptake, T), UptakeError> {
+        let before = *inventory;
+        let uptake = self.advance(inventory, dt)?;
+        let result = observe(Transfer {
+            before,
+            after: *inventory,
+            duration: dt,
+            capacity: self.capacity(),
+            uptake,
+        });
+        Ok((uptake, result))
     }
 
     /// Take one backward-Euler step of x dx/dt = D, with x the wet depth.

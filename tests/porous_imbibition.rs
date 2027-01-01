@@ -126,3 +126,33 @@ fn does_not_absorb_if_reservoir_cannot_represent_the_debit() {
     assert_eq!(step.transferred, 0.);
     assert_eq!(enormous, before);
 }
+
+#[test]
+fn observer_only_sees_committed_transfers_and_cannot_change_advancement() {
+    let patch = patch(K, VISCOSITY);
+    let initial = Inventory::new(0.005, 0.).unwrap();
+    let mut observed = initial;
+    assert_eq!(
+        patch.advance_observed::<()>(&mut observed, -1., |_| panic!("unexpected callback")),
+        Err(UptakeError::TimeStep)
+    );
+    assert_eq!(observed, initial);
+    let mut direct = initial;
+    for dt in [0.125, 0.125, 0.25] {
+        let before = observed;
+        let uptake = patch.advance(&mut direct, dt).unwrap();
+        let (actual, observer_result) = patch
+            .advance_observed(&mut observed, dt, |step| {
+                assert_eq!(step.before, before);
+                assert_eq!(step.after, direct);
+                assert_eq!(step.duration, dt);
+                assert_eq!(step.capacity, patch.capacity());
+                assert_eq!(step.uptake, uptake);
+                Err::<(), _>("unavailable sink")
+            })
+            .unwrap();
+        assert_eq!(actual, uptake);
+        assert_eq!(observed, direct);
+        assert_eq!(observer_result, Err("unavailable sink"));
+    }
+}

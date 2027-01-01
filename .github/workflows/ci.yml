@@ -39,6 +39,13 @@ jobs:
           node scripts/check-engine-backlog-qualification.mjs
           node --test scripts/check-engine-backlog-qualification.test.mjs
       - run: cargo test --locked
+      - name: Committed porous transfers and the optional This monitor bridge
+        run: |
+          cargo fmt -p this-3d-monitor -- --check
+          cargo test --locked -p this-3d-monitor --all-targets
+          cargo clippy --locked -p this-3d-monitor --all-targets -- -D warnings
+          cargo run --locked --quiet -p this-3d-monitor --example porous_capture > "$RUNNER_TEMP/porous.ndjson"
+          cargo run --locked --quiet -p this-3d-monitor --example porous_capture | cmp "$RUNNER_TEMP/porous.ndjson" -
       - run: cargo test --locked --release --test fluid3d_still_basin
       - run: cargo test --locked --example porous_tank --example rectangular_outlet --example porous_slit_tank
       - run: cargo check --locked --target wasm32-unknown-unknown
