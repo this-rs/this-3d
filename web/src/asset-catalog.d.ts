@@ -33,10 +33,12 @@ export type AssetCatalog={
   read(id:string):ArrayBuffer;
 };
 export const POSITION_MORPH_PROFILE: 'three-position-morph';
-export function assetCatalogProfile(catalog:AssetCatalog):typeof POSITION_MORPH_PROFILE|undefined;
-/** Opt in to bounded named static POSITION deltas. Weight animation remains unsupported. */
-export function inspectLocalGlb(input:ArrayBuffer|Uint8Array,limits?:AssetLimits,profile?:typeof POSITION_MORPH_PROFILE):AssetStats;
-export function createAssetCatalog(records:AssetRecord[],limits?:AssetLimits,profile?:typeof POSITION_MORPH_PROFILE):Promise<AssetCatalog>;
+/** Opt-in for bounded static source assemblies: known unused declarations only, at most 512 materials. No extension payloads or required extensions. */
+export const MEASURED_STATIC_PROFILE: 'measured-static-native';
+export function assetCatalogProfile(catalog:AssetCatalog):typeof POSITION_MORPH_PROFILE|typeof MEASURED_STATIC_PROFILE|undefined;
+/** Default core GLB, bounded named POSITION deltas, or the explicit measured static source profile. */
+export function inspectLocalGlb(input:ArrayBuffer|Uint8Array,limits?:AssetLimits,profile?:typeof POSITION_MORPH_PROFILE|typeof MEASURED_STATIC_PROFILE):AssetStats;
+export function createAssetCatalog(records:AssetRecord[],limits?:AssetLimits,profile?:typeof POSITION_MORPH_PROFILE|typeof MEASURED_STATIC_PROFILE):Promise<AssetCatalog>;
 /** What an author says of an asset that is placed in a world: which, where, and how it goes. Its solid is the one that was approved with it. */
 export type AssetPlace={id:string;asset:string;position?:Vec3Array;rotation?:QuaternionArray;material?:string};
 export type PlacedMatter={density?:number;friction?:number;restitution?:number;collisionGroups?:CollisionGroups};
