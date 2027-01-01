@@ -13,7 +13,9 @@ use crate::shapes::{Mesh, STRIDE, cube};
 use glam::Vec3;
 use std::collections::BTreeSet;
 
+mod face_detail;
 pub mod flight;
+pub(crate) use face_detail::FaceDetailReceipt;
 
 // A local coordinate chart: within 64 m even a translated f32 vertex has much less than 1 mm error.
 const BOUND: i32 = 64_000;
@@ -230,7 +232,12 @@ fn box_mesh(lo: Vec3, hi: Vec3) -> Mesh {
 
 /// The original mason supplies the visible surface and mortar. The structural core has the
 /// same outline and reaches the mortar depth, not the crest, so it cannot hide the relief.
-fn masonry(b: BoxMm, face: Face, seed: u64) -> Result<Mesh, String> {
+fn masonry(
+    b: BoxMm,
+    face: Face,
+    seed: u64,
+    detail_cap: Option<usize>,
+) -> Result<(Mesh, FaceDetailReceipt), String> {
     let (lo, hi) = b.metres();
     let (a, u, n) = (face.axis(), face.along(), face.normal());
     let w = hi[u] - lo[u];
@@ -271,6 +278,9 @@ fn masonry(b: BoxMm, face: Face, seed: u64) -> Result<Mesh, String> {
     if m.indices.is_empty() || mason.loose != 0 {
         return Err("masonry could not cover its sheet".into());
     }
+    let detail = detail_cap.map_or(Ok(FaceDetailReceipt::default()), |cap| {
+        face_detail::refine(&mut m, n, seed as u32 ^ (seed >> 32) as u32, cap)
+    })?;
     // Position actual crest exactly at the occupied-envelope face, not the nominal sheet.
     let (small, big) = bounds(&m);
     let (crest, valley) = if face.sign() > 0.0 {
@@ -296,11 +306,32 @@ fn masonry(b: BoxMm, face: Face, seed: u64) -> Result<Mesh, String> {
     let base = m.count();
     m.vertices.extend(b.vertices);
     m.indices.extend(b.indices.into_iter().map(|i| base + i));
-    Ok(m)
+    Ok((m, detail))
 }
 
 impl Interior {
     pub fn compile(&self) -> Result<Compiled, String> {
+        self.compile_impl(None).map(|(compiled, _)| compiled)
+    }
+
+    /// Opt-in authored geometric relief while retaining exact measured room
+    /// envelopes and refusing to overrun the caller's extra triangle budget.
+    #[cfg(test)]
+    pub(crate) fn compile_with_masonry_face_detail(
+        &self,
+        cap: usize,
+    ) -> Result<(Compiled, FaceDetailReceipt), String> {
+        if cap > 16_384 {
+            return Err("interior masonry detail cap exceeds 16384 extra triangles".into());
+        }
+        self.compile_impl(Some(cap))
+    }
+
+    fn compile_impl(
+        &self,
+        detail_cap: Option<usize>,
+    ) -> Result<(Compiled, FaceDetailReceipt), String> {
+        let mut detail = FaceDetailReceipt::default();
         let mut d = Dressing::default();
         let mut ids = Vec::new();
         let mut envelopes: Vec<(String, BoxMm)> = Vec::new();
@@ -323,7 +354,10 @@ impl Interior {
                         if matter.surface != Some(Surface::CutStone) || matter.stone >= 4 {
                             return Err("masonry needs a known cut stone".into());
                         }
-                        (masonry(*b, face, seed)?, matter)
+                        let remaining = detail_cap.map(|cap| cap - detail.added_triangles);
+                        let (mesh, receipt) = masonry(*b, face, seed, remaining)?;
+                        detail.append(receipt);
+                        (mesh, matter)
                     }
                 };
                 if matter.kind != Kind::Solid {
@@ -366,11 +400,14 @@ impl Interior {
         // For this first one-storey local chart, the floor used by the eye is the smallest exposed
         // top of a named piece only when a caller explicitly supplies a floor; do not infer it
         // from arbitrary furniture heights. All current stands are visible at every height.
-        Ok(Compiled {
-            dressing: d,
-            ids,
-            envelopes,
-        })
+        Ok((
+            Compiled {
+                dressing: d,
+                ids,
+                envelopes,
+            },
+            detail,
+        ))
     }
 }
 
@@ -521,6 +558,94 @@ mod tests {
             relief_triangles,
             probes
         );
+    }
+
+    #[test]
+    fn masonry_face_detail_owns_real_geometry_and_keeps_measured_apertures() {
+        let room = fixture();
+        let base = room.compile().unwrap();
+        let (detail, receipt) = room.compile_with_masonry_face_detail(16_384).unwrap();
+        assert_eq!(base.ids, detail.ids);
+        assert_eq!(base.envelopes, detail.envelopes);
+        assert!(receipt.cells > 0 && receipt.added_triangles > 0);
+        assert_eq!(receipt.cells * 18, receipt.added_triangles);
+        assert_eq!(
+            detail.dressing.triangles() - base.dressing.triangles(),
+            receipt.added_triangles
+        );
+        let mut north = Vec::new();
+        for (i, s) in detail.dressing.stands.iter().enumerate() {
+            let b = &base.dressing.parts[base.dressing.stands[i].part].mesh;
+            let m = &detail.dressing.parts[s.part].mesh;
+            if detail.ids[i] != "north" {
+                assert_eq!(b, m);
+                continue;
+            }
+            let (lo, hi) = bounds(m);
+            let (old_lo, old_hi) = bounds(b);
+            assert_eq!((lo, hi), (old_lo, old_hi));
+            assert_eq!(s.spots[0].p, base.dressing.stands[i].spots[0].p);
+            // The final 24 source vertices/12 triangles are the measured
+            // structural core. All earlier masonry vertices retain position.
+            for k in 0..b.count() - 24 {
+                assert_eq!(b.place(k), m.place(k));
+            }
+            for k in 0..24 {
+                assert_eq!(b.place(b.count() - 24 + k), m.place(m.count() - 24 + k));
+            }
+            north.extend(
+                m.indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| t.map(|v| m.place(v) + s.spots[0].p)),
+            );
+        }
+        let mut x: Vec<f32> = (0..80).map(|i| (i as f32 + 0.5) * 0.05).collect();
+        let mut y: Vec<f32> = (0..52).map(|i| (i as f32 + 0.5) * 0.05).collect();
+        x.extend([1.2495, 1.2505, 2.1495, 2.1505]);
+        y.extend([0.0005, 2.0395, 2.0405]);
+        for x in x {
+            for &y in &y {
+                assert_eq!(
+                    north.iter().any(|t| intersects_z([x, y], *t)),
+                    !(x > 1.25 && x < 2.15 && y < 2.04)
+                );
+            }
+        }
+        // Real GLB and native cluster cooker. This verifies accepted source
+        // geometry and exact level-zero triangle count; the independent
+        // decoded CLUS edge/ray witness remains required for promotion.
+        let glb = detail.glb(64).unwrap();
+        let surface = this_3d_clusters::glb::read(&glb).unwrap();
+        assert_eq!(surface.triangles.len(), detail.dressing.triangles());
+        let step = 2f32.powi(-14);
+        let packed = this_3d_clusters::cook(
+            &surface.source(),
+            this_3d_clusters::Options {
+                step,
+                threads: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(f32::from_bits(packed.words[8]) <= step);
+        assert!(f32::from_bits(packed.words[9]) <= step * 2.);
+        let at = packed.words[4] as usize;
+        let count = packed.words[5] as usize;
+        let finest = (0..count)
+            .filter_map(|i| {
+                let p = at + 20 * i;
+                (((packed.words[p + 14] >> 16) & 31) == 0)
+                    .then_some((packed.words[p + 12] & 127) as usize + 1)
+            })
+            .sum::<usize>();
+        assert_eq!(finest, surface.triangles.len());
+        assert!(
+            room.compile_with_masonry_face_detail(receipt.added_triangles - 1)
+                .is_err()
+        );
+        assert!(room.compile_with_masonry_face_detail(16_385).is_err());
     }
 
     fn parts(file: &[u8]) -> (Value, &[u8]) {
