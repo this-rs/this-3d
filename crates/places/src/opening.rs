@@ -5,7 +5,6 @@
 
 use crate::{
     dress::{Dressing, Kind, Matter, Part, Seen, Spot, Stand, Surface},
-    glb::{self, View},
     interior::{BoxMm, Compiled},
     parcel_plan::{ApertureKind, ParcelInteriorPlan},
     shapes::{MaterialChart, Mesh},
@@ -571,17 +570,26 @@ impl Assembly {
         angles: [f64; 2],
         side: usize,
     ) -> Result<Vec<u8>, String> {
+        self.snapshot_compiled(shell, angles)?.glb(side)
+    }
+
+    /// The very same moving and stationary parts used for GLB export.
+    /// The envelopes still describe the shell alone, never moving colliders.
+    pub fn snapshot_compiled(
+        &self,
+        shell: &Compiled,
+        angles: [f64; 2],
+    ) -> Result<Compiled, String> {
         let (mut d, ids) = self.snapshot(angles)?;
-        let mut all = shell.dressing.clone();
-        let base = all.parts.len();
+        let mut out = shell.clone();
+        let base = out.dressing.parts.len();
         for s in &mut d.stands {
             s.part += base;
         }
-        all.parts.extend(d.parts);
-        all.stands.extend(d.stands);
-        let mut labels = shell.ids.clone();
-        labels.extend(ids);
-        glb::write_labeled(&all, View::Inside, side, &labels)
+        out.dressing.parts.extend(d.parts);
+        out.dressing.stands.extend(d.stands);
+        out.ids.extend(ids);
+        Ok(out)
     }
 }
 

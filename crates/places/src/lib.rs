@@ -10,6 +10,7 @@
 pub mod age;
 pub mod bond;
 pub mod book;
+pub mod bouture;
 pub mod cave;
 pub mod chair;
 pub mod design_choice;

@@ -258,7 +258,7 @@ pub fn write_spot_labeled(
     validate_labeled_materials(d, side)?;
     Ok(write_impl(d, view, side, side, false, None, Some(labels)))
 }
-fn validate_labeled_materials(d: &Dressing, side: usize) -> Result<(), String> {
+pub(crate) fn validate_labeled_materials(d: &Dressing, side: usize) -> Result<(), String> {
     for (i, p) in d.parts.iter().enumerate() {
         if p.matter.surface == Some(Surface::Wood) && p.mesh.material_chart.is_some() {
             wood::authored_sheets(&p.mesh, p.matter.metres, side)
@@ -519,9 +519,9 @@ fn write_impl(
                 // Local part-slot variation, with no extra images. All stands of
                 // one part share its grain. Labels only name output nodes; adding
                 // or changing a label must not change exported material/mesh data.
-                // A reordered Dressing can change a slot; this is not a persistent ID.
+                // Compositions retain the source part slot for each grain.
                 if matches!(face, FinishFace::Wood(_)) {
-                    let seed = (s.part as u32)
+                    let seed = (d.material_slot(s.part) as u32)
                         .wrapping_mul(16_777_619)
                         .wrapping_add(2_166_136_261);
                     let shift = [

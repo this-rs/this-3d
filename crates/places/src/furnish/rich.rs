@@ -626,6 +626,19 @@ pub fn generate(
     budget: Budget,
     side: usize,
 ) -> Result<RichRoom, String> {
+    generate_with_entrance(raw, brief, style, seed, budget, side).map(|(room, _)| room)
+}
+
+/// Retain the admitted source door and its measurement alongside the room.
+/// Consumers can reuse a pose with all hardware without a second solve.
+pub fn generate_with_entrance(
+    raw: &Value,
+    brief: RichBrief,
+    style: FinishStyle,
+    seed: u64,
+    budget: Budget,
+    side: usize,
+) -> Result<(RichRoom, opening::AdmittedDoor), String> {
     let plan = ParcelInteriorPlan::read(raw)?;
     if brief.layout.program == Program::Cafe {
         Program::from_frontage(&plan, &raw["source"])?;
@@ -961,13 +974,16 @@ pub fn generate(
         json!({"entry":["circulation"],"circulation":["sit","work/dine","retrieve"],"illuminate":["work/dine","circulation"]})
     };
     let receipt = json!({"edition":"source-room-rich-programme/1","source_parcel":plan.id(),"level":level.key,"style":format!("{style:?}"),"layout":layout.receipt(),"choice":{"engine":"this-inert-generator::cdcl_open","axes":["left","right","lane","aisle","rows","first","storage_count","storage_scale","storage_x","light_z","light_spacing","light_ring_height","light_scale","table_leg_radius","table_top_thickness","table_rail_radius"],"values":design.values,"clauses":design.clauses,"variables":design.variables},"function_graph":function_graph,"ceiling_support":ceiling_support,"functions":uses,"native_parts":measured,"entrance":{"id":door.brief().aperture_id(),"parts":door_evidence.parts,"triangles":door_evidence.triangles,"open_width":door_evidence.open_clear_width_m,"reserved_entry":door_evidence.entry_reserve_m},"scope":"Actual native source geometry with geometric static access/clearance and envelope evidence; no dynamic collision/hinge/strength/optical compliance certification."});
-    Ok(RichRoom {
-        compiled,
-        layout,
-        design,
-        receipt,
-        open_glb,
-    })
+    Ok((
+        RichRoom {
+            compiled,
+            layout,
+            design,
+            receipt,
+            open_glb,
+        },
+        door,
+    ))
 }
 
 // Test-only original authoring composition, append to furnish/rich.rs at exact #476.
