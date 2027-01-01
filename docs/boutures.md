@@ -48,3 +48,34 @@ cargo test --locked -p this-3d-generation --features terrain,native-cook
 cargo test --release --locked -p this-3d-places --test bouture -- --nocapture
 cargo run --release --locked -p this-3d-places --example bouture_capture -- quai.glb
 ```
+
+## Un même personnage dans plusieurs tenues
+
+La feuille de `this_3d_people::wardrobe` garde la fiche et ses couleurs. Les trois ports sélectionnent les coupes dans les catalogues natifs. Le choix de la fiche sert de préférence. Une exigence obligatoire se pose avec `require`. Chaque chemin de la composition peut recevoir une contrainte distincte.
+
+```rust
+use std::sync::Arc;
+use this_3d_generation::choice::bouture::Bouture;
+use this_3d_people::wardrobe::{self, TOP, SHOES};
+
+let original = wardrobe::leaf(Arc::new(design))?;
+let mut pair = Bouture::compose(&[("jour", &original), ("soir", &original)])?;
+pair.require(&[("jour", TOP), ("soir", TOP)], |v| v[0] != v[1])?;
+pair.require(&[("jour", SHOES), ("soir", SHOES)], |v| v[0] == v[1])?;
+let solution = pair.solve(seed, budget)?;
+let evening = wardrobe::admit(&solution, "soir")?;
+let clothes = wardrobe::textiles(&evening)?;
+```
+
+Le fragment suppose une fiche `design` avec corps, une graine `seed` et un budget fournis par l’appelant. Le test `composed_outfits_preserve_the_entire_sheet_and_measure_the_actual_fitted_cuts` donne un exemple complet. Chaque projection est vérifiée contre son modèle avant construction. L’admission contrôle la présence des pièces, leurs tissages et leurs cartes. Les chaussures n’ont pas d’état textile. L’export des vêtements réemploie le déplacement au sol du GLB sur une copie de la géométrie. Un rang UV discordant ou un état manquant interrompt la collecte. Les tenues ajustées restent qualifiées uniquement pour le rejeu statique. Dans le témoin de rotation du bras à 90 degrés, le nombre d’intersections passe de 292 à 314 après réajustement.
+
+Le producteur `person::make_with_root_anchors_and_support` donne les guides et leur atlas en une seule réalisation. Le choix d’admission des racines est explicite. Une racine masquée par une coupe du corps conserve sa provenance. Son support physique reste à qualifier. Les rangs de la surface filtrée et ceux du GLB historique se lisent séparément.
+
+## Contrôle de compatibilité des racines
+
+Le consommateur externe de #502 construit les structures publiques par leurs champs historiques. La CI le compile dans quatre répertoires Cargo distincts et compare ses six fichiers, avec et sans guides longs, en Portrait, Lead et Scene.
+
+- `56bf92d8` et `bb7fbc4f` contrôlent l’ancien export avant et après intégration des racines sur main.
+- `fb43e940` et le candidat contrôlent le même contrat avec les coins des yeux corrigés.
+
+Les deux paires doivent conserver leurs verrous Cargo et leurs fichiers GLB octet pour octet. Entre les deux topologies, `experiments/people-root-legacy/compare-poles.py` relit les triangles des deux portraits. Il vérifie le retrait des 144 triangles d’aire nulle de ce témoin et l’identité de toutes les faces de surface positive des cinq primitives contrôlées, orientation et multiplicité incluses.
