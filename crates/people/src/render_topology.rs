@@ -37,7 +37,9 @@ pub struct Transition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnchorTransport {
-    Unchanged { render_rank: u32 },
+    Unchanged {
+        render_rank: u32,
+    },
     /// A source root remains valid in the original Person, not automatically
     /// on the new render surface. Needs a real barycentric/material/collision
     /// qualification (including all morphs).
@@ -68,7 +70,6 @@ pub struct RenderTopology {
     pub transitions: Vec<Transition>,
 }
 
-
 const REFERENCE: [[f32; 3]; 3] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
 
 /// A reference-domain child, not an accepted attachment. A split can have
@@ -92,29 +93,46 @@ fn child_barycentric(corners: [[f32; 3]; 3], point: [f32; 3]) -> Option<[f32; 3]
     }
     let b = (vv * u.dot(p) - uv * v.dot(p)) / det;
     let c = (uu * v.dot(p) - uv * u.dot(p)) / det;
-    let w = [1.0-b-c,b,c];
-    w.iter().all(|x| *x >= -1e-6 && *x <= 1.0+1e-6).then_some(w)
+    let w = [1.0 - b - c, b, c];
+    w.iter()
+        .all(|x| *x >= -1e-6 && *x <= 1.0 + 1e-6)
+        .then_some(w)
 }
 
 impl RenderSkin {
     /// Resolve a source-domain barycentric point to reference children, never
     /// silently moving a guide to a new physical triangle. Split candidates
     /// carry NeedsRequalification even on a proven static common edge.
-    pub fn reference_children(&self, rank: u32, point: [f32; 3]) -> Result<Vec<ReferenceChild>, Refusal> {
+    pub fn reference_children(
+        &self,
+        rank: u32,
+        point: [f32; 3],
+    ) -> Result<Vec<ReferenceChild>, Refusal> {
         if point.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > 1.0)
             || (point.iter().sum::<f32>() - 1.0).abs() > 1e-6
         {
             return Err(Refusal::Shape);
         }
-        let transport = *self.anchor_transport.get(rank as usize).ok_or(Refusal::Shape)?;
+        let transport = *self
+            .anchor_transport
+            .get(rank as usize)
+            .ok_or(Refusal::Shape)?;
         if transport == AnchorTransport::Hidden {
             return Err(Refusal::MissingVisibleSupport);
         }
-        let out: Vec<_> = self.parent_ranks.iter().zip(&self.parent_barycentrics).enumerate()
+        let out: Vec<_> = self
+            .parent_ranks
+            .iter()
+            .zip(&self.parent_barycentrics)
+            .enumerate()
             .filter(|(_, (r, _))| **r == rank)
-            .filter_map(|(i, (_, c))| child_barycentric(*c, point).map(|w| ReferenceChild {
-                render_rank: i as u32, barycentric: w, transport,
-            }))
+            .filter_map(|(i, (_, c))| {
+                child_barycentric(*c, point).map(|w| ReferenceChild {
+                    render_rank: i as u32,
+                    barycentric: w,
+                    transport,
+                })
+            })
             .collect();
         if out.is_empty() {
             Err(Refusal::MissingVisibleSupport)
@@ -264,7 +282,9 @@ fn valid(m: &Mesh, source: &[u32], became: &[Vec<Vec3>]) -> bool {
         && m.normals.iter().all(|v| v.is_finite())
         && m.uv.iter().all(|v| v.is_finite())
         && m.follows.iter().flatten().all(|v| v.is_finite())
-        && became.iter().all(|v| v.len() == n && v.iter().all(|v| v.is_finite()))
+        && became
+            .iter()
+            .all(|v| v.len() == n && v.iter().all(|v| v.is_finite()))
         && m.shapes.iter().all(|s| {
             s.at.len() == s.places.len()
                 && s.at.len() == s.normals.len()
@@ -274,14 +294,7 @@ fn valid(m: &Mesh, source: &[u32], became: &[Vec<Vec3>]) -> bool {
         })
 }
 
-fn same_sample(
-    a: &Mesh,
-    i: u32,
-    aa: &[Vec<Vec3>],
-    b: &Mesh,
-    j: u32,
-    bb: &[Vec<Vec3>],
-) -> bool {
+fn same_sample(a: &Mesh, i: u32, aa: &[Vec<Vec3>], b: &Mesh, j: u32, bb: &[Vec<Vec3>]) -> bool {
     let (u, v) = (i as usize, j as usize);
     // Shared source sample must agree exactly before adding a render edge.
     // In particular a head/body trim or different residual field cannot be
@@ -306,9 +319,7 @@ fn split(triangle: Triangle, ends: [u32; 2], middle: u32) -> Option<[Triangle; 2
 }
 
 fn normal(m: &Mesh, t: Triangle, morph: Option<usize>) -> Vec3 {
-    let p = t.map(|i| {
-        m.places[i as usize] + morph.map_or(Vec3::ZERO, |k| delta(m, k, i).0)
-    });
+    let p = t.map(|i| m.places[i as usize] + morph.map_or(Vec3::ZERO, |k| delta(m, k, i).0));
     (p[1] - p[0]).cross(p[2] - p[0])
 }
 
@@ -359,8 +370,7 @@ impl RenderTopology {
             anchor_transport: Vec::new(),
         });
         let mut became = p.became.clone();
-        let mut splits: [SplitMap; 2] =
-            std::array::from_fn(|_| BTreeMap::new());
+        let mut splits: [SplitMap; 2] = std::array::from_fn(|_| BTreeMap::new());
         for t in &transitions {
             let c = t.coarse;
             let f = 1 - c;
@@ -406,7 +416,10 @@ impl RenderTopology {
             for (k, way) in became.iter_mut().enumerate() {
                 way[c].push(body[f][k][shared]);
             }
-            splits[c].entry(coarse.rank).or_default().push(([coarse.a, coarse.b], new));
+            splits[c]
+                .entry(coarse.rank)
+                .or_default()
+                .push(([coarse.a, coarse.b], new));
         }
         for k in 0..2 {
             let skin = &mut skins[k];
@@ -428,9 +441,11 @@ impl RenderTopology {
                         return Err(Refusal::MissingVisibleSupport);
                     }
                     for (edge, middle) in change {
-                        let [a, b] = [*from.get(&edge[0]).ok_or(Refusal::Shape)?,
-                            *from.get(&edge[1]).ok_or(Refusal::Shape)?];
-                        from.insert(*middle, std::array::from_fn(|i| (a[i] + b[i])*0.5));
+                        let [a, b] = [
+                            *from.get(&edge[0]).ok_or(Refusal::Shape)?,
+                            *from.get(&edge[1]).ok_or(Refusal::Shape)?,
+                        ];
+                        from.insert(*middle, std::array::from_fn(|i| (a[i] + b[i]) * 0.5));
                         let found = children
                             .iter()
                             .enumerate()
@@ -449,7 +464,8 @@ impl RenderTopology {
                     AnchorTransport::Hidden
                 } else {
                     AnchorTransport::Unchanged {
-                        render_rank: u32::try_from(indices.len() / 3).map_err(|_| Refusal::Shape)?,
+                        render_rank: u32::try_from(indices.len() / 3)
+                            .map_err(|_| Refusal::Shape)?,
                     }
                 };
                 skin.anchor_transport.push(status);
@@ -494,19 +510,36 @@ impl RenderTopology {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{model::Quad, person::Moved, surface::{finer, rounded}};
+    use crate::{
+        model::Quad,
+        person::Moved,
+        surface::{finer, rounded},
+    };
     use glam::Vec2;
 
     #[test]
     fn actual_selective_surface_has_shared_midpoint_and_distinct_charts() {
         let q = [
-            Quad { at: [0, 1, 4, 3], uv: [0, 1, 2, 3], part: Part::Face },
-            Quad { at: [1, 2, 5, 4], uv: [4, 5, 6, 7], part: Part::Scalp },
+            Quad {
+                at: [0, 1, 4, 3],
+                uv: [0, 1, 2, 3],
+                part: Part::Face,
+            },
+            Quad {
+                at: [1, 2, 5, 4],
+                uv: [4, 5, 6, 7],
+                part: Part::Scalp,
+            },
         ];
         let uv = [
-            Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y,
-            Vec2::new(0.2, 0.1), Vec2::new(0.7, 0.1),
-            Vec2::new(0.7, 0.9), Vec2::new(0.2, 0.9),
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::ONE,
+            Vec2::Y,
+            Vec2::new(0.2, 0.1),
+            Vec2::new(0.7, 0.1),
+            Vec2::new(0.7, 0.9),
+            Vec2::new(0.2, 0.9),
         ];
         let original = rounded(&q, &uv, 6, 0);
         let s = finer(&original, &|part, _| part == Part::Face);
@@ -517,44 +550,65 @@ mod tests {
         let [a, b] = t.ends;
         assert!(middle_row(&s, a, b, t.middle));
         let p = [
-            Vec3::ZERO, Vec3::X, Vec3::new(2., 0., 0.3),
-            Vec3::Y, Vec3::ONE, Vec3::new(2., 1., 0.4),
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::new(2., 0., 0.3),
+            Vec3::Y,
+            Vec3::ONE,
+            Vec3::new(2., 1., 0.4),
         ];
         let v = s.sums.apply(&p);
-        assert!(v[t.middle as usize].distance((v[a as usize]+v[b as usize])*0.5) <= 1e-6);
-        let fine = s.quads.iter().filter(|q| q.part == Part::Face).find_map(|q| {
-            q.at.iter().position(|v| *v == t.middle).map(|i| s.uv[q.uv[i] as usize])
-        }).unwrap();
+        assert!(v[t.middle as usize].distance((v[a as usize] + v[b as usize]) * 0.5) <= 1e-6);
+        let fine = s
+            .quads
+            .iter()
+            .filter(|q| q.part == Part::Face)
+            .find_map(|q| {
+                q.at.iter()
+                    .position(|v| *v == t.middle)
+                    .map(|i| s.uv[q.uv[i] as usize])
+            })
+            .unwrap();
         let coarse = s.quads.iter().find(|q| q.part == Part::Scalp).unwrap();
-        let read_uv = |id| s.uv[coarse.uv[coarse.at.iter().position(|i| *i == id).unwrap()] as usize];
-        assert_ne!(fine, (read_uv(a)+read_uv(b))*0.5);
+        let read_uv =
+            |id| s.uv[coarse.uv[coarse.at.iter().position(|i| *i == id).unwrap()] as usize];
+        assert_ne!(fine, (read_uv(a) + read_uv(b)) * 0.5);
         // Any completely different support row is not a transition even if
         // one could move its geometric point to the midpoint.
-        let not_middle = s.quads.iter().filter(|q| q.part == Part::Scalp)
-            .flat_map(|q| q.at).find(|i| ![a,b,t.middle].contains(i)).unwrap();
-        assert!(!middle_row(&s, a,b,not_middle));
+        let not_middle = s
+            .quads
+            .iter()
+            .filter(|q| q.part == Part::Scalp)
+            .flat_map(|q| q.at)
+            .find(|i| ![a, b, t.middle].contains(i))
+            .unwrap();
+        assert!(!middle_row(&s, a, b, not_middle));
     }
 
     #[test]
     fn split_preserves_diagonal_winding_and_refuses_wrong_edge() {
         let m = Mesh {
-            places: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X*0.5, Vec3::Y*0.5],
-            shapes: vec![Moved { at: vec![3], places: vec![Vec3::Z*0.1], normals: vec![Vec3::ZERO] }],
+            places: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X * 0.5, Vec3::Y * 0.5],
+            shapes: vec![Moved {
+                at: vec![3],
+                places: vec![Vec3::Z * 0.1],
+                normals: vec![Vec3::ZERO],
+            }],
             ..Mesh::default()
         };
-        let original = [0,1,2];
-        let first = split(original, [0,1], 3).unwrap();
-        assert_eq!(first, [[0,3,2],[3,1,2]]);
+        let original = [0, 1, 2];
+        let first = split(original, [0, 1], 3).unwrap();
+        assert_eq!(first, [[0, 3, 2], [3, 1, 2]]);
         assert!(valid_split(&m, original, &first));
-        let second = split(first[0], [0,2], 4).unwrap();
+        let second = split(first[0], [0, 2], 4).unwrap();
         assert!(valid_split(&m, first[0], &second));
-        assert!(split(first[1], [0,2], 4).is_none());
-        assert!(split(original, [0,1], 2).is_none());
-        let signed: f32 = first.iter().map(|t| normal(&m,*t,None).z).sum();
-        assert_eq!(signed,normal(&m,original,None).z);
+        assert!(split(first[1], [0, 2], 4).is_none());
+        assert!(split(original, [0, 1], 2).is_none());
+        let signed: f32 = first.iter().map(|t| normal(&m, *t, None).z).sum();
+        assert_eq!(signed, normal(&m, original, None).z);
         // Refuse a reversed/non-affine deformation that flips a child.
         let mut bad = m.clone();
-        bad.shapes[0].places[0] = Vec3::X*2.0;
+        bad.shapes[0].places[0] = Vec3::X * 2.0;
         assert!(!valid_split(&bad, original, &first));
     }
 
@@ -564,71 +618,109 @@ mod tests {
             places: vec![Vec3::ZERO],
             normals: vec![Vec3::Y],
             uv: vec![Vec2::ZERO],
-            follows: vec![[0.,0.,1.]],
-            shapes: vec![Moved {at: vec![0],places: vec![Vec3::X],normals: vec![Vec3::ZERO]}],
+            follows: vec![[0., 0., 1.]],
+            shapes: vec![Moved {
+                at: vec![0],
+                places: vec![Vec3::X],
+                normals: vec![Vec3::ZERO],
+            }],
             ..Mesh::default()
         };
         let mut b = a.clone();
         b.uv[0] = Vec2::ONE;
         let f = vec![vec![Vec3::ZERO]];
-        assert!(same_sample(&a,0,&f,&b,0,&f));
-        b.shapes[0].places[0] += Vec3::X*0.000_03;
-        assert!(!same_sample(&a,0,&f,&b,0,&f));
+        assert!(same_sample(&a, 0, &f, &b, 0, &f));
+        b.shapes[0].places[0] += Vec3::X * 0.000_03;
+        assert!(!same_sample(&a, 0, &f, &b, 0, &f));
         b = a.clone();
-        assert!(!same_sample(&a,0,&f,&b,0,&[vec![Vec3::X]]));
-        b.follows[0] = [0.1,0.,0.9];
-        assert!(!same_sample(&a,0,&f,&b,0,&f));
+        assert!(!same_sample(&a, 0, &f, &b, 0, &[vec![Vec3::X]]));
+        b.follows[0] = [0.1, 0., 0.9];
+        assert!(!same_sample(&a, 0, &f, &b, 0, &f));
     }
 
     #[test]
     fn reference_split_roundtrip_and_boundary_ambiguity() {
         let middle = [0.5, 0.5, 0.0];
-        let cs = [[REFERENCE[0],middle,REFERENCE[2]],[middle,REFERENCE[1],REFERENCE[2]]];
+        let cs = [
+            [REFERENCE[0], middle, REFERENCE[2]],
+            [middle, REFERENCE[1], REFERENCE[2]],
+        ];
         let skin = RenderSkin {
-            mesh: Mesh::default(), source_vertices: vec![], parent_ranks: vec![0,0],
-            parent_barycentrics: cs.to_vec(), anchor_transport: vec![AnchorTransport::NeedsRequalification,AnchorTransport::Hidden],
+            mesh: Mesh::default(),
+            source_vertices: vec![],
+            parent_ranks: vec![0, 0],
+            parent_barycentrics: cs.to_vec(),
+            anchor_transport: vec![
+                AnchorTransport::NeedsRequalification,
+                AnchorTransport::Hidden,
+            ],
         };
-        let p = [0.6,0.2,0.2];
-        let r = skin.reference_children(0,p).unwrap();
-        assert_eq!(r.len(),1);
-        assert_eq!(r[0].transport,AnchorTransport::NeedsRequalification);
-        let back: Vec3 = cs[r[0].render_rank as usize].iter().zip(r[0].barycentric)
-            .map(|(a,w)| Vec3::from_array(*a)*w).sum();
+        let p = [0.6, 0.2, 0.2];
+        let r = skin.reference_children(0, p).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].transport, AnchorTransport::NeedsRequalification);
+        let back: Vec3 = cs[r[0].render_rank as usize]
+            .iter()
+            .zip(r[0].barycentric)
+            .map(|(a, w)| Vec3::from_array(*a) * w)
+            .sum();
         assert!(back.distance(Vec3::from_array(p)) < 1e-6);
-        assert_eq!(skin.reference_children(0,[0.25,0.25,0.5]).unwrap().len(),2);
-        assert!(skin.reference_children(1,p).is_err());
-        assert!(skin.reference_children(0,[f32::NAN,0.,0.]).is_err());
+        assert_eq!(
+            skin.reference_children(0, [0.25, 0.25, 0.5]).unwrap().len(),
+            2
+        );
+        assert!(skin.reference_children(1, p).is_err());
+        assert!(skin.reference_children(0, [f32::NAN, 0., 0.]).is_err());
     }
 
     #[test]
     fn native_head_source_unchanged_when_render_topology_is_requested() {
-        use crate::{attire::Attire, genes::Genes, person::{Finish,make,make_with_render_topology}};
-        let genes = Genes::drawn(31,-1.,26.,0.4);
+        use crate::{
+            attire::Attire,
+            genes::Genes,
+            person::{Finish, make, make_with_render_topology},
+        };
+        let genes = Genes::drawn(31, -1., 26., 0.4);
         let wears = Attire::drawn(31);
-        let finish = Finish { side: 256, rounds: 0, hair: 0.03, close: false, body: false };
-        let plain = make(&genes,&wears,finish);
-        let (source,render) = make_with_render_topology(&genes,&wears,finish);
+        let finish = Finish {
+            side: 256,
+            rounds: 0,
+            hair: 0.03,
+            close: false,
+            body: false,
+        };
+        let plain = make(&genes, &wears, finish);
+        let (source, render) = make_with_render_topology(&genes, &wears, finish);
         for k in 0..2 {
-            let (a,b) = (&plain.skins[k],&source.skins[k]);
-            assert_eq!(a.0.indices,b.0.indices);
-            assert_eq!(a.0.places,b.0.places);
-            assert_eq!(a.0.normals,b.0.normals);
-            assert_eq!(a.0.uv,b.0.uv);
-            assert_eq!(a.0.follows,b.0.follows);
-            assert_eq!(a.0.shapes.len(),b.0.shapes.len());
-            for (p,q) in a.0.shapes.iter().zip(&b.0.shapes) {
-                assert_eq!(p.at,q.at);
-                assert_eq!(p.places,q.places);
-                assert_eq!(p.normals,q.normals);
+            let (a, b) = (&plain.skins[k], &source.skins[k]);
+            assert_eq!(a.0.indices, b.0.indices);
+            assert_eq!(a.0.places, b.0.places);
+            assert_eq!(a.0.normals, b.0.normals);
+            assert_eq!(a.0.uv, b.0.uv);
+            assert_eq!(a.0.follows, b.0.follows);
+            assert_eq!(a.0.shapes.len(), b.0.shapes.len());
+            for (p, q) in a.0.shapes.iter().zip(&b.0.shapes) {
+                assert_eq!(p.at, q.at);
+                assert_eq!(p.places, q.places);
+                assert_eq!(p.normals, q.normals);
             }
-            assert_eq!(a.2.len(),b.2.len());
-            for (p,q) in a.2.iter().zip(&b.2) {
-                assert_eq!((p.root,p.normal,p.towards,p.length,p.wide,p.colour,p.on,p.kind),
-                    (q.root,q.normal,q.towards,q.length,q.wide,q.colour,q.on,q.kind));
+            assert_eq!(a.2.len(), b.2.len());
+            for (p, q) in a.2.iter().zip(&b.2) {
+                assert_eq!(
+                    (
+                        p.root, p.normal, p.towards, p.length, p.wide, p.colour, p.on, p.kind
+                    ),
+                    (
+                        q.root, q.normal, q.towards, q.length, q.wide, q.colour, q.on, q.kind
+                    )
+                );
             }
-            assert_eq!(plain.locks[k].len(),source.locks[k].len());
-            for (p,q) in plain.locks[k].iter().zip(&source.locks[k]) {
-                assert_eq!((&p.nodes,p.colour,p.wide,p.on),(&q.nodes,q.colour,q.wide,q.on));
+            assert_eq!(plain.locks[k].len(), source.locks[k].len());
+            for (p, q) in plain.locks[k].iter().zip(&source.locks[k]) {
+                assert_eq!(
+                    (&p.nodes, p.colour, p.wide, p.on),
+                    (&q.nodes, q.colour, q.wide, q.on)
+                );
             }
         }
         // Real source integration: failure is not accepted as a success.
@@ -637,16 +729,19 @@ mod tests {
         for k in 0..2 {
             let old = &source.skins[k].0;
             let new = &render.skins[k];
-            assert_eq!(new.mesh.places[..old.places.len()],old.places);
-            assert_eq!(new.mesh.normals[..old.normals.len()],old.normals);
-            assert_eq!(new.mesh.uv[..old.uv.len()],old.uv);
-            assert_eq!(new.mesh.follows[..old.follows.len()],old.follows);
-            assert_eq!(new.anchor_transport.len(),old.indices.len()/3);
-            assert_eq!(new.parent_ranks.len(),new.mesh.indices.len()/3);
-            for (rank,status) in new.anchor_transport.iter().enumerate() {
-                if let AnchorTransport::Unchanged{render_rank}=status {
-                    assert_eq!(&old.indices[3*rank..3*rank+3],
-                        &new.mesh.indices[3*(*render_rank as usize)..3*(*render_rank as usize)+3]);
+            assert_eq!(new.mesh.places[..old.places.len()], old.places);
+            assert_eq!(new.mesh.normals[..old.normals.len()], old.normals);
+            assert_eq!(new.mesh.uv[..old.uv.len()], old.uv);
+            assert_eq!(new.mesh.follows[..old.follows.len()], old.follows);
+            assert_eq!(new.anchor_transport.len(), old.indices.len() / 3);
+            assert_eq!(new.parent_ranks.len(), new.mesh.indices.len() / 3);
+            for (rank, status) in new.anchor_transport.iter().enumerate() {
+                if let AnchorTransport::Unchanged { render_rank } = status {
+                    assert_eq!(
+                        &old.indices[3 * rank..3 * rank + 3],
+                        &new.mesh.indices
+                            [3 * (*render_rank as usize)..3 * (*render_rank as usize) + 3]
+                    );
                 }
             }
         }
