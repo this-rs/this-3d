@@ -716,7 +716,7 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mes
     let names = p.names.clone();
     // (The hair first, while each still knows the triangle it grows on.)
     let lashes = lashes(&p, small);
-    let sets = if small { Sets::new() } else { standing(&p) };
+    let sets = if small { Sets::new() } else { standing(&p, None) };
     let shade = (!sets.is_empty()).then(|| (thickness(&sets), skull(&p)));
     for (k, (mesh, maps, strands)) in p.skins.iter_mut().enumerate() {
         // (Brows that are there hair by hair leave but their shade on the skin.)
@@ -924,7 +924,7 @@ pub(crate) struct Hairs {
     pub low: Vec3,
     pub size: f32,
     pub stands_for: f32,
-    pub root_anchors: Vec<crate::hair_anchor::RootAnchor>,
+    pub root_anchors: Option<Vec<crate::hair_anchor::RootAnchor>>,
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(18_000, 20), (24_000, 5)];
@@ -989,14 +989,14 @@ type Sets = Vec<(
     f32,
     Vec<(Vec3, f32)>,
     Vec<Vec3>,
-    Vec<crate::hair_anchor::RootAnchor>,
+    Option<Vec<crate::hair_anchor::RootAnchor>>,
 )>;
 
 fn skull(p: &Person) -> Vec3 {
     (p.eyes[0].0 + p.eyes[1].0) * 0.5 + Vec3::new(0.0, 0.015, -0.07)
 }
 /// Those that stand off the skin.
-fn standing(p: &Person) -> Sets {
+fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>) -> Sets {
     let long: Vec<_> = p.locks.iter().flatten().collect();
     let short: Vec<_> = p
         .skins
@@ -1045,8 +1045,11 @@ fn standing(p: &Person) -> Sets {
             .iter()
             .map(|i| (long[*i].colour, long[*i].wide))
             .collect();
-        let source: Vec<_> = long.iter().map(|l| l.anchor).collect();
-        let anchors = crate::hair_anchor::selected(&source, &kept).unwrap_or_default();
+        let anchors = roots.map(|roots| {
+            // The owner validates counts before any export transforms.
+            let source: Vec<_> = roots.iter().flatten().copied().collect();
+            kept.iter().map(|&i| source[i]).collect()
+        });
         sets.push((
             points,
             long.len() as f32 / kept.len() as f32,
@@ -1084,7 +1087,7 @@ fn standing(p: &Person) -> Sets {
             short.len() as f32 / kept.len() as f32,
             of,
             at,
-            Vec::new(),
+            None,
         ));
     }
     sets
@@ -1116,8 +1119,8 @@ fn thickness(sets: &Sets) -> Thick {
     thick
 }
 /// Everything that is hair and stands off the skin, one by one.
-pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
-    let sets = standing(p);
+pub(crate) fn hairs(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>) -> Vec<Hairs> {
+    let sets = standing(p, roots);
     if sets.is_empty() {
         return Vec::new();
     }

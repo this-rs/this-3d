@@ -6,7 +6,7 @@ use this_3d_people::{
     attire::Attire,
     genes::Genes,
     hair::Ground,
-    locks::{self, Long, RootRejection},
+    locks::{self, AnchoredLong, Long, RootRejection},
     model::{Model, Part},
     person::{self, Finish},
     surface::normals,
@@ -22,11 +22,11 @@ fn density(m: f32) -> f32 {
 fn fine(m: f32) -> f32 {
     0.4 + 0.6 * smooth(0., 0.7, m)
 }
-fn key(x: &Long) -> (u64, u32, u32) {
+fn key(x: &AnchoredLong) -> (u64, u32, u32) {
     (x.anchor.seed, x.anchor.part, x.anchor.ordinal)
 }
 // Independent literal replay of splitmix draw, not the admission function.
-fn independent_draw(x: &Long) -> f32 {
+fn independent_draw(x: &AnchoredLong) -> f32 {
     let a = &x.anchor;
     let v = a.seed
         ^ (a.part as u64).wrapping_mul(0x9E3779B97F4A7C15)
@@ -37,7 +37,7 @@ fn independent_draw(x: &Long) -> f32 {
     let z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
     ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
 }
-fn should_keep(x: &Long) -> bool {
+fn should_keep(x: &AnchoredLong) -> bool {
     x.anchor.valid()
         && x.wide.is_finite()
         && x.wide > 0.
@@ -45,7 +45,7 @@ fn should_keep(x: &Long) -> bool {
         && independent_draw(x)
             < (density(x.anchor.root_mask) / density(x.anchor.scalp_mask)).min(1.)
 }
-fn compare(raw: &[Long], actual: &[Long], receipt: &locks::AdmissionReceipt) {
+fn compare(raw: &[AnchoredLong], actual: &[AnchoredLong], receipt: &locks::AdmissionReceipt) {
     let expected = raw.iter().filter(|x| should_keep(x)).collect::<Vec<_>>();
     assert_eq!(expected.len(), actual.len());
     assert_eq!(raw.len(), receipt.source_count);
@@ -143,7 +143,15 @@ fn actual_public_neutral_heldout_roots() {
                 neutral: &m.neutral,
                 seen: &seen,
             };
-            let raw = locks::grow(&g, &ground, &kept, part as u64);
+            let raw = locks::grow_anchored(&g, &ground, &kept, part as u64);
+            let legacy = locks::grow(&g, &ground, &kept, part as u64);
+            assert_eq!(legacy.len(), raw.len());
+            for (legacy, anchored) in legacy.iter().zip(&raw) {
+                assert_eq!(legacy.nodes, anchored.nodes);
+                assert_eq!(legacy.colour, anchored.colour);
+                assert_eq!(legacy.wide.to_bits(), anchored.wide.to_bits());
+                assert_eq!(legacy.on, anchored.on);
+            }
             let mut local_legacy = 0;
             let mut local_under = 0;
             for l in &raw {
@@ -273,10 +281,12 @@ fn full_people_opt_in_same_person() {
         close: false,
         body: false,
     };
-    let raw = person::make(&g, &wear, f);
-    let admitted = person::make_with_root_admission(&g, &wear, f);
-    assert!(raw.hair_admission.is_none());
-    let receipt = admitted.hair_admission.as_ref().unwrap();
+    let raw_owner = person::make_with_root_anchors(&g, &wear, f);
+    let admitted_owner = person::make_with_root_admission(&g, &wear, f);
+    assert!(raw_owner.hair_admission().is_none());
+    let raw = raw_owner.person();
+    let admitted = admitted_owner.person();
+    let receipt = admitted_owner.hair_admission().unwrap();
     assert_eq!(raw.genes, admitted.genes);
     assert_eq!(raw.names, admitted.names);
     assert_eq!(raw.joints, admitted.joints);
@@ -300,7 +310,7 @@ fn full_people_opt_in_same_person() {
             assert_eq!(x.kind, y.kind);
             assert_eq!(x.on, y.on)
         }
-        compare(&raw.locks[i], &admitted.locks[i], &receipt[i]);
+        compare(&raw_owner.source_guides(i).unwrap(), &admitted_owner.source_guides(i).unwrap(), &receipt[i]);
         println!(
             "actual low-resolution People seed31 part {i} source guides {} kept {} rejected {} widths adjusted {}; other mesh/map/strands exact",
             raw.locks[i].len(),
@@ -312,7 +322,7 @@ fn full_people_opt_in_same_person() {
     assert!(receipt.iter().map(|r| r.rejected.len()).sum::<usize>() > 0);
     // Real native Lead GLB: inspect exact packed IDs and masks, never infer from pixels.
     let bytes =
-        this_3d_people::glb::write_as(&admitted, &[], this_3d_people::glb::Form::Lead).unwrap();
+        this_3d_people::glb::write_with_root_anchors(&admitted_owner, &[], this_3d_people::glb::Form::Lead).unwrap();
     assert_eq!(&bytes[..4], b"glTF");
     let u32at = |k: usize| u32::from_le_bytes(bytes[k..k + 4].try_into().unwrap()) as usize;
     let json_len = u32at(12);
@@ -343,12 +353,8 @@ fn full_people_opt_in_same_person() {
     let fields = view(root["fields"].as_u64().unwrap() as usize);
     assert_eq!(ids.len(), 32 * count);
     assert_eq!(fields.len(), 32 * count);
-    let expected = admitted
-        .locks
-        .iter()
-        .flatten()
-        .map(|x| (key(x), x))
-        .collect::<BTreeMap<_, _>>();
+    let admitted_guides = [admitted_owner.source_guides(0).unwrap(), admitted_owner.source_guides(1).unwrap()];
+    let expected = admitted_guides.iter().flatten().map(|x| (key(x), x)).collect::<BTreeMap<_, _>>();
     assert_eq!(count, expected.len());
     let mut observed = BTreeSet::new();
     for (id, field) in ids.as_chunks::<32>().0.iter().zip(fields.as_chunks::<32>().0.iter()) {
@@ -378,4 +384,31 @@ fn full_people_opt_in_same_person() {
         bytes.len(),
         count
     );
+}
+
+// External crate: these old source literals must remain constructible without sidecars.
+fn literal_person(p: person::Person) -> person::Person {
+    person::Person {
+        genes: p.genes, names: p.names, skins: p.skins,
+        locks: p.locks.map(|part| part.into_iter().map(|l| Long { nodes: l.nodes, colour: l.colour, wide: l.wide, on: l.on }).collect()),
+        mouth: p.mouth, eyes: p.eyes, joints: p.joints, body: p.body, became: p.became,
+    }
+}
+#[test]
+fn legacy_literal_and_export_path() {
+    let seed = 31;
+    let g = Genes::drawn(seed, -1., 26., 0.3).settled(Model::shipped(), &[]).unwrap();
+    let wear = Attire::drawn(seed);
+    let finish = Finish { side: 128, rounds: 0, hair: 0.1, close: false, body: false };
+    let legacy = literal_person(person::make(&g, &wear, finish));
+    let owned = person::make_with_root_anchors(&g, &wear, finish);
+    use this_3d_people::glb::{self, Form};
+    for form in [Form::Portrait, Form::Lead, Form::Scene] {
+        let a = glb::write_as(&legacy, &[], form).unwrap();
+        let b = glb::write_as(owned.person(), &[], form).unwrap();
+        assert_eq!(a,b);
+        let len = u32::from_le_bytes(a[12..16].try_into().unwrap()) as usize;
+        let json = std::str::from_utf8(&a[20..20+len]).unwrap();
+        assert!(!json.contains("rootAnchors") && !json.contains("longHairAdmission"));
+    }
 }

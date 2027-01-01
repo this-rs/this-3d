@@ -321,16 +321,14 @@ impl File {
             self.reads[i]["normalized"] = json!(true);
         }
         let mut result = json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for});
-        if h.points == 20 {
+        if let Some(anchors) = &h.root_anchors {
             let count = h.colours.len();
             result["rootAnchors"] = if let Some((ints, floats)) =
-                crate::hair_anchor::encode(&h.root_anchors, count)
+                crate::hair_anchor::encode(anchors, count)
             {
                 let ids = self.read(ints, 5125, count * 8, "SCALAR");
                 let fields = self.read(floats, 5126, count * 8, "SCALAR");
-                let eligible = h
-                    .root_anchors
-                    .iter()
+                let eligible = anchors.iter()
                     .filter(|a| a.locally_eligible())
                     .count();
                 json!({"version":2,"status":"source-ground-only","count":count,"locallyEligibleCount":eligible,"localMaskRejectedCount":count-eligible,"ids":ids,"fields":fields,
@@ -486,6 +484,46 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
 
 /// Writes it for this use.
 pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8>, String> {
+    write_inner(p, plays, form, None)
+}
+/// Separate opt-in export; the legacy write path never emits root metadata.
+pub fn write_with_root_anchors(p: &crate::person::PersonWithRootAnchors, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8>, String> {
+    validate_root_sidecar(&p.person().locks, p.root_anchors())?;
+    write_inner(p.person(), plays, form, Some(p))
+}
+fn validate_root_sidecar(
+    guides: &[Vec<Long>; 2],
+    roots: &[Vec<crate::hair_anchor::RootAnchor>; 2],
+) -> Result<(), String> {
+    for (part, (guides, roots)) in guides.iter().zip(roots).enumerate() {
+        if guides.len() != roots.len()
+            || roots.iter().zip(guides).any(|(a, l)| a.part != part as u32 || a.triangle != l.on)
+            || (!guides.is_empty() && crate::hair_anchor::encode(roots, guides.len()).is_none())
+        {
+            return Err("invalid or mismatched root sidecar".into());
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod root_sidecar_tests {
+    use super::*;
+    use crate::hair_anchor::RootAnchor;
+    #[test]
+    fn refuses_wrong_rank_part_count_and_invalid_source() {
+        let l = Long { nodes: [Vec3::ZERO; crate::locks::NODES], colour: Vec3::ONE, wide: 0.0001, on: 9 };
+        let a = RootAnchor { part: 0, triangle: 9, vertices: [1,2,3], seed: 1, ordinal: 7, bary: [1.,0.,0.], normal: [0.,1.,0.], scalp_mask: 0.4, root_mask: 0.3 };
+        let guides = [vec![l], vec![]];
+        assert!(validate_root_sidecar(&guides, &[vec![a],vec![]]).is_ok());
+        assert!(validate_root_sidecar(&guides, &[vec![],vec![]]).is_err());
+        for bad in [
+            RootAnchor { triangle: 8, ..a },
+            RootAnchor { part: 1, ..a },
+            RootAnchor { bary: [1.,1.,1.], ..a },
+        ] { assert!(validate_root_sidecar(&guides, &[vec![bad],vec![]]).is_err()); }
+    }
+}
+fn write_inner(p: &Person, plays: &[(&str, Play)], form: Form, sidecar: Option<&crate::person::PersonWithRootAnchors>) -> Result<Vec<u8>, String> {
     let stage = form != Form::Portrait;
     // (Few points, and each as it is; or many, and none of them alone.)
     let small = form == Form::Scene;
@@ -662,7 +700,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         let mut m = json!({"primitives": hair});
         if form == Form::Lead {
             // (And each hair, for one that draws them.)
-            let sets: Vec<Value> = crate::stage::hairs(p).iter().map(|h| f.hairs(h)).collect();
+            let sets: Vec<Value> = crate::stage::hairs(p, sidecar.map(|s| s.root_anchors())).iter().map(|h| f.hairs(h)).collect();
             m["extras"] = json!({"this": {"meches": sets}});
         }
         meshes.push(m);
@@ -856,7 +894,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     if let Some(v) = living {
         doc["extras"] = json!({"this": {"live": v}});
     }
-    if let Some(receipts) = &p.hair_admission {
+    if let Some(receipts) = sidecar.and_then(|s| s.hair_admission()) {
         doc["extras"]["this"]["longHairAdmission"] = json!({
             "status":"source-ground-only",
             "rootMaskProfile":"continuous-74-88-v1",

@@ -21,8 +21,21 @@ pub struct Long {
     pub colour: Vec3,
     pub wide: f32,
     pub on: u32,
+}
+
+/// Opt-in source-root record, separate from the source-compatible render guide.
+#[derive(Debug, Clone)]
+pub struct AnchoredLong {
+    pub(crate) long: Long,
     pub anchor: RootAnchor,
-    admission_applied: bool,
+    pub(crate) admission_applied: bool,
+}
+impl std::ops::Deref for AnchoredLong {
+    type Target = Long;
+    fn deref(&self) -> &Long { &self.long }
+}
+impl AnchoredLong {
+    pub fn into_long(self) -> Long { self.long }
 }
 
 impl Long {
@@ -270,6 +283,10 @@ fn fall(
 
 /// All the long hair of a head.
 pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
+    grow_anchored(g, ground, kept, salt).into_iter().map(AnchoredLong::into_long).collect()
+}
+/// Same native generation, with source-root metadata kept separately.
+pub fn grow_anchored(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<AnchoredLong> {
     let around = Around::new(ground.places, ground.normals, kept);
     let mut d = Dice(g.seed ^ 0x10C5);
     let style = Style {
@@ -443,7 +460,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         *w = (w.0 + r.place, w.1 + 1.0);
     }
     let salts: Vec<u64> = roots.iter().map(|_| d.bits()).collect();
-    let all: Vec<Option<Long>> = each(roots.len(), |i| {
+    let all: Vec<Option<AnchoredLong>> = each(roots.len(), |i| {
         let r = &roots[i];
         let k = rank[&r.lock];
         if lost[k] {
@@ -535,12 +552,14 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         } else {
             tone * shade * d.within(0.78, 1.24)
         };
-        Some(Long {
-            nodes,
-            colour,
-            // (At the edge of the hair it is down that became hair: finer.)
-            wide: d.within(0.000_11, 0.000_15) * r.fine,
-            on: r.on,
+        Some(AnchoredLong {
+            long: Long {
+                nodes,
+                colour,
+                // (At the edge of the hair it is down that became hair: finer.)
+                wide: d.within(0.000_11, 0.000_15) * r.fine,
+                on: r.on,
+            },
             anchor: r.anchor,
             admission_applied: false,
         })
@@ -586,7 +605,7 @@ fn independent_draw(a: &RootAnchor) -> f32 {
 /// colours, source IDs, ordering and seed. Never invent missing guides where
 /// the local density exceeds the legacy proposal (undercoverage is explicit).
 /// Call only after original finish.hair thinning; no change to draw sequence.
-pub fn admit_long(roots: &mut Vec<Long>) -> AdmissionReceipt {
+pub fn admit_long(roots: &mut Vec<AnchoredLong>) -> AdmissionReceipt {
     let mut report = AdmissionReceipt {
         source_count: roots.len(),
         kept_count: 0,
@@ -611,7 +630,7 @@ pub fn admit_long(roots: &mut Vec<Long>) -> AdmissionReceipt {
         let before = diameter_fraction(a.scalp_mask);
         let after = diameter_fraction(a.root_mask);
         if !r.admission_applied && before.to_bits() != after.to_bits() {
-            r.wide *= after / before;
+            r.long.wide *= after / before;
             report.width_adjusted += 1;
         }
         r.admission_applied = true;

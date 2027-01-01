@@ -129,8 +129,6 @@ pub struct Person {
     pub skins: [(Mesh, Maps, Vec<Strand>); 2],
     /// The long hair of each skin.
     pub locks: [Vec<Long>; 2],
-    /// Explicit source admission receipts; absent for the unchanged legacy generation.
-    pub hair_admission: Option<[locks::AdmissionReceipt; 2]>,
     pub mouth: Mesh,
     pub eyes: [(Vec3, Ball); 2],
     /// Where the joints of its neck are (`neck::NAMES`).
@@ -139,6 +137,34 @@ pub struct Person {
     pub body: Option<crate::attire::Dressed>,
     /// For each way its body can go (`live::Live::ways`), where each point of the two skins of its head goes.
     pub became: Vec<[Vec<Vec3>; 2]>,
+}
+
+/// Opt-in read-only owner of the source-root sidecar. Discarding the sidecar
+/// restores the old standalone Person; no mutable access can detach its ranks.
+#[derive(Clone)]
+pub struct PersonWithRootAnchors {
+    person: Person,
+    sidecar: RootSidecarV2,
+}
+#[derive(Clone)]
+struct RootSidecarV2 {
+    roots: [Vec<crate::hair_anchor::RootAnchor>; 2],
+    admission: Option<[locks::AdmissionReceipt; 2]>,
+}
+impl PersonWithRootAnchors {
+    pub fn person(&self) -> &Person { &self.person }
+    pub fn into_person(self) -> Person { self.person }
+    pub fn root_anchors(&self) -> &[Vec<crate::hair_anchor::RootAnchor>; 2] { &self.sidecar.roots }
+    pub fn hair_admission(&self) -> Option<&[locks::AdmissionReceipt; 2]> { self.sidecar.admission.as_ref() }
+    /// A detached snapshot of one part for inspection; never modifies the owner.
+    pub fn source_guides(&self, part: usize) -> Option<Vec<locks::AnchoredLong>> {
+        let guides = self.person.locks.get(part)?;
+        let roots = self.sidecar.roots.get(part)?;
+        if guides.len() != roots.len() { return None; }
+        Some(guides.iter().zip(roots).map(|(long, anchor)| locks::AnchoredLong {
+            long: long.clone(), anchor: *anchor, admission_applied: self.sidecar.admission.is_some(),
+        }).collect())
+    }
 }
 
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
@@ -294,13 +320,17 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> {
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
 /// Legacy generation remains unchanged by the experimental source admission.
 pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
+    make_impl(g, wears, finish, false).into_person()
+}
+/// Opt-in provenance without changing the legacy guide population.
+pub fn make_with_root_anchors(g: &Genes, wears: &Attire, finish: Finish) -> PersonWithRootAnchors {
     make_impl(g, wears, finish, false)
 }
 /// Opt-in continuous anatomical root admission; source geometry only.
-pub fn make_with_root_admission(g: &Genes, wears: &Attire, finish: Finish) -> Person {
+pub fn make_with_root_admission(g: &Genes, wears: &Attire, finish: Finish) -> PersonWithRootAnchors {
     make_impl(g, wears, finish, true)
 }
-fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
+fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> PersonWithRootAnchors {
     let m = Model::shipped();
     let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
@@ -688,7 +718,7 @@ fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
     let mut dice = Dice(g.seed ^ 0x1A5);
     let points = std::cell::RefCell::new(Vec::new());
     let skin =
-        |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
+        |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<locks::AnchoredLong>) {
             let (mut mesh, who, _) = mesh(&[part]);
             points.borrow_mut().push(who.clone());
             // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
@@ -807,7 +837,7 @@ fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
                 strands.swap(i, j.min(i));
             }
             let mut long = if g.hair.top >= hair::LONG {
-                locks::grow(g, &ground, &is_skin, part as u64)
+                locks::grow_anchored(g, &ground, &is_skin, part as u64)
             } else {
                 Vec::new()
             };
@@ -815,7 +845,7 @@ fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
                 let mut d = Dice(9);
                 long.retain(|_| d.one() < finish.hair);
                 for l in &mut long {
-                    l.wide *= finish.hair.powf(-0.5);
+                    l.long.wide *= finish.hair.powf(-0.5);
                 }
             }
             (
@@ -827,8 +857,10 @@ fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
         skin(Part::Face, finish.side, &mut dice),
         skin(Part::Scalp, finish.side / 2, &mut dice),
     );
-    let (mut skins, mut locks) = ([face, head], [over_face, over_head]);
-    let hair_admission = admit.then(|| locks.each_mut().map(locks::admit_long));
+    let (mut skins, mut anchored) = ([face, head], [over_face, over_head]);
+    let hair_admission = admit.then(|| anchored.each_mut().map(locks::admit_long));
+    let roots = anchored.each_ref().map(|part| part.iter().map(|l| l.anchor).collect());
+    let locks = anchored.map(|part| part.into_iter().map(locks::AnchoredLong::into_long).collect());
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -1277,17 +1309,19 @@ fn make_impl(g: &Genes, wears: &Attire, finish: Finish, admit: bool) -> Person {
             }
         }
     }
-    Person {
+    PersonWithRootAnchors {
+      person: Person {
         genes: g.clone(),
         names: m.expressions.iter().map(|e| e.0.clone()).collect(),
         skins,
         locks,
-        hair_admission,
         mouth: inner,
         eyes: [(centres[0], left), (centres[1], right)],
         joints,
         body: dressed,
         became,
+      },
+      sidecar: RootSidecarV2 { roots, admission: hair_admission },
     }
 }
 
