@@ -64,6 +64,13 @@ jobs:
           cargo test --locked --release -p this-3d-people --lib root_sidecar_tests
           cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
           cargo fmt -p this-3d-people -- --check
+      - name: Native animated provenance-only Lead pair
+        run: |
+          set -euxo pipefail
+          results="$RUNNER_TEMP/root-legacy"
+          cargo test --locked --release -p this-3d-people --test root_provenance_animation -- --nocapture --test-threads=1 |& tee "$results/provenance-animation.txt"
+          grep -E '^test result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$results/provenance-animation.txt"
+          grep -F 'native public source-ground sidecar unchanged across animation and conforming pair; not physical attachment' "$results/provenance-animation.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -71,4 +78,5 @@ jobs:
           path: |
             ${{ runner.temp }}/root-legacy/source.txt
             ${{ runner.temp }}/root-legacy/GLB-SHA256SUMS
+            ${{ runner.temp }}/root-legacy/provenance-animation.txt
           if-no-files-found: error
