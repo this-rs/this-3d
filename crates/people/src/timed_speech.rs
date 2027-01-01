@@ -145,9 +145,9 @@ impl SampledPlay {
             return Err(Error::Result);
         }
         let compact = stage::parts(&play.weights, names)
-            .chunks_exact(8)
-            .map(|p| p.try_into().expect("native compact group count"))
-            .collect();
+            .as_chunks::<8>()
+            .0
+            .to_vec();
         Ok(Self {
             clip,
             play,
