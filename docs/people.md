@@ -55,6 +55,29 @@ touch touches:
 - on *t*, *d*, *n*, *l*, the tip of the tongue reaches the ridge behind the teeth, however open the jaw (`its_tip_touches_the_ridge_and_never_goes_through`);
 - on everything but the *th* of English, it stays behind the teeth (`whatever_it_says_a_tongue_stays_behind_the_teeth`).
 
+### Driving synthesis and playback from one sample cursor
+
+The `make` feature exposes `timed_speech`. A producer supplies a full partition of the clip into `SampledSound` intervals, each
+covering `[first, end)` in PCM frames. Include the rests. Keep the original phoneme labels separately because several phones
+share a mouth shape. An existing recording can go directly to `SampledPlay::new`.
+
+1. For a new clip, call `Articulation::new(rate, samples, &phones, &feelings, seed)`. It runs `speech::say` once with the
+   shipped model and the selected feelings. The model's tongue already follows the jaw.
+2. During synthesis, read `at_sample(s)` for each output frame. The eight dimensionless controls and two distances in metres
+   are interpolated from the native 30 Hz keys. The signed central gap and horizontal width use the inner lips on
+   `Model::shipped()` before skinning. Negative gaps expose overlap. A centre measurement alone cannot establish an airtight seal.
+3. Verify the resulting PCM and annotation bytes on the producer side. Pass their digests, frame count and rate in
+   `ClipClock` to `bind`. The bridge checks matching dimensions and rejects empty identifiers. Authentication of the pair
+   and accuracy of phonetic labels remain producer responsibilities.
+4. At the player's consumed PCM frame, read `sound_at_pcm_sample`, `weights_at_pcm_sample` for the full rig in
+   `Model::shipped().expressions` order, and `at_pcm_sample` for the eight scene groups, gaze and head. Check the rig names
+   before applying weights. Only the full rig carries independent tongue movement. Seeking uses the same absolute key pair.
+   The end cursor has a pose and no phone. The release beyond the clip needs verified silent padding.
+
+`cargo test --locked -p this-3d-people --test timed_speech -- --nocapture` compares the projection with directly displaced
+landmarks, checks sample boundaries and reports lip contact misses. These checks cover geometric consistency. The native
+key rate limits brief gestures, and neither acoustic intelligibility nor device latency is measured here.
+
 ## How it is made
 
 The topology, the mean head, its hundred ways of differing and fifty-five of its expressions are those of ICT-FaceKit (MIT, USC Institute for Creative Technologies:

@@ -7,6 +7,8 @@ use crate::{
     speech::{self, Play, Said, Sound},
     stage,
 };
+mod articulation;
+pub use articulation::{Articulation, OralFrame};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipClock {
@@ -34,6 +36,11 @@ pub enum Error {
 #[derive(Debug, Clone)]
 pub struct SampledPlay {
     clip: ClipClock,
+    motion: Motion,
+}
+#[derive(Debug, Clone)]
+struct Motion {
+    phones: Vec<SampledSound>,
     play: Play,
     compact: Vec<[f32; 8]>,
 }
@@ -47,10 +54,11 @@ impl ClipClock {
     fn valid(self) -> bool {
         self.pcm_sha256 != [0; 32]
             && self.annotation_sha256 != [0; 32]
-            && (8000..=192000).contains(&self.rate)
-            && self.samples > 0
-            && self.samples <= 60 * self.rate
+            && valid_length(self.rate, self.samples)
     }
+}
+fn valid_length(rate: u32, samples: u32) -> bool {
+    (8000..=192000).contains(&rate) && samples > 0 && samples <= 60 * rate
 }
 /// The exact native eight groups and their order. A compact consumer must
 /// check its actual mesh names against them before applying any weights.
@@ -60,18 +68,16 @@ pub fn compact_names() -> [&'static str; 8] {
 fn rig_has(names: &[String], name: &str) -> bool {
     names.iter().any(|n| n == name)
 }
-impl SampledPlay {
-    /// Every sample is covered exactly once. The external source must already
-    /// have authenticated its PCM/annotation bytes and classified the sounds;
-    /// identifiers here bind data, not an independent proof of provenance.
-    pub fn new(
-        clip: ClipClock,
+impl Motion {
+    fn new(
+        rate: u32,
+        samples: u32,
         phones: &[SampledSound],
         names: &[String],
         feelings: &[(&str, f32)],
         seed: u64,
     ) -> Result<Self, Error> {
-        if !clip.valid() {
+        if !valid_length(rate, samples) {
             return Err(Error::Clock);
         }
         if phones.is_empty() || phones.len() > 8192 {
@@ -79,12 +85,12 @@ impl SampledPlay {
         }
         let mut next = 0;
         for p in phones {
-            if p.first != next || p.end <= p.first || p.end > clip.samples {
+            if p.first != next || p.end <= p.first || p.end > samples {
                 return Err(Error::Intervals);
             }
             next = p.end;
         }
-        if next != clip.samples {
+        if next != samples {
             return Err(Error::Intervals);
         }
         if names.is_empty()
@@ -122,8 +128,8 @@ impl SampledPlay {
             .iter()
             .map(|p| Said {
                 sound: p.sound,
-                at: p.first as f32 / clip.rate as f32,
-                lasts: (p.end - p.first) as f32 / clip.rate as f32,
+                at: p.first as f32 / rate as f32,
+                lasts: (p.end - p.first) as f32 / rate as f32,
             })
             .collect::<Vec<_>>();
         let play = speech::say(&said, names, &spirit, seed);
@@ -140,7 +146,7 @@ impl SampledPlay {
                 .times
                 .iter()
                 .enumerate()
-                .any(|(i, t)| *t != i as f32 / 30.)
+                .any(|(i, t)| *t != i as f32 / speech::KEY_RATE as f32)
         {
             return Err(Error::Result);
         }
@@ -150,26 +156,95 @@ impl SampledPlay {
             return Err(Error::Result);
         }
         Ok(Self {
-            clip,
+            phones: phones.to_vec(),
             play,
             compact: compact.to_vec(),
         })
+    }
+}
+
+// Every view uses the same absolute key pair, including fractional frame
+// boundaries at e.g. 22051 Hz. No incremental time or independent rounding.
+struct Keys {
+    a: usize,
+    b: usize,
+    fraction: f32,
+}
+impl Keys {
+    fn at(s: u32, rate: u32, count: usize) -> Self {
+        let scaled = u64::from(s) * u64::from(speech::KEY_RATE);
+        let a = ((scaled / u64::from(rate)) as usize).min(count - 1);
+        Self {
+            a,
+            b: (a + 1).min(count - 1),
+            fraction: (scaled % u64::from(rate)) as f32 / rate as f32,
+        }
+    }
+
+    fn mix(&self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.fraction
+    }
+
+    fn sample<const N: usize>(&self, keys: &[[f32; N]]) -> [f32; N] {
+        std::array::from_fn(|i| self.mix(keys[self.a][i], keys[self.b][i]))
+    }
+}
+
+impl SampledPlay {
+    /// Every sample is covered exactly once. The external source must already
+    /// have authenticated its PCM/annotation bytes and classified the sounds;
+    /// identifiers here bind data, not an independent proof of provenance.
+    pub fn new(
+        clip: ClipClock,
+        phones: &[SampledSound],
+        names: &[String],
+        feelings: &[(&str, f32)],
+        seed: u64,
+    ) -> Result<Self, Error> {
+        if !clip.valid() {
+            return Err(Error::Clock);
+        }
+        let motion = Motion::new(clip.rate, clip.samples, phones, names, feelings, seed)?;
+        Ok(Self { clip, motion })
     }
     pub fn clip(&self) -> ClipClock {
         self.clip
     }
     pub fn native_play(&self) -> &Play {
-        &self.play
+        &self.motion.play
     }
     pub fn compact_keys(&self) -> &[[f32; 8]] {
-        &self.compact
+        &self.motion.compact
+    }
+    /// Exact half-open annotation. The end cursor has a pose but no sound.
+    pub fn sound_at_pcm_sample(&self, s: u32) -> Result<SampledSound, Error> {
+        let phones = &self.motion.phones;
+        let i = phones.partition_point(|p| p.end <= s);
+        phones.get(i).copied().ok_or(Error::OutOfClip)
+    }
+    /// Fill a full rig in the original expression order, including tongue,
+    /// eyelids and mood. No allocation, no second animation clock.
+    pub fn weights_at_pcm_sample(&self, s: u32, out: &mut [f32]) -> Result<(), Error> {
+        if s > self.clip.samples {
+            return Err(Error::OutOfClip);
+        }
+        let w = &self.motion.play.weights;
+        if out.len() != w[0].len() {
+            return Err(Error::Rig);
+        }
+        let keys = Keys::at(s, self.clip.rate, w.len());
+        for (i, dst) in out.iter_mut().enumerate() {
+            *dst = keys.mix(w[keys.a][i], w[keys.b][i]);
+        }
+        Ok(())
     }
     /// Sample position at the end of the actual native release. A host may
     /// append exactly this much explicitly labelled silent PCM if desired.
     /// A native release endpoint does not assert a neutral mouth; long vowels
     /// may retain nonzero weights and require further physical qualification.
     pub fn release_end_sample(&self) -> u32 {
-        ((self.compact.len() as u64 - 1) * u64::from(self.clip.rate)).div_ceil(30) as u32
+        ((self.motion.compact.len() as u64 - 1) * u64::from(self.clip.rate))
+            .div_ceil(u64::from(speech::KEY_RATE)) as u32
     }
     pub fn at_pcm_sample(&self, s: u32) -> Result<CompactFrame, Error> {
         if s > self.clip.samples {
@@ -190,17 +265,11 @@ impl SampledPlay {
         Ok(self.interpolate(s))
     }
     fn interpolate(&self, s: u32) -> CompactFrame {
-        let scaled = u64::from(s) * 30;
-        let rate = u64::from(self.clip.rate);
-        let a = (scaled / rate) as usize;
-        let a = a.min(self.compact.len() - 1);
-        let b = (a + 1).min(self.compact.len() - 1);
-        let k = (scaled % rate) as f32 / self.clip.rate as f32;
-        let mix = |a: f32, b: f32| a + (b - a) * k;
+        let keys = Keys::at(s, self.clip.rate, self.motion.compact.len());
         CompactFrame {
-            weights: std::array::from_fn(|i| mix(self.compact[a][i], self.compact[b][i])),
-            gaze: std::array::from_fn(|i| mix(self.play.gaze[a][i], self.play.gaze[b][i])),
-            head: std::array::from_fn(|i| mix(self.play.head[a][i], self.play.head[b][i])),
+            weights: keys.sample(&self.motion.compact),
+            gaze: keys.sample(&self.motion.play.gaze),
+            head: keys.sample(&self.motion.play.head),
         }
     }
 }

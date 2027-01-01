@@ -515,7 +515,8 @@ pub struct Play {
     pub head: Vec<[f32; 3]>,
 }
 
-const RATE: f32 = 30.0;
+pub(crate) const KEY_RATE: u32 = 30;
+const RATE: f32 = KEY_RATE as f32;
 /// How long before the middle of a p the lips begin to close, and how long before it they have met (seconds).
 const LEAVES: f32 = 0.1;
 const MEETS: f32 = 0.02;
