@@ -73,6 +73,8 @@ pub mod person;
 #[cfg(feature = "make")]
 pub mod rays;
 #[cfg(feature = "make")]
+pub mod realization;
+#[cfg(feature = "make")]
 pub mod relief;
 #[cfg(feature = "make")]
 pub mod render_topology;
@@ -82,6 +84,8 @@ pub mod sheet;
 pub mod shoe;
 #[cfg(feature = "make")]
 pub mod skin;
+#[cfg(feature = "make")]
+pub mod source_support;
 #[cfg(feature = "make")]
 pub mod speech;
 #[cfg(feature = "make")]

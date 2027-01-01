@@ -231,6 +231,66 @@ pub fn settle(m: &Model, from: &[f32; MODES], wishes: &[Wish]) -> Result<[f32; M
     }
 }
 
+/// Measured on the actual reconstructed linear source landmarks, not a proof
+/// of the final deformed skin, an anatomical system or solver infeasibility.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceMeasure {
+    pub trait_name: &'static str,
+    pub actual_m: f64,
+    pub least_m: f64,
+    pub most_m: f64,
+    pub tolerance_m: f64,
+}
+
+/// Independently evaluate the physical positions of the candidate landmarks.
+/// Preserve the existing Hildreth acceptance policy (0.02 deviations and
+/// 0.05 coefficient-bound slack); never present that policy as exact equality.
+pub(crate) fn verify_source(
+    m: &Model,
+    shape: &[f32; MODES],
+    wishes: &[Wish],
+) -> Result<Vec<SourceMeasure>, String> {
+    if shape.iter().any(|g| !g.is_finite() || g.abs() > FAR + 0.05) {
+        return Err("unverified source coefficient".into());
+    }
+    let mut measurements = Vec::new();
+    for (t, least, most) in SOUND
+        .iter()
+        .copied()
+        .chain(wishes.iter().map(|w| (w.what, w.least, w.most)))
+    {
+        let reconstruct = |landmark: usize| {
+            let at = point(landmark);
+            m.modes
+                .iter()
+                .zip(shape)
+                .fold(f64::from(m.neutral[at][t.axis]), |x, (mode, gene)| {
+                    x + f64::from(mode[at][t.axis]) * f64::from(*gene)
+                })
+        };
+        let actual_m = reconstruct(t.to) - reconstruct(t.from);
+        let tolerance_m = 0.02 * f64::from(t.spread(m).max(1e-9));
+        let (least_m, most_m) = (f64::from(least), f64::from(most));
+        if !actual_m.is_finite()
+            || !least_m.is_finite()
+            || !most_m.is_finite()
+            || least_m > most_m
+            || actual_m < least_m - tolerance_m
+            || actual_m > most_m + tolerance_m
+        {
+            return Err(format!("unverified source landmark: {}", t.name));
+        }
+        measurements.push(SourceMeasure {
+            trait_name: t.name,
+            actual_m,
+            least_m,
+            most_m,
+            tolerance_m,
+        });
+    }
+    Ok(measurements)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
