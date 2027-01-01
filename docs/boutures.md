@@ -7,13 +7,10 @@ Une bouture est un modèle fini réutilisable avec sa source. On peut combiner l
 Le producteur `chair::Design` partage le même modèle à dix axes entre `solve` et `bouture`. Les axes 0, 1 et 2 donnent la largeur, la profondeur et la hauteur d’assise en millimètres. Le code ci-dessous utilise un cahier des charges `brief` et un budget `budget` fournis par l’appelant.
 
 ```rust
-use this_3d_generation::choice::bouture::Bouture;
 use this_3d_places::chair::{Design, parts};
 
-let chair = Design::bouture(brief)?;
-let mut pair = Bouture::compose(&[("a", &chair), ("b", &chair)])?;
+let mut pair = Design::pair(("a", brief), ("b", brief))?;
 pair.require(&[("a", 0), ("b", 0)], |v| v[0] + v[1] == 900 && v[0] < v[1])?;
-pair.require(&[("a", 2), ("b", 2)], |v| v[0] == v[1])?;
 let solution = pair.solve(brief.seed, budget)?;
 let left = Design::from_solution(&solution, "a")?;
 let right = Design::from_solution(&solution, "b")?;
@@ -21,6 +18,16 @@ let right = Design::from_solution(&solution, "b")?;
 ```
 
 La contrainte de 900 mm porte sur les assises. Les encombrements des pieds et des dossiers restent vérifiés par le producteur. Le test impose des assises différentes à la même hauteur et compare la chaise isolée avec la construction d’origine. Les neuf pièces, le nombre de triangles et les cartes par face sont contrôlés sur les deux variantes. Une liste de dimensions plausible issue d’un modèle de substitution est refusée.
+
+## Café de la parcelle source
+
+Le programme `cafe-resolved` garde les allocations de `cafe`. Chacune des quatre tables reçoit deux dessins complets avec une hauteur commune. Les vingt axes d’une paire tiennent dans la limite de vingt-quatre. Les quatre paires sont indépendantes une fois les volumes réservés. Une chaise manquante, une hauteur incompatible ou un passage bloqué interrompt la construction. Le programme `cafe-planned` résout aussi la disposition en amont.
+
+Dans `furnishing.json`, chaque élément de `chair_pairs` garde ses deux identités et ses compteurs. La propriété `solver.metrics.$ref` de la chaise pointe vers le calcul commun. Les cotes, pièces, triangles et mesures UV restent propres à chaque projection. Le contrôle `cargo test --release --locked -p this-3d-places --example parcel_capture` compare les huit maillages avec le producteur isolé.
+
+La capture conserve le plafonnier. Le dégradé couvert de l’atelier donne à la fois le ciel visible et les deux irradiances du transport diffus. Les rayons qui traversent la façade mesurée reçoivent cette lumière une seule fois. La réflectance des matériaux reste celle du catalogue. Il s’agit d’un éclairage relatif, sans décor extérieur ni mesure en lux. Les shaders photographiques et leurs deux tests proviennent de `45babd87` dans #476. Le relevé natif des tampons reprend le travail de `bd903865`.
+
+La CI exécute 48 vues fixes avec rebonds et reflets. La vue finale conserve le masque de visibilité et les pixels sRGB. Les lectures de la vue et de l’œil aux indices 15, 31 et 47 relient ces pixels au fichier de scène. Le mode `photograph-hdr` traite les hautes lumières avant la sortie sRGB. Le test vérifie ce mode dans les mots envoyés au GPU et contrôle séparément les pixels donnant sur le ciel.
 
 ## Raccorder un producteur
 

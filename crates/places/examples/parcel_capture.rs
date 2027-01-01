@@ -3,8 +3,11 @@
 //! Usage: cargo run --release --locked -p this-3d-places --example parcel_capture -- /absolute/folder 'nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
 //! Then run crates/clusters-gpu/example frames with that scene.json.
 //! The opening plan is a candidate from real frontage bays, not the old decorative facade;
-//! the palette and two lights are explicit capture inputs, not an already wired city runtime.
+//! the palette, ceiling lamp and overcast environment are explicit capture inputs.
 //! The first capture admits one-storey parcels only so every slab is present, including the ceiling.
+
+#[path = "parcel_capture/chairs.rs"]
+mod chairs;
 
 use glam::{
     Vec3,
@@ -14,16 +17,15 @@ use serde_json::json;
 use this_3d_clusters::{Options, cook, glb as read, pictures};
 use this_3d_generation::Budget;
 use this_3d_places::{
-    chair::{self, Brief, Design},
-    dress::{Beam, Lamp, Matter, Part as DressPart, Seen, Spot, Stand, Surface},
-    furnish::{Layout, LayoutBrief, Program},
-    interior::{BoxMm, Face, Finish},
+    dress::{Lamp, Matter, Part as DressPart, Seen, Spot, Stand, Surface},
+    furnish::{Layout, LayoutBrief, Program, daylight},
+    interior::{Face, Finish},
     parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
 };
 
 /// How many lamps are lit, the nearest to the eye; how many frames are drawn; the picture.
 const LAMPS: usize = 12;
-const FRAMES: usize = 16;
+const FRAMES: usize = 48;
 const SIZE: (u32, u32) = (1280, 720);
 
 fn main() -> Result<(), String> {
@@ -145,13 +147,11 @@ fn main() -> Result<(), String> {
         .collect(),
     };
     let mut interior = plan.shell(level.key, &catalog)?;
-    let opening = level
-        .apertures
-        .first()
-        .ok_or("source frontage is missing aperture")?;
-    let x = (opening.along_mm[0] + opening.along_mm[1]) as f32 * 0.0005;
-    let y = (opening.y_mm[0] + opening.y_mm[1]) as f32 * 0.0005;
-    // Explicit, reproducible capture lighting; not decoration from the original city producer.
+    if level.apertures.is_empty() {
+        return Err("source frontage is missing aperture".into());
+    }
+    // The native diffuse walker sees the sky through the measured openings.
+    // Only the interior ceiling light is a local emitter.
     interior.lamps.push(Lamp {
         place: Vec3::new(w * 0.5, h - 0.2, d * 0.6),
         colour: [3.5, 2.9, 2.2],
@@ -159,64 +159,27 @@ fn main() -> Result<(), String> {
         reach: 12.,
         room: None,
     });
-    interior.beams.push(Beam {
-        place: Vec3::new(x, y, -0.4),
-        toward: Vec3::new(0., -0.25, 1.).normalize(),
-        colour: [2.1, 2.6, 3.5],
-        reach: 14.,
-        edge: 0.88,
-        radius: 0.35,
-    });
     let (eye, at) = (
         Vec3::new(w * 0.83, 1.55, d * 0.69),
         Vec3::new(w * 0.45, 1.25, 0.),
     );
     let mut compiled = interior.compile()?;
     let mut chair_receipts = Vec::new();
+    let mut chair_pairs = Vec::new();
     if resolved_chairs {
         let layout = layout
             .as_ref()
             .ok_or("resolved chairs need the admitted cafe layout")?;
-        for group in layout.groups.iter().filter(|g| g.starts_with("chair-")) {
-            // Derive the allocation from the actual original layout group, not
-            // an invented room. No original part or passage is resized.
-            let prefix = format!("{group}/");
-            let mut lo = [i32::MAX; 3];
-            let mut hi = [i32::MIN; 3];
-            for f in layout
-                .fixtures
-                .iter()
-                .filter(|p| p.source_id.starts_with(&prefix))
-            {
-                for i in 0..3 {
-                    lo[i] = lo[i].min(f.bounds.min()[i]);
-                    hi[i] = hi[i].max(f.bounds.max()[i]);
-                }
-            }
-            let envelope = BoxMm::new(lo, hi)?;
-            if layout
-                .clearances
-                .iter()
-                .any(|c| c.bounds.overlaps(&envelope))
-                || layout
-                    .fixtures
-                    .iter()
-                    .any(|f| !f.source_id.starts_with(&prefix) && f.bounds.overlaps(&envelope))
-            {
-                return Err("chair group allocation would block passage".into());
-            }
-            let brief = Brief {
-                footprint_mm: [hi[0] - lo[0], hi[2] - lo[2]],
-                height_mm: hi[1] - lo[1],
-                seat_width_at_least_mm: 380,
-                seat_depth_at_least_mm: 340,
-                seat_height_mm: [420, 460],
-                support_mm: [100, 100],
-                seed: 17,
-            };
-            let design =
-                Design::solve(brief).map_err(|e| format!("chair resolution refused: {e:?}"))?;
-            let pieces = chair::parts(&design, brief)?;
+        let (seats, pairs) = chairs::resolve(layout)?;
+        chair_pairs = pairs;
+        for chairs::Chair {
+            group,
+            envelope,
+            parts,
+            solver,
+        } in seats
+        {
+            let (lo, hi) = (envelope.min(), envelope.max());
             let centre = Vec3::new(
                 (hi[0] + lo[0]) as f32 * 0.0005,
                 lo[1] as f32 * 0.001,
@@ -228,7 +191,7 @@ fn main() -> Result<(), String> {
                 0.0
             };
             let mut named = Vec::new();
-            for part in pieces {
+            for part in parts {
                 let slot = catalog
                     .fixtures
                     .get(part.slot)
@@ -258,10 +221,7 @@ fn main() -> Result<(), String> {
                 compiled.ids.push(id);
             }
             compiled.envelopes.push((group.clone(), envelope));
-            chair_receipts.push(json!({"group":group,"allocation_mm":{"min":lo,"max":hi},"turn":turn,"parts":named,"solver":design.receipt()}));
-        }
-        if chair_receipts.is_empty() {
-            return Err("no resolved chair in source layout".into());
+            chair_receipts.push(json!({"group":group,"allocation_mm":{"min":lo,"max":hi},"turn":turn,"parts":named,"solver":solver}));
         }
     }
     let raw = compiled.glb(2048)?;
@@ -282,6 +242,7 @@ fn main() -> Result<(), String> {
         if resolved_chairs {
             receipt["chair_box_fixtures_are_allocations_only"] = json!(true);
             receipt["resolved_chairs"] = json!(chair_receipts);
+            receipt["chair_pairs"] = json!(chair_pairs);
         }
         std::fs::write(
             format!("{to}/furnishing.json"),
@@ -306,15 +267,17 @@ fn main() -> Result<(), String> {
     let (fov, near) = (60f32.to_radians(), 0.05);
     let clip = perspective_infinite_reverse(fov, width as f32 / height as f32, near)
         * look_at_mat4(eye, at, Vec3::Y);
-    let view = json!({"clip": clip.to_cols_array(), "eye": eye.to_array(), "focal": height as f32 / 2.0 / (fov / 2.0).tan(), "near": near, "steady": true, "bounced": true, "whole": true, "calm": false});
+    let view = json!({"clip": clip.to_cols_array(), "eye": eye.to_array(), "focal": height as f32 / 2.0 / (fov / 2.0).tan(), "near": near, "steady": true, "bounced": true, "reflections": true, "whole": true, "calm": false});
     let mut views = vec![view; FRAMES];
-    views[FRAMES - 1]["calm"] = json!(true);
+    // Resolve texture requests before metering. A partial warm-up draw at the
+    // end skips lens passes and breaks eye.frame continuity on the last view.
+    views[0]["calm"] = json!(true);
     let scene = json!({
         "files": ["place.clus"], "pictures": "place.pics", "width": width, "height": height, "rooms": {"near": 8192, "leaves": 1024},
         "things": [{"surface": 0, "rows": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], "matter": 0}],
         "matters": surface.matters.iter().map(|m| json!({"baseColor": m.base_color, "roughness": m.roughness, "metallic": m.metallic, "ior": m.ior, "emissive": m.emissive, "picture": m.picture})).collect::<Vec<_>>(),
         "lamps": lamps.into_iter().take(LAMPS).map(|l| l.1).collect::<Vec<_>>(),
-        "light": {"sun": [0, 1, 0, 0], "sunlight": [0, 0, 0, 0], "above": [0.004, 0.004, 0.004, 1], "below": [0.004, 0.004, 0.004, 1], "behind": [0, 0, 0, 1], "environment": {"toneMapping": "photograph"}},
+        "light": daylight::overcast(),
         "views": views,
     });
     std::fs::write(format!("{to}/scene.json"), scene.to_string()).map_err(|e| e.to_string())?;

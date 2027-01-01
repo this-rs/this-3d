@@ -1773,8 +1773,7 @@ mod atelier_materials_still_life {
         // estimate / native centre-spot unoccluded table irradiance
         // (123 measured table-cap points; 64×64 aperture samples per opening).
         // It is a first relative-luminance candidate, not an actual lux fit.
-        let sky = json!({"mode":"gradient","zenith":[0.45,0.52,0.62],
-            "horizon":[0.24,0.28,0.34],"ground":[0.09,0.10,0.12]});
+        let sky = daylight::sky();
         let beam_gain = 0.003857984785746947_f64;
         for (name, baseline) in [
             ("room", camera(room_eye, room_look, 45., true)),

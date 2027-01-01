@@ -180,10 +180,8 @@ fn one_joint_choice_drives_two_full_native_chairs() {
         assert!(a.mesh == b.mesh);
         assert_eq!(a.chart_quality, b.chart_quality);
     }
-    let mut pair = Bouture::compose(&[("a", &chair), ("b", &chair)]).unwrap();
+    let mut pair = Design::pair(("a", brief), ("b", brief)).unwrap();
     pair.require(&[("a", 0), ("b", 0)], |v| v[0] + v[1] == 900 && v[0] < v[1])
-        .unwrap();
-    pair.require(&[("a", 2), ("b", 2)], |v| v[0] == v[1])
         .unwrap();
     let together = pair.solve(brief.seed, B).unwrap();
     let a = Design::from_solution(&together, "a").unwrap();

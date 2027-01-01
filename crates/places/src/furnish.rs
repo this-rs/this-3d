@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use this_3d_generation::Budget;
 use this_3d_generation::StageRefusal;
 
+pub mod daylight;
 pub mod rich;
 
 const WALK: i32 = 1200;

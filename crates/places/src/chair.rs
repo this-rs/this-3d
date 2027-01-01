@@ -77,6 +77,25 @@ impl Design {
         Bouture::leaf(std::sync::Arc::new(b), m, preferred.to_vec())
     }
 
+    /// Join two complete chairs at a common seat height. Callers can add
+    /// further constraints or compose this pair before spending a solve budget.
+    pub fn pair(
+        (a, first): (&str, Brief),
+        (b, second): (&str, Brief),
+    ) -> Result<Bouture<Brief>, Refusal> {
+        let left = Self::bouture(first)?;
+        let other = (first != second)
+            .then(|| Self::bouture(second))
+            .transpose()?;
+        let mut pair = Bouture::compose(&[(a, &left), (b, other.as_ref().unwrap_or(&left))])?;
+        pair.require(&[(a, H), (b, H)], |v| v[0] == v[1])?;
+        Ok(pair)
+    }
+
+    pub fn seat_height_mm(&self) -> i32 {
+        self.witness.resolved().values[H]
+    }
+
     /// Reuse a joint decision without running a new independent solver.
     /// Reject substitute models, even when the ten numbers look plausible.
     pub fn from_solution(solution: &Solution<'_, Brief>, path: &str) -> Result<Self, Refusal> {
