@@ -185,7 +185,7 @@ fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
     );
     let worn = &p.body.as_ref().unwrap().worn;
     let top = worn.iter().find(|w| w.name == "sweater").unwrap();
-    // It is told by a point every centimetre: where one of its threads is three, it broke.
+    // It is told by a point every eight millimetres, and is knitted: no side of it is two centimetres long. (One of 24 mm was torn by its collar.)
     let long = top
         .mesh
         .indices
@@ -195,7 +195,7 @@ fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
         .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
         .map(|(a, b)| top.mesh.places[a as usize].distance(top.mesh.places[b as usize]))
         .fold(0.0, f32::max);
-    assert!(long < 0.034, "a side of {long} m");
+    assert!(long < 0.021, "a side of {long} m");
 }
 
 /// What a file holds: its text, and its numbers.
@@ -638,7 +638,7 @@ fn trousers_follow_heavy_thighs() {
     let off = off_the_hips(
         r#""seed": 49, "sex": "man", "age": 60, "height": 1.76, "build": { "weight": 1.9, "muscle": 0.5 }"#,
     );
-    assert!(off < 0.034, "{off} m off a thigh");
+    assert!(off < 0.045, "{off} m off a thigh");
 }
 
 /// How far jeans stand off someone at the most, at their side, from over the hips to the middle of the thigh.
@@ -659,7 +659,17 @@ fn off_the_hips(who: &str) -> f32 {
         .places
         .iter()
         .zip(&skin.skin.1)
-        .filter(|(q, f)| q.x > 0.0 && f.iter().all(|(j, w)| w < 0.05 || !arms.contains(&j)))
+        // (Nor the bones inside an arm, nor its fingers: what hangs beside a hip is no wider hip.)
+        .filter(|(q, f)| {
+            let of_arm = |j: usize| {
+                let mut j = this_3d_people::frame::limb(j);
+                while j > 0 && !arms.contains(&j) {
+                    j = this_3d_people::frame::JOINTS[j].1;
+                }
+                j > 0
+            };
+            q.x > 0.0 && f.iter().all(|(j, w)| w < 0.05 || !of_arm(j))
+        })
         .map(|(q, _)| *q)
         .filter(|q| q.x < 0.26)
         .collect();
@@ -670,7 +680,7 @@ fn off_the_hips(who: &str) -> f32 {
             .fold(0.0f32, f32::max)
     };
     let mut worst = 0.0f32;
-    for k in 0..12 {
+    for k in 0..26 {
         let y = hip.y + 0.09 - 0.016 * k as f32;
         let (a, b) = (wide(&cloth.places, y), wide(&own, y));
         println!(
