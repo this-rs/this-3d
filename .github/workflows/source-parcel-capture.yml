@@ -1,0 +1,92 @@
+name: Source parcel interior capture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/source-parcel-capture.yml'
+      - 'crates/places/examples/parcel_capture.rs'
+      - 'crates/places/src/parcel_plan.rs'
+      - 'crates/places/src/furnish.rs'
+      - 'crates/places/tests/fixtures/waterfront-parcels.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-source-parcel:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Record exact tree and native display adapter
+        run: |
+          mkdir -p capture-parcel
+          git rev-parse HEAD > capture-parcel/commit.txt
+          git rev-parse 'HEAD^{tree}' > capture-parcel/tree.txt
+          set -o pipefail
+          # Headless hosted Metal may report no display records; the rendered adapter is checked below.
+          system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > capture-parcel/displays.txt
+      - name: Cook both fit-out and empty versions of the same accepted source parcel
+        run: |
+          ID='nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/empty" "$ID"
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/fitted" "$ID" cafe
+      - name: Render that exact scene using the native renderer
+        run: |
+          for variant in empty fitted; do
+            OUT="$PWD/capture-parcel/$variant"
+            (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene.json" "$OUT/seen")
+          done
+      - name: Require actual Metal output and no missing allocations or pending textures
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, statSync} from 'node:fs';
+          const top = 'capture-parcel/';
+          const empty = JSON.parse(readFileSync(top+'empty/scene.json'));
+          const fitted = JSON.parse(readFileSync(top+'fitted/scene.json'));
+          const same = (name,a,b) => {if(JSON.stringify(a)!==JSON.stringify(b)) throw Error('A/B differs in '+name);};
+          for(const k of ['views','lamps','light','width','height']) same(k,empty[k],fitted[k]);
+          same('source',JSON.parse(readFileSync(top+'empty/source.json')),JSON.parse(readFileSync(top+'fitted/source.json')));
+          const proposal = JSON.parse(readFileSync(top+'fitted/furnishing.json'));
+          const pictured = scene => scene.matters.filter(m=>Number.isSafeInteger(m.picture)&&m.picture>=0).length;
+          if(pictured(fitted) < pictured(empty)+2) throw Error('Expected additional pictured fixture materials');
+          if(proposal.program!=='cafe' || proposal.fixtures.length < 20 || proposal.groups.length < 7 || proposal.clearances.length < 6) throw Error('Missing actual fitting');
+          for(const variant of ['empty','fitted']) {
+          const base = top+variant+'/';
+          const scene = JSON.parse(readFileSync(base+'scene.json'));
+          const source = JSON.parse(readFileSync(base+'source.json'));
+          if (source.parcel_id !== 'nadir/1/front/15/16383/16384/13721/waterfront/1/2/1' || source.levels.length !== 1 || source.top_ceiling_mm <= 0) throw Error('Wrong source parcel');
+          const report = JSON.parse(readFileSync(base+'seen/told.json'));
+          if (!/Apple.*Metal/i.test(report.name) || /software|swiftshader|llvmpipe/i.test(report.name)) throw Error('A real Apple Metal adapter is required: '+report.name);
+          if (report.views.length !== scene.views.length) throw Error('Missing native views');
+          const last = report.views.at(-1), i = report.views.length - 1;
+          const counts = (a,size) => Array.isArray(a) && a.length === size && a.every(n=>Number.isSafeInteger(n)&&n>=0);
+          const positive = a => counts(a,2) && a.reduce((x,y)=>x+y,0)>0;
+          if (!last || !Array.isArray(last.short) || last.short.length || !positive(last.visible) || !positive(last.triangles) || !counts(last.pictures,3) || last.pictures[0]<=0 || last.pictures.slice(1).some(n => n !== 0)) throw Error('Incomplete final view: '+JSON.stringify(last));
+          const rgba = base+'seen/'+i+'.rgba';
+          if (statSync(rgba).size !== 4 * scene.width * scene.height) throw Error('Wrong native RGBA size');
+          const bytes = readFileSync(rgba); let min=255,max=0;
+          for (let at=0; at<bytes.length; at+=4) { for(let k=0;k<3;k++){min=Math.min(min,bytes[at+k]);max=Math.max(max,bytes[at+k]);} }
+          if (max-min < 8) throw Error('Blank or uniform output');
+          console.log({variant,adapter:report.name,dimensions:[scene.width,scene.height],last, range:[min,max]});
+          }
+          if(readFileSync(top+'empty/seen/15.rgba').equals(readFileSync(top+'fitted/seen/15.rgba'))) throw Error('A/B identical; missing fit-out');
+          JS
+          shasum -a 256 capture-parcel/{empty,fitted}/{source.json,scene.json,place.glb,place.clus,place.pics,seen/15.rgba,seen/told.json} capture-parcel/fitted/furnishing.json > capture-parcel/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: source-parcel-native
+          path: |
+            capture-parcel/commit.txt
+            capture-parcel/tree.txt
+            capture-parcel/displays.txt
+            capture-parcel/*/source.json
+            capture-parcel/*/scene.json
+            capture-parcel/fitted/furnishing.json
+            capture-parcel/SHA256SUMS
+            capture-parcel/*/seen/told.json
+            capture-parcel/*/seen/15.rgba
+            capture-parcel/*/seen/15.seen
