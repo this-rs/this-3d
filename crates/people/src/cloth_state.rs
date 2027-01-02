@@ -9,11 +9,12 @@ use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-const MAGIC: &[u8; 8] = b"THISCLT1";
+/// (The second edition: what is turned in at an end is three strips, laid under the cloth where it is.)
+const MAGIC: &[u8; 8] = b"THISCLT2";
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Entry rank is the exported render vertex rank (including UV duplicates).
-/// Row 0 is the outside surface; rows 1–4 are the exact four turned hem
+/// Row 0 is the outside surface; rows 1–5 are the exact five turned hem
 /// positions from fabric::finish. Flat point and UV are retained separately.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPoint {
@@ -42,6 +43,8 @@ pub struct Record {
     pub pins: Vec<(u32, Vec3, usize, f32)>,
     pub spread: Vec<Vec3>,
     pub part: Vec<u8>,
+    /// Whether its third and its fourth pieces are sleeves: a hem is never laid under the cloth of another limb.
+    pub sleeves: bool,
     pub free: Vec<Vec<u32>>,
     pub lines: Vec<(u8, bool, Vec<Vec2>)>,
     pub render: Vec<RenderPoint>,
@@ -57,6 +60,7 @@ impl Record {
             pins: g.pins.clone(),
             spread: g.spread.clone(),
             part: g.part.clone(),
+            sleeves: g.name == "top",
             free: g.free.clone(),
             lines: g.lines.clone(),
             render,
@@ -127,9 +131,24 @@ impl Record {
                 match r.row {
                     1 => (at, (normal - d).normalize_or(normal)),
                     2 => (at - normal * thick, (-normal - d).normalize_or(normal)),
-                    3 => (at - normal * thick + d * 0.002, -normal),
-                    4 => (at - normal * (thick + 0.0004) + d * 0.020, -normal),
-                    _ => return Err("invalid hem row"),
+                    row => {
+                        let (far, more) = *crate::fabric::STRIPS
+                            .get(usize::from(row) - 3)
+                            .ok_or("invalid hem row")?;
+                        let (q, deep) = (at + d * far, thick + more);
+                        crate::fabric::inside(
+                            cloth,
+                            &self.part,
+                            self.sleeves,
+                            &n,
+                            q,
+                            normal,
+                            r.part,
+                        )
+                        .map_or((q - normal * deep, -normal), |(on, n, _)| {
+                            (on - n * deep, -n)
+                        })
+                    }
                 }
             };
             positions.push(q);
@@ -179,7 +198,7 @@ impl Record {
             "places":c.places.iter().map(|p|p.to_array()).collect::<Vec<_>>(),
             "triangles":c.triangles,
             "flat":c.flat.iter().map(|f|f.map(|p|p.to_array())).collect::<Vec<_>>(),
-            "stiff":c.stiff,"drawn":drawn,"tethers":c.tethers,
+            "stiff":c.stiff,"eased":c.eased,"drawn":drawn,"tethers":c.tethers,
             "levels":c.levels.iter().map(|(i,p,x,g)|(*i,p.to_array(),*x,*g)).collect::<Vec<_>>(),
             "holds":c.holds.iter().map(|(i,p,g)|(*i,p.to_array(),*g)).collect::<Vec<_>>(),
             "stuff":[s.weight,s.threads,s.bias,s.fold,s.thick,s.grip,s.keeps],
@@ -187,7 +206,7 @@ impl Record {
             "hinges":self.history.hinges,
             "pins":self.pins.iter().map(|(i,p,j,g)|(*i,p.to_array(),*j,*g)).collect::<Vec<_>>(),
             "spread":self.spread.iter().map(|p|p.to_array()).collect::<Vec<_>>(),
-            "part":self.part,"free":self.free,
+            "part":self.part,"sleeves":self.sleeves,"free":self.free,
             "lines":self.lines.iter().map(|(i,b,p)|(*i,*b,p.iter().map(|q|q.to_array()).collect::<Vec<_>>())).collect::<Vec<_>>(),
             "render":self.render.iter().map(|r|(r.vertex,r.row,r.part,r.flat.to_array(),r.uv.to_array())).collect::<Vec<_>>(),
             "bind_positions":positions.iter().map(|q|q.to_array()).collect::<Vec<_>>(),
@@ -239,6 +258,7 @@ impl Record {
                 .collect(),
             stiff: field!("stiff", Vec<f32>),
             drawn: field!("drawn", Vec<(u32, u32)>).into_iter().collect(),
+            eased: field!("eased", Vec<f32>),
             tethers: field!("tethers", Vec<(u32, u32, f32)>),
             levels: field!("levels", Vec<(u32, [f32; 3], f32, f32)>)
                 .into_iter()
@@ -277,6 +297,7 @@ impl Record {
                 .map(Vec3::from_array)
                 .collect(),
             part: field!("part", Vec<u8>),
+            sleeves: field!("sleeves", bool),
             free: field!("free", Vec<Vec<u32>>),
             lines: field!("lines", Vec<(u8, bool, Vec<[f32; 2]>)>)
                 .into_iter()
@@ -314,7 +335,11 @@ impl Record {
             || r.part.len() != r.cloth.triangles.len()
             || !r.free.iter().flatten().copied().all(valid)
             || !r.pins.iter().all(|(i, p, j, g)| {
-                valid(*i) && p.is_finite() && *j < 53 && g.is_finite() && *g >= 0.
+                valid(*i)
+                    && p.is_finite()
+                    && *j < crate::frame::JOINTS.len()
+                    && g.is_finite()
+                    && *g >= 0.
             })
             || !r
                 .lines
@@ -324,7 +349,7 @@ impl Record {
             || !r
                 .render
                 .iter()
-                .all(|p| valid(p.vertex) && p.row <= 4 && p.flat.is_finite() && p.uv.is_finite())
+                .all(|p| valid(p.vertex) && p.row <= 5 && p.flat.is_finite() && p.uv.is_finite())
         {
             return Err("invalid native cloth binding".into());
         }

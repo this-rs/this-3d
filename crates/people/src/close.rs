@@ -251,14 +251,13 @@ pub struct On<'a> {
     pub side: usize,
     pub seed: u32,
 }
-/// One that is worn: its cloth, what each of its points follows, its pictures; which triangles of the skin it hides, and how far it moves each point of it: an elastic sinks into what is
-/// soft, that comes up beside it.
+/// One that is worn: its cloth, what each of its points follows, its pictures; which triangles of the skin it hides. (It moves nothing of a body: that
+/// is the same whatever it wears.)
 pub struct Put {
     pub mesh: Mesh,
     pub follows: Vec<Follows>,
     pub maps: Maps,
     pub hides: Vec<bool>,
-    pub press: Vec<f32>,
     /// How far inside its edge each point of the skin is.
     pub far: Vec<f32>,
     pub fitted: crate::close_fit::Record,
@@ -580,16 +579,6 @@ pub fn put(
     let high = heights(&on, &up, &edge, &least, &most, &around);
     out.places = each(on.len(), |i| on[i] + up[i] * high[i]);
     out.normals = surface_normals(&out.places, &out.indices);
-    // An elastic, where it ends, draws in what is under it, and that comes up beside it: the more, the softer it is.
-    let soft = lisse(0.002, 0.012, on_.fat);
-    let press = each(mean.len(), |i| {
-        let x = -far[i] / 0.0075;
-        if (0.0..6.0).contains(&x) {
-            (0.0006 + 0.0026 * soft) * x * (1.0 - x).exp()
-        } else {
-            0.0
-        }
-    });
     let light: Vec<f32> = each(on.len(), |i| {
         seen(
             &who[i],
@@ -696,16 +685,17 @@ pub fn put(
         render_uv: mesh.uv.clone(),
         flat: flat.into_iter().map(|(_, p)| p).collect(),
         render_indices: mesh.indices.clone(),
-        pressure: press.clone(),
+        // (What is worn changes nothing of a body: nothing of it is pressed.)
+        pressure: vec![0.0; mean.len()],
         coverage: far.clone(),
         hides: hides.clone(),
+        settled: Default::default(),
     };
     Put {
         mesh,
         follows: whose,
         maps,
         hides,
-        press,
         far,
         fitted,
     }

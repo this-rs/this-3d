@@ -1,8 +1,8 @@
 # People sewn cloth: retained native drape state
 
 The render mesh of a garment is not its physical pattern. The same native
-cloth point may have several render ranks at a UV seam; the four turned hem
-rows include inner strips at different offsets. Skin weights and normalized
+cloth point may have several render ranks at a UV seam; the five turned hem
+rows include three inner strips at different offsets. Skin weights and normalized
 texture coordinates alone cannot establish metric rest lengths, sewn edges,
 friction, layer stiffness or the state that created a fold.
 
@@ -16,17 +16,20 @@ a solver based on inferred render rest lengths.
 
 `fabric::finish_retained` is the same native finish calculation with an
 additional render-point map in rank order: physical cloth point, panel,
-flat and normalized UV coordinates, outer or one of four hem rows. The
-existing `fabric::finish` signature is preserved. `Record::surface_on`
-reconstructs the same geometric hem formulas on a new set of native cloth
-points, refusing topology or flat-pattern changes. This does not mutate UVs,
+flat and normalized UV coordinates, outer or one of five hem rows.
+`fabric::finish` takes one more argument: what the garment falls over, which it
+follows. `Record::surface_on` lays the three inner strips of a hem under the
+cloth where that cloth is (`fabric::inside`, the one rule for both), on a new
+set of native cloth points, refusing topology or flat-pattern changes. This does not mutate UVs,
 indices, textures or skin bindings. It is not a second cloth solver.
 
 The optional GLB Portrait primitive metadata `extras.this.cloth` reports
-status and schema (`THISCLT1`) and a bufferView when retained. It is a
+status and schema (`THISCLT2`) and a bufferView when retained. It is a
 compressed, versioned record with exact native pattern, Stuff, dynamic
 speeds, hinge memory, pins, panel and cut data, render correspondence and
 the final exported bind positions/normals plus cloth-to-export translation.
+(`THISCLT1` had four hem rows, and strips that went straight in: they came out
+wherever a cloth goes round. It is refused, not read as the other.)
 The final bind geometry is separate because the native neckline
 accommodation and grounding occur after the physical garment is made.
 Its difference is not a dynamic displacement law. The producer explicitly

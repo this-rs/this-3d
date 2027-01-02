@@ -46,6 +46,16 @@ pub struct Hair {
     pub brown: f32,
     pub red: f32,
     pub brows: f32,
+    /// How much of it grows on the body: 0 none, 1 much.
+    pub body: f32,
+    pub combed: Comb,
+}
+/// How hair that is short, but long enough for a comb, goes on top: forward, over the brow; back; or to a side (1, its left; −1), from a parting on the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Comb {
+    Forward,
+    Back,
+    Aside(f32),
 }
 
 /// The ways faces differ that are only of one side against the other. (Two halves of a face are, on average, less than a millimetre apart.)
@@ -82,6 +92,8 @@ pub struct Build {
     pub fall: f32,
     /// How wide its shoulders are, how big its waist, and its hips, for its height and its weight: likewise, where that is asked.
     pub outline: [Option<f32>; 3],
+    /// How tall it holds itself: 0 as most people do, 1 straight, less than 0 bent. The young do, and age bends them.
+    pub tall: f32,
     pub ways: [f32; crate::frame::WAYS],
 }
 
@@ -105,6 +117,9 @@ impl Build {
             set: (0.8 * Dice(seed ^ 0x5E7).normal()).clamp(-1.6, 1.6),
             fall: (0.7 * Dice(seed ^ 0xFA11).normal()).clamp(-1.4, 1.4),
             outline: [None; 3],
+            tall: (1.0 - 1.3 * lisse(40.0, 85.0, age)
+                + 0.18 * Dice(seed ^ 0x7A11).normal().clamp(-2.0, 2.0))
+            .clamp(-0.8, 1.3),
             ways: std::array::from_fn(|_| (0.6 * d.normal()).clamp(-1.5, 1.5)),
         }
     }
@@ -169,6 +184,29 @@ impl Genes {
             brown,
             red,
             brows: d.within(0.75, 1.2) * if man > 0.5 { 1.15 } else { 0.85 },
+            // (It comes until thirty-five.)
+            body: {
+                let mut d = Dice(seed ^ 0xD0_4E5);
+                d.bits();
+                if man > 0.5 {
+                    (0.55 + 0.22 * d.normal().clamp(-2.0, 2.0))
+                        * (0.65 + 0.35 * lisse(17.0, 34.0, age))
+                } else {
+                    (0.40 + 0.20 * d.normal().clamp(-1.8, 1.8)).max(0.0)
+                }
+            },
+            combed: {
+                let mut d = Dice(seed ^ 0x00C0_4B00);
+                d.bits();
+                let (which, side) = (d.one(), if d.one() < 0.7 { 1.0 } else { -1.0 });
+                if which < 0.6 {
+                    Comb::Aside(side)
+                } else if which < 0.9 {
+                    Comb::Back
+                } else {
+                    Comb::Forward
+                }
+            },
         };
         // An iris is brown but for a third of fair people.
         let iris = if melanin > 0.33 || d.one() < 0.45 {

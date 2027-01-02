@@ -265,6 +265,8 @@ pub struct Cloth {
     pub flat: Vec<[Vec2; 3]>,
     /// How many times stiffer than one layer each triangle is: a hem is folded on itself, a collar is lined.
     pub stiff: Vec<f32>,
+    /// How much narrower each triangle was made than it is on its piece (1: as it is): what a tailor takes in darts, for a flat cloth to go around what is round. (None: none is.)
+    pub eased: Vec<f32>,
     /// Edges that a thread draws in (each from its lower point to its higher one).
     pub drawn: std::collections::HashSet<(u32, u32)>,
     /// How far each point can be, at the most, from one of those that carry it: a long cloth does not lengthen under its own weight, however few steps it is given.
@@ -314,6 +316,10 @@ const STEPS: usize = 10;
 impl Drape {
     pub fn new(cloth: Cloth, stuff: Stuff) -> Self {
         let n = cloth.places.len();
+        let laid = |k: usize| {
+            let much = cloth.eased.get(k).copied().unwrap_or(1.0);
+            cloth.flat[k].map(|q| Vec2::new(q.x * much, q.y))
+        };
         let mut mass = vec![0.0f32; n];
         // Each edge with the triangles on its sides.
         let mut edges: std::collections::BTreeMap<(u32, u32), Vec<(usize, usize)>> =
@@ -335,7 +341,7 @@ impl Drape {
         );
         for ((a, b), sides) in &edges {
             let on = |(k, c): (usize, usize)| {
-                let f = &cloth.flat[k];
+                let f = laid(k);
                 f[(c + 1) % 3] - f[c]
             };
             let length = sides.iter().map(|s| on(*s).length()).sum::<f32>() / sides.len() as f32;
@@ -357,7 +363,7 @@ impl Drape {
             if let [s, t] = sides[..] {
                 // How the two triangles would lie flat, side by side: what folds them away from that is resisted.
                 let away = |(k, c): (usize, usize)| {
-                    let f = &cloth.flat[k];
+                    let f = laid(k);
                     let (p, q, r) = (f[c], f[(c + 1) % 3], f[(c + 2) % 3]);
                     let e = q - p;
                     let l = e.length().max(1e-6);
@@ -657,6 +663,7 @@ mod tests {
             })
             .collect();
         Cloth {
+            eased: Vec::new(),
             places: (0..(n + 1) * (n + 1))
                 .map(|i| {
                     let q = at(i);

@@ -26,7 +26,7 @@ jobs:
           {"seed":31,"sex":"woman","age":26,"wears":{"top":"sports top","bottom":"leggings"},"picture":512,"strands":0.1,"for":"portrait"}
           JSON
           cargo check --locked -p this-3d-people --no-default-features
-          cargo test --locked -p this-3d-people --lib shared_fit_tests::exact_share_and_forced_collision_refused -- --nocapture
-          cargo run --locked -p this-3d-people --example fitted_witness -- "${RUNNER_TEMP}/fitted-witness/sheet.json" "${RUNNER_TEMP}/fitted-witness/with.glb" "${RUNNER_TEMP}/fitted-witness/without.glb"
+          cargo test --locked --release -p this-3d-people --lib shared_fit_tests::exact_share_and_forced_collision_refused -- --nocapture
+          cargo run --locked --release -p this-3d-people --example fitted_witness -- "${RUNNER_TEMP}/fitted-witness/sheet.json" "${RUNNER_TEMP}/fitted-witness/with.glb" "${RUNNER_TEMP}/fitted-witness/without.glb"
           node scripts/check-fitted-state-parity.mjs "${RUNNER_TEMP}/fitted-witness/without.glb" "${RUNNER_TEMP}/fitted-witness/with.glb"
-          cargo run --locked -p this-3d-people --example fitted_pose -- "${RUNNER_TEMP}/fitted-witness/sheet.json"
+          cargo run --locked --release -p this-3d-people --example fitted_pose -- "${RUNNER_TEMP}/fitted-witness/sheet.json"

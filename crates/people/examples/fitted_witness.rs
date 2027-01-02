@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let a = view["byteOffset"].as_u64().unwrap_or(0) as usize;
                 let n = view["byteLength"].as_u64().unwrap() as usize;
                 let packed_garment = &bin[a..a + n];
-                assert_eq!(f["schema"], "THISFIT2-PACK1");
+                assert_eq!(f["schema"], "THISFIT3-PACK1");
                 assert_eq!(f["rawBytes"], bytes.len());
                 let support_view = f["supportBufferView"].as_u64().unwrap() as usize;
                 support_views.insert(support_view);

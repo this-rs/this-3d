@@ -154,6 +154,8 @@ pub(crate) struct SourceInput<'a> {
     pub morphs: &'a [Vec<(u32, Vec3, Vec3)>],
     // Actual source quads→triangles list from the skin producer before cut.
     pub corners: [&'a [[u32; 3]]; 2],
+    /// Where its skin gives way to that of its body.
+    pub line: &'a body::Line,
 }
 
 fn valid_triangle(t: [Vec3; 3]) -> bool {
@@ -540,7 +542,7 @@ pub(crate) fn capture(input: SourceInput<'_>, p: &Person) -> Result<SupportAtlas
                 return Err(SupportRefusal::Identity);
             }
             let support = source.map(|j| lookup[j as usize]);
-            let cut = p.body.is_some() && !body::over(input.positions, *source);
+            let cut = p.body.is_some() && !body::over(input.positions, *source, input.line);
             let equal = old[0] == old[1] && old[1] == old[2];
             let render_slot = if cut && equal {
                 RenderSlot::BodyCut

@@ -340,6 +340,25 @@ jobs:
           fi
           node scripts/check-controlled-defects.mjs --part ${{ matrix.part }}/6
 
+  # People drawn by lot are looked at from all around, standing and walking; and those that were measured once are measured again: what was right about them stays so.
+  people:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lot: [same, 1, 11, 21, 31]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Nobody with a fault
+        run: |
+          cargo build --release --locked --quiet -p this-3d-people --example inspect
+          if [ "${{ matrix.lot }}" = same ]; then
+            target/release/examples/inspect same crates/people/data/people.json
+          else
+            target/release/examples/inspect draw ${{ matrix.lot }} 10
+          fi
+
   lab:
     runs-on: ubuntu-latest
     steps:

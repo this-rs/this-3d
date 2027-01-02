@@ -202,6 +202,11 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
     let fair = 1.0 - lisse(0.1, 0.55, g.melanin);
     let man = lisse(-0.3, 0.5, g.sex);
     let lean = (0.75 - 0.35 * g.build.weight + 0.25 * man + 0.35 * old).clamp(0.2, 1.5);
+    let veins = crate::veins::Veins::of(g.seed);
+    let stands = ((0.42 - 0.26 * g.build.weight + 0.10 * g.build.muscle.max(-1.0))
+        * (0.55 + 0.45 * man)
+        + 0.35 * old)
+        .clamp(0.08, 1.15);
     let bones = &Frame::shipped().joints;
     let [knee, ankle, shoulder, hip] =
         ["l_lowleg", "l_foot", "l_uparm", "l_upleg"].map(|k| bones[joint(k)]);
@@ -255,7 +260,23 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
         m += sun
             * (0.09 * spots(q, 0.0040, 0.05 + 0.05 * old, [0.000_3, 0.000_9], own + 20)
                 + old * 0.16 * spots(q, 0.013, 0.03 + 0.22 * old, [0.001, 0.0036], own + 30));
-        let mole = spots(q, 0.034, 0.03, [0.000_5, 0.001_3], own + 40) * (1.0 - palm);
+        // (Some tens of moles, more where the sun goes, few that are large.)
+        let mole = spots(q, 0.012, 0.030 + 0.045 * out, [0.000_7, 0.001_3], own + 40).max(spots(
+            q,
+            0.030,
+            0.035 + 0.03 * out,
+            [0.001_3, 0.002_4],
+            own + 41,
+        )) * (1.0 - palm)
+            * (0.35 + 0.65 * fair);
+        // (Where skin rubs or folds it is darker: under an arm, on a knee; where the sun never goes, inside an arm, it is paler.)
+        let under = line(
+            side.distance(shoulder + Vec3::new(0.017, -0.105, 0.017)),
+            0.036,
+        );
+        let kneecap = line(side.distance(knee + Vec3::new(0.0, 0.0, 0.055)), 0.040);
+        let inside = lisse(0.2, -0.7, n.y) * lisse(0.20, 0.28, p.x.abs()) * (1.0 - z.hand);
+        m += deep * (0.16 * under + 0.10 * kneecap - 0.09 * inside);
         m *= 1.0 - 0.55 * palm * lisse(0.12, 0.5, g.melanin);
         // Its blood. It is near the surface where a joint is under little flesh, and at the ends of the limbs, where it goes slowly; there is less of it over a belly and a flank.
         let near = |at: Vec3, wide: f32| (-(side.distance(at) / wide).powi(2)).exp();
@@ -265,11 +286,11 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
         let belly = lisse(hip.y, hip.y + 0.10, p.y)
             * lisse(shoulder.y - 0.10, shoulder.y - 0.25, p.y)
             * lisse(0.20, 0.12, p.x.abs());
-        let mut b = g.blood + MORE - 0.22 + 0.55 * z.hand + 0.60 * palm;
+        let mut b = g.blood + MORE - 0.22 + 0.38 * z.hand + 0.70 * palm;
         b += 0.95 * cap + 0.45 * far + 0.45 * tops * own_part - 0.18 * belly + 0.18 * calf;
-        b += (0.8 + 0.4 * own_part) * db
-            + 0.34 * own_part * cloud(q, 0.055, own + 53)
-            + (0.20 + 0.10 * own_part) * cloud(q, 0.018, own + 52);
+        b += (0.8 - 0.2 * own_part) * db
+            + 0.18 * own_part * cloud(q, 0.055, own + 53)
+            + 0.20 * cloud(q, 0.018, own + 52);
         // (A net of small vessels, seen through a fair skin: paler in its meshes.)
         let mesh = {
             let e = q + Vec3::splat(cloud(q, 0.02, own + 57)) * 0.006;
@@ -277,6 +298,14 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
             line((d - a) / 0.35, 1.0)
         };
         b += 0.22 * own_part * mesh * (0.4 + 0.6 * far.max(calf)) * (0.3 + 0.7 * fair);
+        // (Seen from near no skin is one colour: blood comes and goes in it by a few millimetres, around the pores the hairs come out of.)
+        let pores = spots(q, 0.0034, 0.55, [0.000_35, 0.000_8], own + 59);
+        let hairy = (0.35 + 0.65 * man) * (1.0 - palm) * (1.0 - 0.7 * back);
+        b += (1.0 - palm)
+            * (0.26 * cloud(q, 0.0042, own + 60)
+                + 0.20 * cloud(q, 0.0100, own + 61)
+                + 0.42 * pores * hairy);
+        m += (1.0 - palm) * deep * 0.045 * cloud(q, 0.0030, own + 62);
         // (A palm is mottled: blood comes and goes in it.)
         b += palm * (0.35 * cloud(q, 0.0032, own + 55) + 0.30 * cloud(q, 0.009, own + 56));
         // The relief: the fine net of lines, longer across the fingers and the wrist, a few pores, the slack of age.
@@ -423,24 +452,11 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
             // (The ball of the thumb and the edge of the hand are full of blood.)
             b += 0.35 * palm * lisse(0.35, 0.9, z.across.abs());
         }
-        // Veins, on the back of a hand and inside a forearm: branches that rise a little, blue.
-        let arm = lisse(0.33, 0.42, p.x.abs());
-        let vein = {
-            let e = q + Vec3::new(
-                cloud(q, 0.016, own + 81),
-                cloud(q, 0.016, own + 82),
-                cloud(q, 0.016, own + 83),
-            ) * 0.0045;
-            let (a, d, _) = cells(e * Vec3::new(1.0, 0.42, 1.0), 0.0150, own + 80);
-            line((d - a) / 0.10, 1.0) * lisse(-0.35, 0.25, cloud(q, 0.03, own + 84))
-        };
-        let vein = vein
-            * arm
-            * (1.0 - palm)
-            * if z.finger.is_some() { 0.25 } else { 1.0 }
-            * lean.min(1.3)
-            * (0.45 + 0.55 * back);
-        high += 0.000_55 * vein;
+        // Its veins: they stand out on who is lean, on who works, on a man more, and with the years; and one sees them blue through a fair skin.
+        let [vein, blue] = veins.at(p);
+        let vein = vein * stands * (1.0 - palm);
+        let blue = blue * (0.45 + 0.55 * stands.min(1.0)) * (1.0 - palm);
+        high += 0.000_95 * vein;
         // An elbow folds and darkens.
         let elbow = elbows
             .iter()
@@ -482,7 +498,7 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
         let mut c = tone(m.clamp(0.0, 1.0), b + 0.30 * fold) * (dw - 0.07).exp();
         c *= Vec3::ONE.lerp(
             Vec3::new(0.80, 0.93, 0.98),
-            (0.55 * vein * (0.35 + 0.65 * fair)).min(0.8),
+            (0.95 * blue * (0.25 + 0.75 * fair)).min(0.9),
         );
         c *= 1.0 - 0.12 * fold.min(1.0);
         c = c.lerp(tone((g.melanin * 0.55 + 0.52).min(1.0), 1.0), 0.8 * mole);

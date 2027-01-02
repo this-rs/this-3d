@@ -86,10 +86,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let f = w.fitted_cloth.as_ref().unwrap();
     let neutral = f.refit_support(&f.support_positions, &f.support_normals, 1_000_000_000)?;
     assert_eq!(neutral.physical, f.positions);
-    assert_eq!(neutral.mesh.places, w.mesh.places);
-    assert_eq!(neutral.mesh.normals, w.mesh.normals);
+    // The fit, rank by rank; what is worn of it was settled over the skin afterwards, and not by much.
+    let ranks =
+        |v: &[Vec3]| -> Vec<Vec3> { f.render_rank.iter().map(|(i, _)| v[*i as usize]).collect() };
+    assert_eq!(neutral.mesh.places, ranks(&f.positions));
+    assert_eq!(neutral.mesh.normals, ranks(&f.normals));
     assert_eq!(neutral.mesh.uv, w.mesh.uv);
-    assert_eq!(neutral.mesh.indices, w.mesh.indices);
+    assert_eq!(neutral.mesh.indices, f.render_indices);
+    let settled = w
+        .mesh
+        .places
+        .iter()
+        .zip(&neutral.mesh.places)
+        .map(|(a, b)| a.distance(*b))
+        .fold(0.0f32, f32::max);
+    assert!(settled <= this_3d_people::close_fit::SETTLES);
+    println!("worn_from_fit_mm={:.2}", settled * 1000.);
     assert!(
         f.refit_support(&f.support_positions, &f.support_normals, 1)
             .is_err()
@@ -183,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refit = f.refit_support(&sp, &sn, 1_000_000_000)?;
         let fit_ms = ts.elapsed().as_secs_f64() * 1000.;
         assert_eq!(refit.mesh.uv, w.mesh.uv);
-        assert_eq!(refit.mesh.indices, w.mesh.indices);
+        assert_eq!(refit.mesh.indices, f.render_indices);
         let (direct, oracle_a) =
             fit_contacts::contacts(&xyz(&sp), &skin_indices, &xyz(&gp), &garment_indices);
         let (fixed, oracle_b) = fit_contacts::contacts(

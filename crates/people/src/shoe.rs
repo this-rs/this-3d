@@ -383,6 +383,10 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
             (0.0070, -0.0040),
             (0.0072, -0.016),
             (0.0072, -0.034),
+            // (And it has a bottom: a heel that rises shows the inside of a shoe.)
+            (0.0100, -0.050),
+            (0.5, -0.052),
+            (1.0, -0.052),
         ]
         .into_iter()
         .enumerate()
@@ -392,9 +396,17 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
                 .map(|i| {
                     let b = before[i];
                     let p = Vec2::new(b.x, b.z);
-                    let p = p + (c - p).normalize_or_zero() * w;
+                    let p = if w < 0.1 {
+                        p + (c - p).normalize_or_zero() * w
+                    } else {
+                        p.lerp(c, w)
+                    };
                     m.point(
-                        Vec3::new(p.x, b.y + y, p.y),
+                        Vec3::new(
+                            p.x,
+                            (b.y + y).max(if y < -0.03 { 0.012 } else { f32::MIN }),
+                            p.y,
+                        ),
                         Vec2::new(i as f32 / AROUND as f32 * long, far[i] + 0.004 * k as f32),
                         if k > 2 { Part::Lining } else { Part::Trim },
                     )

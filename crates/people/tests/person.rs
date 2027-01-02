@@ -710,7 +710,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
         }
     }
     assert!(
-        (40_000..=100_000).contains(&triangles) && vertices <= 90_000,
+        (40_000..=110_000).contains(&triangles) && vertices <= 90_000,
         "{triangles} triangles, {vertices} vertices"
     );
     // Eight expressions, told for every vertex of each skin; the hair apart, on the head.
@@ -748,7 +748,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
             &doc["meshes"][nodes[hair]["mesh"].as_u64().unwrap() as usize]["primitives"][0]["indices"]
         ) > 9_000
     );
-    // The blink still shuts a lid: a centimetre of way, or nearly.
+    // The blink still shuts a lid: a centimetre of way, or nearly. (On the coarse surface it goes three millimetres further: a beak, under the other one.)
     let blink = names.iter().position(|n| *n == "eye-blink").unwrap();
     let (moved, _) = read(
         doc["meshes"][0]["primitives"][0]["targets"][blink]["POSITION"]
@@ -762,7 +762,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
         .map(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt())
         .fold(0.0, f32::max);
     assert!(
-        (0.005..0.016).contains(&most),
+        (0.005..0.0125).contains(&most),
         "a lid moves by {most}: it shuts, and does not go past the other one"
     );
     scene_lid_witness(&doc, bin).unwrap();
@@ -896,7 +896,7 @@ fn a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two() {
         };
         let ref_ = &primitive["extras"]["this"]["cloth"];
         assert_eq!(ref_["status"], "retained");
-        assert_eq!(ref_["schema"], "THISCLT1");
+        assert_eq!(ref_["schema"], "THISCLT2");
         let v = &doc["bufferViews"][ref_["bufferView"].as_u64().unwrap() as usize];
         let from = v["byteOffset"].as_u64().unwrap() as usize;
         let size = v["byteLength"].as_u64().unwrap() as usize;

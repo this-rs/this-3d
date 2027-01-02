@@ -8,7 +8,7 @@ use glam::{Vec2, Vec3};
 
 /// The radius of the cornea and of the ball, where they meet, and how far the cornea stands out (millimetres).
 const CORNEA: f32 = 7.8;
-const BALL: f32 = 12.0;
+pub const BALL: f32 = 12.0;
 const APEX: f32 = 2.7;
 /// From the front of the cornea to the point the eye turns about, in metres.
 pub const DEEP: f32 = 0.013_15;

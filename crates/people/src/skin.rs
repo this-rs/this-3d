@@ -246,8 +246,9 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
             - 0.05 * z.neck);
     // What a real skin was measured to vary by, at each scale: in pigment, in blood, and in how light it is. (`matched`)
     let [dm, db, dw] = crate::matched::varies(q, z.cheek.max(z.nose).max(0.6 * z.chin), own);
-    // (The pigment follows how much of it there is; it is a dark skin that has the most to lose or gain.)
-    m += dm * (deep / 0.31).min(2.2) + 0.04 * deep * cloud(q, 0.03, own + 4);
+    // (The pigment follows how much of it there is, up to that of a tanned skin; and no place of it is a stain: past a few hundredths it gains less and less.)
+    let dm = dm * (deep / 0.31).min(1.25);
+    m += 0.05 * (dm / 0.05).tanh() + 0.04 * deep * cloud(q, 0.03, own + 4);
     let freckles =
         g.freckles * fair * sun * lisse(0.25, 0.9, z.cheek.max(z.nose).max(0.5 * z.forehead) + 0.2);
     m += 0.5
