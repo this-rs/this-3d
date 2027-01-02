@@ -81,7 +81,7 @@ impl Hair {
             self.gone = 0.75 * lisse(42.0, 88.0, age) * d.one().powf(1.3);
         }
         let how = d.one();
-        if self.curl > 0.62 && self.top > 0.006 {
+        if self.curl > crate::hairdo::COILS && self.top > 0.006 {
             if how < 0.36 {
                 self.style = Style::Afro;
                 self.top = if man > 0.5 {
@@ -378,7 +378,7 @@ impl Genes {
             b.hair.red
         };
         c.hair.curl = (a.hair.curl + b.hair.curl) * 0.5;
-        if c.hair.curl < 0.62 && c.hair.style != Style::Loose {
+        if c.hair.curl < crate::hairdo::COILS && c.hair.style != Style::Loose {
             c.hair.style = Style::Loose;
         }
         c.iris = if d.one() < 0.5 { a.iris } else { b.iris };

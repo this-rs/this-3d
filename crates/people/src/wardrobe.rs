@@ -39,7 +39,7 @@ pub fn leaf(d: Arc<Design>) -> Result<Bouture<Design>, Refusal> {
     )
 }
 
-fn selected(solution: &Solution<'_, Design>, path: &str) -> Result<Design, Refusal> {
+pub(crate) fn selected(solution: &Solution<'_, Design>, path: &str) -> Result<Design, Refusal> {
     let checked = solution.project(path)?;
     let source = checked.brief();
     // A caller can also put a Design in an unrelated finite model.

@@ -97,6 +97,7 @@ pub(crate) fn wishes(d: &Design) -> Result<Vec<Wish>, String> {
             h.brown,
             h.red,
             h.brows,
+            h.sun,
         ]
         .iter()
         .all(|x| x.is_finite())
@@ -106,7 +107,7 @@ pub(crate) fn wishes(d: &Design) -> Result<Vec<Wish>, String> {
         || !(0.0..=1.0).contains(&g.melanin)
         || !(0.5..=1.6).contains(&g.blood)
         || !(0.0..=1.0).contains(&g.freckles)
-        || ![h.curl, h.gone, h.grey, h.brown, h.red]
+        || ![h.curl, h.gone, h.grey, h.brown, h.red, h.sun]
             .iter()
             .all(|v| (0.0..=1.0).contains(v))
         || !(0.4..=1.6).contains(&h.brows)
@@ -120,6 +121,7 @@ pub(crate) fn wishes(d: &Design) -> Result<Vec<Wish>, String> {
         || !(0.0..=0.6).contains(&h.top)
         || !(0.0..=0.6).contains(&h.sides)
         || !(0.0..=0.05).contains(&h.beard)
+        || !crate::hairdo::can(h)
         || !d.finish.side.is_power_of_two()
         || !(256..=8192).contains(&d.finish.side)
         || d.finish.rounds > 2
@@ -468,12 +470,15 @@ mod tests {
             }
         }
         let direct = Design::anyone(11);
-        let mutants: [fn(&mut Design); 5] = [
+        let mutants: [fn(&mut Design); 7] = [
             |d| d.genes.build.weight = -3.21,
             |d| d.genes.build.muscle = 4.01,
             |d| d.genes.build.bust = f32::NAN,
             |d| d.genes.build.set = 2.01,
             |d| d.genes.build.outline[1] = Some(f32::INFINITY),
+            |d| d.genes.hair.sun = 1.01,
+            // (Hair that does not coil does not stand.)
+            |d| (d.genes.hair.style, d.genes.hair.curl) = (crate::genes::Style::Afro, 0.2),
         ];
         assert!(wishes(&direct).is_ok());
         for mutation in mutants {

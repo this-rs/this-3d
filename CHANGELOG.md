@@ -45,6 +45,9 @@ This file starts on 24 December 2026. What came before is told by the
   partings, brows and greys that follow the years. `_FIBRE` is new beside each point of long hair, and `living_hair_lived` reads it. **Changed**: `locks::Long` holds as many points as its
   hair needs (`nodes` is a `Vec`, `NODES` is gone) and its colour is asked of it (`Long::at`); `locks::grow` takes what it lies on and its ropes; curly hair is as long as its hairs are,
   and so looks shorter; dark curly heads are drawn worn in one of the three ways. `this_3d_surface::strew` is the question of what has room.
+- **A hairdo is a cutting** in [people](docs/boutures.md#une-coiffure-sur-plusieurs-têtes) (`hairdo`): how hair is worn, coils and is cut, taken from one head, composed with others and with
+  a wardrobe by the common solver. The same through the years, six heads of which no two are alike, or the proof that there are none. What no head can wear is refused by `Design::admitted_person`
+  too, for a `Design` written in Rust; sheets are read as before.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the

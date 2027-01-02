@@ -140,7 +140,8 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
     and the wider they are, and each stands for several.
   - *How it is worn*: loose; combed out and cut round; or wound into ropes (`ropes`). How many ropes a head has room for is a question for the solver
     ([`strew`](surface.md#what-has-room)); as thick as the hair of their section makes them, they fall until they rest on the head, on the shoulders and on one another, and none goes
-    through another.
+    through another. What no head can wear — hair that hangs straight combed out into a ball, ropes a finger long — is refused, or made to coil where a sheet asks for it. Each way to wear
+    it is a cutting ([`hairdo`](boutures.md#une-coiffure-sur-plusieurs-têtes)): the same one through the years, or a crowd where no two are alike.
   - *What it is along its length* (`fibre`): two pigments, brown and red, by what each takes of the light. The tip is years older than the root: the sun has taken more of its brown, which
     goes through copper to gold; its scales have lifted, so that it bends light less (from 1.55 down to about 1.48) and shines less and wider; and a hair that turned white two years ago is
     still dark further down. A white one has no pigment, and light goes through it.

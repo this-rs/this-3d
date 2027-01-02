@@ -1,6 +1,14 @@
 //! Heads of hair, looked at by their numbers: what coils, what stands, what is wound, and what the sun did to it.
 use glam::Vec3;
-use this_3d_people::{design::Design, glb, locks::Long, person::Person};
+use std::sync::Arc;
+use this_3d_generation::Budget;
+use this_3d_people::{
+    design::Design,
+    glb,
+    hairdo::{self, CURL, SIDES, STYLE, TOP},
+    locks::Long,
+    person::Person,
+};
 
 fn someone(hair: &str) -> Person {
     Design::read(&format!(
@@ -9,6 +17,27 @@ fn someone(hair: &str) -> Person {
     .unwrap()
     .person()
     .unwrap()
+}
+/// The same person, with the hair of a cutting that was asked for these four.
+fn planted(style: i32, curl: i32, top: i32, sides: i32) -> Person {
+    let of = Design::read(
+        r#"{ "seed": 7, "sex": "woman", "age": 34, "skin": 0.7, "body": false, "picture": 512, "hair": { "grey": 0, "gone": 0, "top": 0.15 } }"#,
+    )
+    .unwrap();
+    let mut plan = hairdo::leaf(Arc::new(of)).unwrap();
+    for (port, asked) in [(STYLE, style), (CURL, curl), (TOP, top), (SIDES, sides)] {
+        plan.require(&[("", port)], |v| v[0] == asked).unwrap();
+    }
+    let budget = Budget {
+        conflicts: 1_000,
+        decisions: 10_000,
+        propagations: 1_000_000,
+        steps: 1_000_000,
+    };
+    let solution = plan.solve(1, budget).unwrap();
+    let made = hairdo::admit(&solution, "", None).unwrap();
+    assert!(made.evidence().long_hairs > 4_000);
+    made.into_parts().1
 }
 fn all(p: &Person) -> Vec<&Long> {
     p.locks.iter().flatten().collect()
@@ -184,7 +213,7 @@ fn an_afro_is_round_and_stands_as_far_as_it_was_asked() {
 
 #[test]
 fn what_is_wound_hangs_in_ropes_and_short_hair_coils_on_the_head() {
-    let p = someone(r#""style": "locks", "top": 0.22, "sides": 0.2"#);
+    let p = planted(2, 90, 220, 220);
     is_sound(&p, "locks");
     // Half-way down, a hair has many others within a rope's width, and few just past it.
     let half: Vec<Vec3> = all(&p)

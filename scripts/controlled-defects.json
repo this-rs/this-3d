@@ -31468,6 +31468,50 @@
    "fails": [
     "a_ringlet_is_drawn_out_where_more_of_it_hangs"
    ]
+  },
+  {
+   "id": "hairdos-that-nothing-forbids",
+   "issue": 0,
+   "why": "Hair that hangs straight is combed out into a ball, because nothing says that it cannot.",
+   "file": "crates/people/src/hairdo.rs",
+   "find": "m.require(&[STYLE, CURL], |v| coils(v[0], v[1]))?;",
+   "replace": "m.require(&[STYLE, CURL], |v| coils(v[0], v[1]) || true)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "no_two_heads"
+   ],
+   "fails": [
+    "no_two_heads_of_a_crowd_are_alike_and_none_is_impossible"
+   ]
+  },
+  {
+   "id": "clothes-of-someone-else",
+   "issue": 0,
+   "why": "Composed by their paths alone, a head of thirty is put in the clothes cut for the body of eighty.",
+   "file": "crates/people/src/hairdo.rs",
+   "find": "if same != d {",
+   "replace": "if false && same != d {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "a_hairdo_goes"
+   ],
+   "fails": [
+    "a_hairdo_goes_through_the_years_and_under_clothes"
+   ]
   }
  ]
 }
