@@ -133,6 +133,9 @@ pub const SHOES: [(&str, shoe::Last); 3] = [
     ("none", shoe::TRAINER),
 ];
 
+/// How many of each are for the street: those that are drawn by lot, the first of each list.
+pub const DRAWN: [usize; 3] = [4, 3, 2];
+
 /// What is worn: which of each, and its colour (in light).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Attire {

@@ -14,6 +14,7 @@ use crate::inspect::{Fault, Someone};
 use crate::mood;
 use crate::person::{Finish, Person};
 use crate::speech::{self, Play, Reads};
+use crate::wardrobe;
 use glam::Vec3;
 use serde_json::{Map, Value};
 
@@ -532,9 +533,10 @@ impl Design {
 
     /// The same, looked at from all around as they stand, walk and hold their arms up (`inspect`): with it, whatever is still wrong, and how many times they were dressed again. Whoever was not
     /// told what to wear (`dressed`) wears something else, up to three times, when what they were given does not hold as they move: bones carry a loose cloth, and it does not give way to an
-    /// elbow as it would.
+    /// elbow as it would. What they wore is a choice that the solver makes (`wardrobe`): what was seen not to hold is one that it may not make again, and it keeps the rest, colours too.
     pub fn sound(&mut self, dressed: bool) -> Result<(Vec<u8>, Vec<Fault>, u64), String> {
         let mut turn = 0;
+        let mut others: Option<wardrobe::Others> = None;
         loop {
             let f = self.file()?;
             let who = Someone::read(&f)?;
@@ -543,10 +545,14 @@ impl Design {
                 return Ok((f, faults, turn));
             }
             turn += 1;
-            self.wears = Attire {
-                apart: self.wears.apart,
-                ..Attire::drawn(self.genes.seed ^ (turn << 24))
+            let plan = match &mut others {
+                Some(plan) => plan,
+                None => others.insert(wardrobe::Others::of(self)?),
             };
+            match plan.but(&self.wears, &faults)? {
+                Some(wears) => self.wears = wears,
+                None => return Ok((f, faults, turn - 1)),
+            }
         }
     }
 }

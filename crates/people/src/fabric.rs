@@ -114,6 +114,9 @@ pub struct Dye {
 /// cloth goes round, and come out through it.)
 pub(crate) const STRIPS: [(f32, f32); 3] = [(0.002, 0.0), (0.010, 0.0025), (0.020, 0.0050)];
 
+/// Three points of a cloth, and how much each counts at a place between them.
+pub(crate) type Shares = [(u32, f32); 3];
+
 /// Where a cloth is nearest to a place, which way it faces there, and which of its points that is between, by how much each. (`n`: which way, if it has none. Of the same limb: a cuff
 /// that hangs against a hem is nearer to it than its own cloth. `sleeves`: whether its third and its fourth pieces are.)
 pub(crate) fn inside(
@@ -124,7 +127,7 @@ pub(crate) fn inside(
     q: Vec3,
     n: Vec3,
     part: u8,
-) -> Option<(Vec3, Vec3, [(u32, f32); 3])> {
+) -> Option<(Vec3, Vec3, Shares)> {
     let sleeve = |p: u8| sleeves && (p == 2 || p == 3);
     let (_, on, t) = cloth
         .triangles

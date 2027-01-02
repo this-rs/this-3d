@@ -1,11 +1,13 @@
 //! Compose native outfits. The three ports select catalogue cuts only.
 //! Dyes and every other authoring field stay with their original person.
 use crate::{
-    attire::{BOTTOMS, SHOES as SHOE_CUTS, TOPS},
+    attire::{Attire, BOTTOMS, SHOES as SHOE_CUTS, TOPS},
     design::Design,
+    inspect::{Fault, Layer},
     realization::{self, AdmittedPerson, PersonRefusal},
 };
 use std::sync::Arc;
+use this_3d_generation::Budget;
 use this_3d_generation::choice::{
     ChoiceModel, Refusal,
     bouture::{Bouture, Solution},
@@ -50,6 +52,53 @@ fn selected(solution: &Solution<'_, Design>, path: &str) -> Result<Design, Refus
     d.wears.bottom.0 = cuts[BOTTOM] as usize;
     d.wears.shoes.0 = cuts[SHOES] as usize;
     Ok(d)
+}
+
+/// What someone could wear instead of what was seen not to hold: the same choice, asked again with one more thing that it may not be.
+pub struct Others(Bouture<Design>);
+impl Others {
+    /// Among the clothes that are drawn by lot: nobody is undressed for want of a shirt that holds.
+    pub fn of(d: &Design) -> Result<Self, String> {
+        let mut plan = leaf(Arc::new(d.clone())).map_err(|e| format!("{e:?}"))?;
+        for (port, many) in [TOP, BOTTOM, SHOES].into_iter().zip(crate::attire::DRAWN) {
+            plan.require(&[("", port)], |v| (v[0] as usize) < many)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(Self(plan))
+    }
+
+    /// Not these again: those of them that the faults name, together. (A hole in a skin names nothing that is worn: then it is all of them.) None when nothing is left to wear.
+    pub fn but(&mut self, wears: &Attire, faults: &[Fault]) -> Result<Option<Attire>, String> {
+        const B: Budget = Budget {
+            conflicts: 1_000,
+            decisions: 5_000,
+            propagations: 100_000,
+            steps: 100_000,
+        };
+        let now = [wears.top.0, wears.bottom.0, wears.shoes.0].map(|i| i as i32);
+        let named = |of: Layer| faults.iter().any(|f| f.what.0 == of || f.what.1 == of);
+        let mut ports: Vec<usize> = [
+            (TOP, Layer::Top),
+            (BOTTOM, Layer::Bottom),
+            (SHOES, Layer::Shoe),
+        ]
+        .into_iter()
+        .filter(|(_, l)| named(*l))
+        .map(|(p, _)| p)
+        .collect();
+        if ports.is_empty() {
+            ports = vec![TOP, BOTTOM, SHOES];
+        }
+        let on: Vec<(&str, usize)> = ports.iter().map(|p| ("", *p)).collect();
+        self.0
+            .require(&on, |v| v.iter().zip(&ports).any(|(v, p)| *v != now[*p]))
+            .map_err(|e| format!("{e:?}"))?;
+        match self.0.solve(0, B) {
+            Ok(s) => Ok(Some(selected(&s, "").map_err(|e| format!("{e:?}"))?.wears)),
+            Err(Refusal::Refuted) => Ok(None),
+            Err(e) => Err(format!("{e:?}")),
+        }
+    }
 }
 
 /// One verified occurrence enters the normal native producer and measurement gate.
@@ -110,7 +159,6 @@ fn retain(body: &crate::attire::Dressed) -> Result<Vec<Textile>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use this_3d_generation::Budget;
     const B: Budget = Budget {
         conflicts: 1000,
         decisions: 5000,
@@ -164,6 +212,36 @@ mod tests {
         let fitted = textiles(&gym).unwrap();
         assert_eq!(fitted.len(), 2);
         assert!(fitted == textiles(&direct).unwrap());
+    }
+
+    #[test]
+    fn what_does_not_hold_is_not_worn_again_and_nobody_is_undressed_for_it() {
+        let d = Design::read(r#"{"seed":11,"sex":"woman","age":35,"body":true}"#).unwrap();
+        let mut others = Others::of(&d).unwrap();
+        let through = |a, b| Fault {
+            kind: crate::inspect::Kind::Through,
+            pose: 5,
+            doing: String::new(),
+            at: glam::Vec3::ZERO,
+            by: String::new(),
+            what: (a, b),
+            from: (0.0, 0.0),
+            much: 300.0,
+        };
+        let (mut wears, mut had) = (d.wears, vec![d.wears.top.0]);
+        // A skin comes through a sleeve: another top, and nothing else of it changes.
+        while let Some(next) = others
+            .but(&wears, &[through(Layer::Skin, Layer::Top)])
+            .unwrap()
+        {
+            assert!(!had.contains(&next.top.0) && next.top.0 < crate::attire::DRAWN[TOP]);
+            assert_eq!((next.bottom, next.shoes), (d.wears.bottom, d.wears.shoes));
+            assert_eq!(next.top.1, d.wears.top.1);
+            had.push(next.top.0);
+            wears = next;
+        }
+        // Each once; then the solver proves that there is none left.
+        assert_eq!(had.len(), crate::attire::DRAWN[TOP]);
     }
 
     #[test]
