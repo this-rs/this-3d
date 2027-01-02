@@ -227,7 +227,7 @@ struct Style {
     first: f32,
 }
 
-/// The way a lock takes, from its root. `q`: where the root is on the neutral head, in centimetres.
+/// The way a lock takes, from its root. `q`: where the root is on the neutral head, in centimetres; `swept`: how much a hand combs it back off the brow (0: not at all).
 #[allow(clippy::too_many_arguments)]
 fn fall(
     around: &Around,
@@ -238,6 +238,7 @@ fn fall(
     q: Vec3,
     length: f32,
     own: IVec3,
+    swept: f32,
 ) -> [Vec3; NODES] {
     // (Each stretch between two of its points in some steps: over a head, two centimetres are not straight.)
     const FINE: usize = 3;
@@ -247,16 +248,19 @@ fn fall(
     let front = lisse(1.0, 7.5, q.z);
     // (It lies down as it leaves: what lifts it is the hair under it, not its root.)
     let mut way = (normal * (0.16 + 0.30 * g.hair.curl)
-        + Vec3::X * side * (1.0 - 0.5 * style.back)
-        + Vec3::NEG_Z * (0.30 + 0.30 * front + style.back)
-        + Vec3::Y * 0.05 * front)
+        + Vec3::X * side * (1.0 - 0.5 * style.back) / (1.0 + 1.5 * swept)
+        + Vec3::NEG_Z * (0.30 + 0.30 * front + style.back + swept)
+        + Vec3::Y * (0.05 * front + 0.25 * swept))
         .normalize();
+    // (A comb goes along a head, not into it.)
+    let up = around.slope(root);
+    way = (way - up * (way.dot(up) - 0.12).min(0.0)).normalize_or(way);
     // (At the temples and behind the ears it goes back and down from the root: nothing is parted there.)
     way = way
         .lerp(
             (normal * 0.22 + Vec3::NEG_Z * 0.75 * lisse(-2.0, 4.0, q.z) + Vec3::NEG_Y * 0.8)
                 .normalize(),
-            0.92 * lisse(9.5, 6.0, q.y),
+            0.92 * lisse(9.5, 6.0, q.y) / (1.0 + swept),
         )
         .normalize_or(way);
     // (Hair on the outside lies on hair on the inside: each lock keeps off the skin by its own depth.)
@@ -320,7 +324,17 @@ fn fall(
         } else {
             Vec3::ZERO
         };
-        way = (way + heavy + (waves + aside + tied) / FINE as f32 + clings * holds).normalize();
+        // (Combed back, it goes over the top of the head before it falls.)
+        let combed = Vec3::new(0.12 * side, 0.30 * lisse(0.3, 0.0, t), -1.0)
+            * (1.1 * swept * lisse(-3.0, 2.0, c.z));
+        let combed = if far < 0.02 && swept > 0.0 {
+            let up = around.slope(p);
+            combed - up * combed.dot(up).min(0.0)
+        } else {
+            combed
+        };
+        way = (way + heavy + (waves + aside + tied + combed) / FINE as f32 + clings * holds)
+            .normalize();
         // (Near the head it lies on it, and does not leave it by its own stiffness.)
         if far < 0.02 {
             let up = around.slope(p);
@@ -399,6 +413,8 @@ struct Root<A> {
     grey: f32,
 }
 const LOCK: f32 = 0.0095;
+/// How much a lock is combed back, from not at all to right over the head: the first that clears the face is the one.
+const COMBS: [f32; 6] = [0.0, 0.25, 0.5, 0.8, 1.2, 1.8];
 const BESIDE: usize = 3;
 /// (A wisp: some tens of hairs that hold together, inside a lock.)
 const WISP: f32 = 0.0034;
@@ -409,12 +425,15 @@ fn strewn_at(c: IVec3, size: f32, salt: u32) -> Vec3 {
 }
 
 /// Whether a hair that comes from `root` has come down on a cheek or a brow here: it would go in and out of them.
-fn lies_on_the_face(p: Vec3, root: Vec3, around: &Around) -> bool {
+/// `off`: how far off the skin it is clear of it.
+fn lies_on_the_face(p: Vec3, root: Vec3, around: &Around, off: f32) -> bool {
     p.z > 0.045
         && p.x.abs() < 0.071
         && (-0.078..0.088).contains(&p.y)
         && p.distance_squared(root) > 0.008 * 0.008
-        && around.read(p) < 0.005
+        // (Going back from its root along a temple, it lies where hair does.)
+        && (p.y < root.y - 0.012 || p.z > root.z + 0.006)
+        && around.read(p) < off
 }
 
 /// Where ropes can leave the head: some places of each of these triangles.
@@ -760,14 +779,44 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         .iter()
         .map(|l| coil.reach(*l, stands).0.max(0.001))
         .collect();
-    let ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
+    let falls = |i: usize, swept: f32| {
         let (own, l) = &keys[i];
         let (root, normal, q) = (l.0 / l.4, l.1.normalize_or(Vec3::Y), l.2 / l.4);
+        fall(around, &style, g, root, normal, q, goes[i], *own, swept)
+    };
+    // (What would lie on the brow is combed back, no more than it takes, and what is beside it goes with it, less and less: cut out, it would leave a bare place.)
+    let asks: Vec<f32> = each(keys.len(), |i| {
         if stands {
-            stand(around, root, normal, q, goes[i], *own)
-        } else {
-            fall(around, &style, g, root, normal, q, goes[i], *own).to_vec()
+            return 0.0;
         }
+        COMBS
+            .into_iter()
+            .find(|c| {
+                let w = falls(i, *c);
+                !w.iter().any(|p| lies_on_the_face(*p, w[0], around, 0.009))
+            })
+            .unwrap_or(COMBS[COMBS.len() - 1])
+    });
+    let ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
+        let (own, l) = &keys[i];
+        let root = l.0 / l.4;
+        if stands {
+            return stand(
+                around,
+                root,
+                l.1.normalize_or(Vec3::Y),
+                l.2 / l.4,
+                goes[i],
+                *own,
+            );
+        }
+        let swept = keys
+            .iter()
+            .zip(&asks)
+            .filter(|(_, a)| **a > 0.0)
+            .map(|((_, o), a)| a * lisse(0.040, 0.010, root.distance(o.0 / o.4)))
+            .fold(asks[i], f32::max);
+        falls(i, swept).to_vec()
     });
     let rank: HashMap<IVec3, usize> = keys.iter().enumerate().map(|(i, k)| (k.0, i)).collect();
     // (A lock that lost the head and stands out in the air is not worn: one in some hundreds does.)
@@ -888,7 +937,7 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         // (One that would lie across the throat was brushed away, and so was one that lies on the face.)
         let across = |p: &Vec3| {
             p.y < -0.070 && p.y > -0.20 && p.x.abs() < 0.046 && p.z > 0.012
-                || lies_on_the_face(*p, r.place, around)
+                || lies_on_the_face(*p, r.place, around, 0.005)
         };
         // (And none is drawn out: where a head ends, over a body that is not there, what holds a hair off it throws it.)
         let step = length / (n - 1) as f32;
@@ -1069,6 +1118,108 @@ pub fn admit_long(roots: &mut Vec<AnchoredLong>) -> AdmissionReceipt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Of the roots sown in each piece of this head a centimetre wide, how many have a hair: the worst piece of those that have hair, where it is (centimetres), and the share of all.
+    fn worst(g: &Genes) -> (f32, IVec3, f32) {
+        use crate::model::{Model, Part};
+        let m = Model::shipped();
+        let normals = crate::surface::normals(&m.neutral, &m.quads);
+        let of = |parts: &[Part]| {
+            let mut kept = vec![false; m.neutral.len()];
+            for q in m.quads.iter().filter(|q| parts.contains(&q.part)) {
+                for i in q.at {
+                    kept[i as usize] = true;
+                }
+            }
+            kept
+        };
+        let around = Around::new(&m.neutral, &normals, &of(&[Part::Face, Part::Scalp]));
+        let seen = vec![1.0; m.neutral.len()];
+        let mut cells: HashMap<IVec3, [u32; 2]> = HashMap::new();
+        for part in [Part::Face, Part::Scalp] {
+            let (mut triangles, mut uv) = (Vec::new(), Vec::new());
+            for q in m.quads.iter().filter(|q| q.part == part) {
+                for t in [[0, 1, 2], [0, 2, 3]] {
+                    if q.at[t[1]] != q.at[t[2]] {
+                        triangles.push(t.map(|j| q.at[j]));
+                        uv.push(t.map(|j| m.uv[q.uv[j] as usize]));
+                    }
+                }
+            }
+            let ground = Ground {
+                part,
+                triangles: &triangles,
+                uv: &uv,
+                places: &m.neutral,
+                normals: &normals,
+                neutral: &m.neutral,
+                seen: &seen,
+            };
+            let sown = std::cell::RefCell::new(Vec::new());
+            let has = grow_core(
+                g,
+                &ground,
+                &around,
+                &[],
+                part as u64,
+                |r| {
+                    // (Only where hair is full: a hairline thins out by itself.)
+                    if r.thick > 0.9 {
+                        sown.borrow_mut().push(r.q);
+                    }
+                    (r.q, r.thick > 0.9)
+                },
+                |_, at| at,
+            );
+            let of = |q: Vec3| (q / 1.4).floor().as_ivec3();
+            for q in sown.borrow().iter() {
+                cells.entry(of(*q)).or_default()[0] += 1;
+            }
+            for (q, _) in has.iter().filter(|h| h.1) {
+                cells.entry(of(*q)).or_default()[1] += 1;
+            }
+        }
+        let all = cells
+            .values()
+            .fold([0, 0], |a, c| [a[0] + c[0], a[1] + c[1]]);
+        let (at, c) = cells
+            .iter()
+            .filter(|c| c.1[0] > 40)
+            .min_by(|a, b| {
+                let r = |c: &[u32; 2]| c[1] as f32 / c[0] as f32;
+                r(a.1).total_cmp(&r(b.1))
+            })
+            .unwrap();
+        (
+            c[1] as f32 / c[0] as f32,
+            *at,
+            all[1] as f32 / all[0] as f32,
+        )
+    }
+
+    #[test]
+    fn a_head_of_hair_has_no_hole() {
+        // Hair of a finger's length to a hand's, that hangs, waves or coils: it all came down over the brow, where it was cut out with its root.
+        for top in [0.02, 0.05, 0.09, 0.14, 0.2, 0.34] {
+            for curl in [0.05, 0.3, 0.5, 0.9] {
+                for seed in [11, 31] {
+                    let mut g = Genes::drawn(seed, -1.0, 30.0, 0.3);
+                    (g.hair.top, g.hair.sides, g.hair.curl) = (top, top * 0.93, curl);
+                    (g.hair.style, g.hair.gone) = (Worn::Loose, 0.0);
+                    if !g.hair.winds() {
+                        continue;
+                    }
+                    let (least, at, all) = worst(&g);
+                    // (Past a hand, some of what grows before an ear or at the nape would lie on a cheek or across a throat, on a head without shoulders.)
+                    let asked = if top > 0.3 { 0.15 } else { 0.3 };
+                    assert!(
+                        least > asked && all > 0.88,
+                        "{top} m, curl {curl}, seed {seed}: {least} of its hair in the piece {at}, {all} in all"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_hair_that_coils_has_the_points_it_needs() {

@@ -31557,6 +31557,28 @@
    "fails": [
     "a_heavy_person_still_fits_the_catalogue_of_a_scene"
    ]
+  },
+  {
+   "id": "hair-cut-out-where-it-falls-on-the-brow",
+   "issue": 0,
+   "why": "Locks that would lie on the face are taken away with their roots instead of being combed back: a head with hair of a hand's length is bare over the brow.",
+   "file": "crates/people/src/locks.rs",
+   "find": "const COMBS: [f32; 6] = [0.0, 0.25, 0.5, 0.8, 1.2, 1.8];",
+   "replace": "const COMBS: [f32; 6] = [0.0; 6];",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "a_head_of_hair"
+   ],
+   "fails": [
+    "a_head_of_hair_has_no_hole"
+   ]
   }
  ]
 }
