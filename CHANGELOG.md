@@ -19,6 +19,9 @@ This file starts on 24 December 2026. What came before is told by the
 - **[Static ground replay](docs/nadir-native-ground-material-witness.md)** compares the
   original Nadir district and terrain to native CLUS and PICS. The independent GI ledger,
   optical boundary records and metric chart planner are available in `this-3d-clusters`.
+- [Observe a committed porous transfer](crates/monitor/README.md) with
+  `porous::Patch::advance_observed`. The optional `this-3d-monitor` crate exports
+  native readings and selects 3D records from a This monitor view.
 
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
@@ -38,6 +41,25 @@ This file starts on 24 December 2026. What came before is told by the
 - **[Surface](docs/surface.md)** (`this-3d-surface`, experimental): where any surface made of layers folds when it is pressed, or tears when it is pulled, by one law and one solver
   asked again at every thickness. The lines of a face are its first use: they come from what this person's face does and from their age, no longer from twenty-four lines that everyone
   shared, so a sheet gives another skin than before. Pores have their own places on everyone.
+- **Age, place by place** in [people](docs/people.md) and [surface](docs/surface.md#what-hangs). `Place` tells a thing as places that hold places, each with what sets it apart;
+  `hang` says where a flesh that slackens comes down to and where it gathers. A face of eighty now has jowls, bags, heavy lids and hollow temples that nobody drew, each person their
+  own, and its lines are half as marked. Every person over twenty changes. A skin pulls the harder the further it
+  has gone (`Hung::gives`, a part of its length for each place): what comes down spreads, and heaps up nowhere in one roll. `age::Aged` is gone: `age::come_down` gives where each point of a head goes.
+- **Eyes that age** in [people](docs/people.md): `eyes::Life` (a yellower white, the ring of the cornea, a smaller pupil, a fading rim, fewer lashes), in the colours of the file for any
+  reader and in `extras.this.oeil.vecu` for an engine, which draws it with the new `living_eye_seen`. `living_eye` draws an eye as new, as before. `Ball::colours` takes the `Life` and
+  the side of the eye.
+- **Hair that coils, is worn and ages** in [people](docs/people.md): `hair.style` (`"loose"`, `"afro"`, `"locks"`) and `hair.sun` in a sheet; waves, ringlets and tight coils from one
+  spring under its own weight (`coil`); ropes parted by the solver, that fall and rest on one another (`ropes`); pigment, index and wear that change from root to tip (`fibre`); hairlines,
+  partings, brows and greys that follow the years. `_FIBRE` is new beside each point of long hair, and `living_hair_lived` reads it. **Changed**: `locks::Long` holds as many points as its
+  hair needs (`nodes` is a `Vec`; a way without turns still has `NODES`), its `colour` is the one it has at its root, and what it is further on is asked of who grew it (`fibre::Grown`, `Long::at`);
+  `locks::grow` takes both grounds of a head and finds its ropes; curly hair is as long as its hairs are, and so looks shorter; dark curly heads are drawn worn in one of the three ways.
+  A scene is told as many points of each hair as its turns ask for, three to a wave and four or five to a curl (`noeuds`, up to 72), of fewer hairs. `this_3d_surface::strew` is the question of
+  what has room.
+- **A hairdo is a cutting** in [people](docs/boutures.md#une-coiffure-sur-plusieurs-têtes) (`hairdo`): how hair is worn, coils and is cut, taken from one head, composed with others and with
+  a wardrobe by the common solver. The same through the years, six heads of which no two are alike, or the proof that there are none. What no head can wear is refused by `Design::admitted_person`
+  too, for a `Design` written in Rust; sheets are read as before.
+- A person asked `"for": "scene"` is always within what the asset catalogue takes (8 MiB), or is refused with the reason: when much hair and a worn skin leave too little room for its
+  pictures, their last bits go. Down left on a bare head is painted there, no longer drawn as tufts.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the

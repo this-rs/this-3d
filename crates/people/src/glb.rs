@@ -1,6 +1,7 @@
 //! A person in a file: a GLB that any engine opens — the skin and its pictures, the mouth, the eyes, an expression per morph target, what it plays as animations —, and
 //! what an engine that knows it can do more with, under `extras.this`: hair as points with a direction, what an eye sees, what a mouth is made of.
 
+use crate::fibre::{Grown, Shade};
 use crate::frame::{self, Follows};
 use crate::hair::Strand;
 use crate::live::{WAY, linked};
@@ -22,6 +23,44 @@ struct File {
 fn numbers(v: impl Iterator<Item = f32>) -> Vec<u8> {
     v.flat_map(f32::to_le_bytes).collect()
 }
+/// How heavy a file the asset catalogue of a scene takes (`ASSET_LIMITS.bytes`), and what is kept of it for the text, which is written last.
+const SCENE_BYTES: usize = 8 * 1024 * 1024;
+const SCENE_TEXT: usize = 96 * 1024;
+
+/// The pictures, each as `write` writes it at its quality, in no more than `room` altogether. Those of a scene are written without loss, and the last bits of a skin are its heaviest: when
+/// there is no room for them they go, one after the other and from all pictures alike, before anything that one sees does.
+fn pictures(
+    asked: &[(&RgbImage, u8)],
+    room: usize,
+    write: impl Fn(&RgbImage, u8) -> Result<Vec<u8>, String>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let mut takes = 0;
+    for bits in 0..4 {
+        let v = asked
+            .iter()
+            .map(|(i, q)| {
+                if bits == 0 {
+                    return write(i, *q);
+                }
+                let mut i = (*i).clone();
+                // (Rounded, not cut: it would be darker. What is flat, at 128, stays flat.)
+                let half = 1 << (bits - 1);
+                for c in i.iter_mut() {
+                    *c = c.saturating_add(half) >> bits << bits;
+                }
+                write(&i, *q)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        takes = v.iter().map(Vec::len).sum();
+        if takes <= room {
+            return Ok(v);
+        }
+    }
+    Err(format!(
+        "pictures of {takes} bytes, where a scene has room for {room}"
+    ))
+}
+
 /// Ranks among `many`, in two bytes each when they fit.
 fn ranks(v: &[u32], many: usize) -> (Vec<u8>, u32) {
     if many <= 65_535 {
@@ -454,33 +493,48 @@ impl File {
         }
         json!({"racines": roots, "sens": ways, "plis": bends, "teintes": tones, "os": own["JOINTS_0"], "poids": own["WEIGHTS_0"], "chair": own["_LIVE"]})
     }
-    /// Long hair: as many points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
-    fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
+    /// Long hair: as many points each, one after the other — their place, their colour and width, how they bend light —, and, for each hair, the triangle that holds it.
+    fn locks(&mut self, s: &[Long], own: &Grown, material: usize, on: usize) -> [Value; 2] {
+        let each = s[0].nodes.len();
         let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes.iter().copied()).collect();
-        let many = s.first().map_or(1, |l| l.nodes.len());
-        // (Its colour by its square root; its width in parts of four tenths of a millimetre. It thins towards its tip.)
-        let c = self.read(
-            s.iter()
-                .flat_map(|l| {
-                    (0..many)
-                        .flat_map(move |k| {
-                            let t = k as f32 / (many - 1) as f32;
-                            let c = l.at(t);
-                            [
-                                c.x.sqrt(),
-                                c.y.sqrt(),
-                                c.z.sqrt(),
-                                l.wide * (1.0 - 0.55 * t.powi(3)) / 0.0004,
-                            ]
-                        })
-                        .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+        // (At each point: what it is, how wide, and the chance of its hair.)
+        type Point = (Shade, f32, f32);
+        let shades: Vec<Point> = s
+            .iter()
+            .enumerate()
+            .flat_map(|(i, l)| {
+                let (fibre, long) = (own.at(l.nodes[0]), l.length());
+                // (Its own chance, the same all along it.)
+                let chance = crate::noise::draw(glam::IVec3::new(i as i32, 0, 0), 77);
+                (0..each).map(move |k| {
+                    let t = k as f32 / (each - 1) as f32;
+                    // (It thins towards its tip.)
+                    let wide = l.wide * (1.0 - 0.55 * t.powi(3));
+                    (fibre.at(t * long), wide, chance)
                 })
-                .collect(),
-            5121,
-            nodes.len(),
-            "VEC4",
-        );
-        self.reads[c]["normalized"] = json!(true);
+            })
+            .collect();
+        let mut small = |v: &dyn Fn(&Point) -> [f32; 4]| {
+            let bytes = shades
+                .iter()
+                .flat_map(v)
+                .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+                .collect();
+            let i = self.read(bytes, 5121, nodes.len(), "VEC4");
+            self.reads[i]["normalized"] = json!(true);
+            i
+        };
+        // (Its colour by its square root; its width in parts of four tenths of a millimetre.)
+        let c = small(&|(s, wide, _)| {
+            [
+                s.colour.x.sqrt(),
+                s.colour.y.sqrt(),
+                s.colour.z.sqrt(),
+                wide / 0.0004,
+            ]
+        });
+        // (How much it bends light, from 1.4 to 1.6; how worn it is; how much goes through it; and its chance.)
+        let f = small(&|(s, _, chance)| [(s.index - 1.4) / 0.2, s.worn, s.clear, *chance]);
         let t = self.read(
             s.iter().flat_map(|l| l.on.to_le_bytes()).collect(),
             5125,
@@ -488,16 +542,13 @@ impl File {
             "SCALAR",
         );
         let places = self.places(&nodes);
-        let plain = self.colours(
-            s.iter().flat_map(|l| std::iter::repeat_n(l.colour, many)),
-            nodes.len(),
-        );
-        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": many, "triangles": t}}});
+        let plain = self.colours(shades.iter().map(|s| s.0.colour), nodes.len());
+        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c, "_FIBRE": f}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": each, "triangles": t}}});
         // (The same points, joined from the root to the tip, for a reader that only knows lines.)
         let joined: Vec<u32> = (0..s.len())
             .flat_map(|i| {
-                (0..many - 1).flat_map(move |k| {
-                    let a = (i * many + k) as u32;
+                (0..each - 1).flat_map(move |k| {
+                    let a = (i * each + k) as u32;
                     [a, a + 1]
                 })
             })
@@ -954,9 +1005,10 @@ fn write_impl(
                 primitives.extend(v);
             }
         }
+        let own = Grown::of(&p.genes);
         for (k, l) in p.locks.iter().enumerate() {
             if !l.is_empty() {
-                let [points, lines] = f.locks(l, 3, k);
+                let [points, lines] = f.locks(l, &own, 3, k);
                 primitives.push(points);
                 hair.push(lines);
             }
@@ -999,11 +1051,12 @@ fn write_impl(
     let mut meshes = vec![
         json!({"primitives": primitives, "weights": vec![0.0; names.len()], "extras": {"targetNames": names}}),
     ];
+    let life = crate::eyes::Life::of(&p.genes);
     for (k, (centre, b)) in p.eyes.iter().enumerate() {
         let places: Vec<Vec3> = b.places.iter().map(|q| *q - *centre).collect();
         let mut a = json!({"POSITION": f.places(&places), "NORMAL": f.vectors(&b.normals), "TEXCOORD_0": f.read(numbers(b.plane.iter().flat_map(|u| u.to_array())), 5126, b.plane.len(), "VEC2"),
             // (Its colours, for any reader: the white, the iris and the pupil, darkened where the lids are over them.)
-            "COLOR_0": f.colours(b.colours(p.genes.iris).into_iter(), b.places.len())});
+            "COLOR_0": f.colours(b.colours(p.genes.iris, &life, centre.x.signum()).into_iter(), b.places.len())});
         // (What it sees of the outside, for an engine that draws it live: whereto, then how much.)
         if !small {
             a["_SEEN"] = json!(f.read(
@@ -1185,25 +1238,23 @@ fn write_impl(
     }
     // (A skin has a fourth picture, of the light that goes through it, for an engine that knows it.)
     let per = if stage { 3 } else { 4 };
-    let mut images = Vec::new();
+    let mut asked: Vec<(&RgbImage, u8)> = Vec::new();
     for m in p
         .skins
         .iter()
         .map(|(_, m, _)| m)
         .chain(p.body.iter().map(|b| &b.skin.2))
     {
-        for (i, q) in [
-            (&m.colour, 92),
-            (&m.normal, 92),
-            (&m.sheet, 90),
-            (&m.flesh, 88),
-        ]
-        .into_iter()
-        .take(per)
-        {
-            let v = f.put(picture(i, q)?);
-            images.push(json!({"bufferView": v, "mimeType": mime}));
-        }
+        asked.extend(
+            [
+                (&m.colour, 92),
+                (&m.normal, 92),
+                (&m.sheet, 90),
+                (&m.flesh, 88),
+            ]
+            .into_iter()
+            .take(per),
+        );
     }
     for m in p
         .body
@@ -1211,23 +1262,33 @@ fn write_impl(
         .flat_map(|b| &b.worn)
         .filter_map(|w| w.maps.as_ref())
     {
-        for (i, q) in [(&m.colour, 90), (&m.normal, 90), (&m.sheet, 88)] {
-            let v = f.put(picture(i, q)?);
-            images.push(json!({"bufferView": v, "mimeType": mime}));
-        }
+        asked.extend([(&m.colour, 90), (&m.normal, 90), (&m.sheet, 88)]);
     }
     // (The last picture of a scene: its hair.)
-    let locks = if stage {
+    let cards = if stage {
         let mut v = Vec::new();
         crate::stage::sheet()
             .write_with_encoder(image::codecs::png::PngEncoder::new(&mut v))
             .map_err(|e| e.to_string())?;
-        let v = f.put(v);
-        images.push(json!({"bufferView": v, "mimeType": "image/png"}));
-        Some(images.len() - 1)
+        Some(v)
     } else {
         None
     };
+    let room = if small {
+        SCENE_BYTES.saturating_sub(SCENE_TEXT + f.bin.len() + cards.as_ref().map_or(0, Vec::len))
+    } else {
+        usize::MAX
+    };
+    let mut images = Vec::new();
+    for v in pictures(&asked, room, picture)? {
+        let v = f.put(v);
+        images.push(json!({"bufferView": v, "mimeType": mime}));
+    }
+    let locks = cards.map(|v| {
+        let v = f.put(v);
+        images.push(json!({"bufferView": v, "mimeType": "image/png"}));
+        images.len() - 1
+    });
     // (A body that lives: what its flesh does when it moves, `live`.)
     let living = p.body.as_ref().filter(|_| lives).map(|b| {
         // (One that a scene is about does not change its body: the one way it goes is to draw its muscles tight.)
@@ -1254,7 +1315,8 @@ fn write_impl(
         skin("head", per),
         json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
         json!({"name": "hair", "doubleSided": stage, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": if stage { 0.78 } else { 0.4 }}, "extras": {"this": {"fil": !stage}}}),
-        json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}}),
+        json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z],
+            "vecu": {"blanc": life.white.to_array(), "vaisseaux": life.vessels, "anneau": life.ring, "bord": life.rim, "fane": life.faded, "pupille": life.pupil, "trouble": life.haze, "taches": life.stain}}}}}),
     ];
     if let Some(b) = &p.body {
         materials.push(skin("body", 2 * per));
@@ -1322,6 +1384,12 @@ fn write_impl(
     }
     while !f.bin.len().is_multiple_of(4) {
         f.bin.push(0);
+    }
+    if small && 28 + text.len() + f.bin.len() > SCENE_BYTES {
+        return Err(format!(
+            "a person of {} bytes: a scene takes {SCENE_BYTES}",
+            28 + text.len() + f.bin.len()
+        ));
     }
     let mut s = Vec::with_capacity(28 + text.len() + f.bin.len());
     for x in [
@@ -1697,6 +1765,49 @@ mod lead_transition_tests {
             write_lead_transition_pair_with_root_anchors(&g, &wear, Finish::default(), &[], true)
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn the_pictures_of_a_scene_take_the_room_that_is_left_or_say_so() {
+        // A flat one, and one as grainy as a skin.
+        let mut d = crate::genes::Dice(5);
+        let flat = RgbImage::from_pixel(64, 64, image::Rgb([128, 128, 255]));
+        let grain = RgbImage::from_fn(64, 64, |x, _| {
+            image::Rgb([0; 3].map(|_| (90.0 + x as f32 + 24.0 * d.both()) as u8))
+        });
+        let asked = [(&flat, 92), (&grain, 92)];
+        let png = |i: &RgbImage, _: u8| {
+            let mut v = Vec::new();
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            let to =
+                PngEncoder::new_with_quality(&mut v, CompressionType::Best, FilterType::Adaptive);
+            i.write_with_encoder(to).map_err(|e| e.to_string())?;
+            Ok(v)
+        };
+        let read = |v: &[u8]| image::load_from_memory(v).unwrap().to_rgb8();
+        let all: usize = asked.iter().map(|(i, q)| png(i, *q).unwrap().len()).sum();
+        // With room enough, nothing is lost.
+        let v = pictures(&asked, all, png).unwrap();
+        assert!(read(&v[0]) == flat && read(&v[1]) == grain);
+        // With less, they fit, and no more than the last bits went.
+        for (share, off) in [(0.90, 2), (0.80, 4)] {
+            let room = (all as f32 * share) as usize;
+            let v = pictures(&asked, room, png).unwrap();
+            assert!(v.iter().map(Vec::len).sum::<usize>() <= room);
+            assert_eq!(read(&v[0]).get_pixel(3, 3).0[..2], [128, 128]);
+            let most = read(&v[1])
+                .iter()
+                .zip(grain.iter())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert_eq!(most, Some(off), "{share}");
+        }
+        assert!(pictures(&asked, all / 9, png).is_err_and(|e| e.contains("room for")));
     }
 }
 

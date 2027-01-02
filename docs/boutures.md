@@ -78,6 +78,32 @@ Le fragment suppose une fiche `design` avec corps, une graine `seed` et un budge
 
 Le producteur `person::make_with_root_anchors_and_support` donne les guides et leur atlas en une seule réalisation. Le choix d’admission des racines est explicite. Une racine masquée par une coupe du corps conserve sa provenance. Son support physique reste à qualifier. Les rangs de la surface filtrée et ceux du GLB historique se lisent séparément.
 
+## Une coiffure sur plusieurs têtes
+
+`this_3d_people::hairdo` prend la coiffure d’une fiche et en fait une bouture à quatre ports : la façon de la porter (`STYLE`), la boucle en centièmes (`CURL`), la longueur sur le
+dessus et sur les côtés en millimètres (`TOP`, `SIDES`). Elle emporte ce qu’aucune tête ne peut faire. Un cheveu qui ne boucle pas ne tient pas debout, et des dreadlocks demandent au moins
+huit centimètres. Les pigments, le soleil, le blanc et la calvitie restent ceux de la personne qui la reçoit.
+
+```rust
+use this_3d_people::{hairdo::{self, CURL, SIDES, STYLE, TOP}, wardrobe};
+
+let (a, b) = (hairdo::leaf(at_thirty)?, hairdo::leaf(at_eighty.clone())?);
+let clothes = wardrobe::leaf(at_eighty)?;
+let mut life = Bouture::compose(&[("young", &a), ("old", &b), ("clothes", &clothes)])?;
+for port in [STYLE, CURL, TOP, SIDES] {
+    life.require(&[("young", port), ("old", port)], |v| v[0] == v[1])?;
+}
+let solution = life.solve(seed, budget)?;
+let young = hairdo::admit(&solution, "young", None)?;
+let old = hairdo::admit(&solution, "old", Some("clothes"))?;
+```
+
+- Sans contrainte ajoutée, la personne garde sa coiffure exacte, au dernier chiffre.
+- Six têtes tiennent dans un modèle (vingt-quatre axes). Le test `no_two_heads_of_a_crowd_are_alike_and_none_is_impossible` en rend six différentes et prouve qu’une coupe afro peu
+  bouclée n’existe pas.
+- `admit` refuse des vêtements composés pour quelqu’un d’autre, ou pour la même personne à un autre âge : la coupe dépend du corps.
+- La règle est la même partout (`hairdo::can`) : au tirage, à la lecture d’une fiche, pour un enfant de deux personnes et à l’admission d’une fiche écrite en Rust.
+
 ## Contrôle de compatibilité des racines
 
 Le consommateur externe de #502 construit les structures publiques par leurs champs historiques. La CI le compile dans quatre répertoires Cargo distincts et compare ses six fichiers, avec et sans guides longs, en Portrait, Lead et Scene.

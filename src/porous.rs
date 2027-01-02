@@ -26,6 +26,17 @@ pub struct Uptake {
     pub wet_depth: f64,
 }
 
+/// Snapshot of one committed step. All volumes in m³, duration in s.
+/// The uptake also gives the wet depth in m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transfer {
+    pub before: Inventory,
+    pub after: Inventory,
+    pub duration: f64,
+    pub capacity: f64,
+    pub uptake: Uptake,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UptakeError {
     Material,
@@ -68,6 +79,26 @@ impl Patch {
         self.capacity
     }
 
+    /// Advance once and report the transition to a caller-owned observer.
+    /// No callback runs on rejection. A failed observer cannot undo a transfer.
+    pub fn advance_observed<T>(
+        self,
+        inventory: &mut Inventory,
+        dt: f64,
+        observe: impl FnOnce(Transfer) -> T,
+    ) -> Result<(Uptake, T), UptakeError> {
+        let before = *inventory;
+        let uptake = self.advance(inventory, dt)?;
+        let result = observe(Transfer {
+            before,
+            after: *inventory,
+            duration: dt,
+            capacity: self.capacity(),
+            uptake,
+        });
+        Ok((uptake, result))
+    }
+
     /// Take one backward-Euler step of x dx/dt = D, with x the wet depth.
     /// Solve d(x + d) = D dt monotonically, limiting d by remaining pore
     /// space and liquid supply. No state publication occurs on rejection.
@@ -108,10 +139,17 @@ impl Patch {
             }
             lo
         };
-        let absorbed = (inventory.absorbed + requested).min(self.capacity);
-        let transferred = absorbed - inventory.absorbed;
-        // An update smaller than the representable inventory may round up.
-        // Do not debit more than the reservoir contains.
+        let mut absorbed = (inventory.absorbed + requested).min(self.capacity);
+        let mut transferred = absorbed - inventory.absorbed;
+        if transferred > inventory.available {
+            // requested <= available, so only an upward-rounded credit can
+            // overdraw the supply. Its predecessor is at or below the exact
+            // sum and at least the old balance. Recompute the same debit from
+            // that credit, leaving any unrepresentable residue in the supply.
+            absorbed = absorbed.next_down();
+            transferred = absorbed - inventory.absorbed;
+        }
+        // Never credit the patch if the reservoir cannot record the debit.
         let available = inventory.available - transferred;
         if transferred > inventory.available
             || (transferred > 0. && available == inventory.available)

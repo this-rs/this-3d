@@ -19,8 +19,11 @@ const SMALL: Finish = Finish {
 };
 
 fn someone(seed: u64, sex: f32) -> Person {
+    aged(seed, sex, 35.0)
+}
+fn aged(seed: u64, sex: f32, age: f32) -> Person {
     make(
-        &Genes::drawn(seed, sex, 35.0, 0.3)
+        &Genes::drawn(seed, sex, age, 0.3)
             .settled(Model::shipped(), &[])
             .unwrap(),
         &this_3d_people::attire::Attire::drawn(seed),
@@ -41,8 +44,9 @@ fn posed(p: &Person, m: &Mesh, what: &[(&str, f32)]) -> Vec<Vec3> {
 
 #[test]
 fn lids_close_on_the_ball_and_never_go_through_it() {
-    for seed in [1, 2, 3] {
-        let p = someone(seed, 1.0);
+    // (An eye of eighty-six has gone back in its orbit: its lids went with it.)
+    for (seed, age) in [(1, 35.0), (2, 35.0), (3, 86.0)] {
+        let p = aged(seed, 1.0, age);
         let face = &p.skins[0].0;
         for what in [
             &[][..],
@@ -73,6 +77,26 @@ fn lids_close_on_the_ball_and_never_go_through_it() {
                 .collect(),
         );
         for (c, _) in &p.eyes {
+            // And they lie on it, wherever it is: from the ball outwards, the skin is at hand.
+            let off: Vec<f32> = (0..35)
+                .filter_map(|k| {
+                    let (x, y) = (
+                        (k % 7) as f32 * 0.0015 - 0.0045,
+                        (k / 7) as f32 * 0.0015 - 0.003,
+                    );
+                    let z = (0.012f32.powi(2) - x * x - y * y).sqrt();
+                    tree.hit(*c + Vec3::new(x, y, z - 0.001), Vec3::Z, 0.02)
+                        .map(|far| far - 0.001)
+                })
+                .collect();
+            let mean = off.iter().sum::<f32>() / off.len() as f32;
+            // (A cornea stands a millimetre out of that ball and a shut lid is held up to two off it; the lid of someone old is a millimetre thicker, for all that hangs over it.)
+            let most = if age > 60.0 { 0.0032 } else { 0.0022 };
+            println!("seed {seed}: a shut lid is {:.2} mm off", mean * 1000.0);
+            assert!(
+                off.len() > 30 && mean < most,
+                "seed {seed}: a shut lid is {mean} m off its eye"
+            );
             let open = (0..400)
                 .filter(|k| {
                     let q = Vec3::new(
@@ -634,13 +658,41 @@ fn scene_lid_witness(doc: &serde_json::Value, bin: &[u8]) -> Result<(), String> 
         // A broad central eye is visible at rest but nearly closed at blink.
         // Count residual exposed samples separately; do not call the Scene
         // LOD's finite sub-mm envelope a watertight anatomical closure.
-        if total < 1000 || open * 100 < 65 * total || exposed != 0 || gap > 0.0001 {
+        // (Made on the coarse surface, a lid hangs over a third of it.)
+        if total < 1000 || open * 100 < 75 * total || exposed != 0 || gap > 0.0001 {
             return Err(format!(
                 "{name}: {open}/{total} open, {exposed}/{total} blink, gap {gap:e} m"
             ));
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_heavy_person_still_fits_the_catalogue_of_a_scene() {
+    // Long hair, a skin of seventy-two years, and a bare top where down is left: each of them alone has been too much.
+    use this_3d_people::design::Design;
+    let d = Design::read(
+        r#"{"seed":4,"sex":"man","age":72,"for":"scene","skin":0.7,"hair":{"top":0.3,"sides":0.28,"curl":0.1}}"#,
+    )
+    .unwrap();
+    assert!(d.genes.hair.gone > 0.5);
+    let file = d.file().unwrap();
+    // (`ASSET_LIMITS.bytes` of web/src/asset-catalog.js; a scene takes three such people, of 240,000 corners in all.)
+    assert!(file.len() <= 8 * 1024 * 1024, "{} bytes", file.len());
+    let long = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+    let told: serde_json::Value = serde_json::from_slice(&file[20..20 + long]).unwrap();
+    let corners: u64 = told["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["primitives"].as_array().unwrap())
+        .map(|p| {
+            let k = p["attributes"]["POSITION"].as_u64().unwrap() as usize;
+            told["accessors"][k]["count"].as_u64().unwrap()
+        })
+        .sum();
+    assert!(corners <= 80_000, "{corners} corners");
 }
 
 /// A person asked for a scene is within what the asset catalogue of `this-3d` admits, in core glTF, and still lives: it blinks, and its feelings differ.

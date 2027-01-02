@@ -132,6 +132,37 @@ impl Default for Line {
 }
 impl Line {
     const AROUND: usize = 48;
+    /// The one of the head that was measured, before it is anyone's.
+    pub fn measured() -> &'static Self {
+        static ONE: std::sync::OnceLock<Line> = std::sync::OnceLock::new();
+        ONE.get_or_init(|| {
+            let m = crate::model::Model::shipped();
+            let mut sides: std::collections::HashMap<(u32, u32), u32> =
+                std::collections::HashMap::new();
+            for q in m
+                .quads
+                .iter()
+                .filter(|q| matches!(q.part, crate::model::Part::Face | crate::model::Part::Scalp))
+            {
+                for k in 0..4 {
+                    let (a, b) = (q.at[k], q.at[(k + 1) % 4]);
+                    if a != b {
+                        *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                    }
+                }
+            }
+            let mut line = Self::default();
+            line.over(
+                sides
+                    .iter()
+                    .filter(|(_, n)| **n == 1)
+                    .flat_map(|(e, _)| [e.0, e.1])
+                    .map(|i| m.neutral[i as usize])
+                    .filter(|p| p.y < -0.09),
+            );
+            line
+        })
+    }
     fn place(p: Vec3) -> f32 {
         let d = p - axis(p.y);
         (d.x.atan2(d.z) / std::f32::consts::TAU).rem_euclid(1.0) * Self::AROUND as f32
@@ -2186,6 +2217,20 @@ mod tests {
     /// An arm is one of people's all along: as long between its joints as was measured on them (de Leva 1996: 0.162 of their height for men, 0.159 for women; the man of BodyParts3D: 0.161),
     /// and it goes down to its elbow as theirs do (four bodies that are none of ours: over it, it has 80 to 93 hundredths of what it has half-way down). It was a ninth too long, and drawn in
     /// over its elbow: 69 hundredths.
+    #[test]
+    fn a_crotch_is_where_a_trunk_ends_and_not_where_thighs_touch() {
+        for (seed, sex, weight) in [(49u64, 1.0f32, 1.9f32), (5, -1.0, 1.9), (12, 1.0, 0.0)] {
+            let mut g = Genes::drawn(seed, sex, 50.0, 0.3);
+            g.build.weight = weight;
+            let (s, _) = stand(&g);
+            let m = crate::cut::Measures::of(&s);
+            // (Under the heads of the thighs by a little less than a hand, in everyone.)
+            let under = (m.joints[joint("l_upleg")].y - m.fork()) / g.build.height;
+            println!("{seed}: {under:.3}");
+            assert!((0.03..0.085).contains(&under), "{seed}: {under}");
+        }
+    }
+
     #[test]
     fn an_arm_is_one_of_people_s_all_along() {
         let mut long = Vec::new();

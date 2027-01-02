@@ -1,11 +1,12 @@
 //! What a mean of many faces wears away: the ridges of an ear, the edge of a nostril, the groove above a lip. The shapes a face is made of are averages, and averages are
 //! smooth. Here each fine part gets its relief back, more or less from one person to another, and an ear its own set, its lobe and its canal.
 
-use crate::age::Aged;
+use crate::age;
 use crate::ear::{self, Folds};
 use crate::genes::{Dice, Genes, lisse};
 use crate::model::{Part, Quad};
 use crate::surface::{Surface, normals};
+use crate::years::Years;
 use crate::zones::{self, SIDE};
 use glam::{DMat3, DVec3, Quat, Vec2, Vec3};
 
@@ -129,11 +130,11 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
             *x += more * (0.0016 / more.length().max(0.0016));
         }
     }
-    let (aged, n) = (Aged::of(g), normals(p, &s.quads));
+    let (years, n) = (Years::head(g), normals(p, &s.quads));
     for (i, x) in p.iter_mut().enumerate() {
-        if let Some(q) = at[i] {
+        if at[i].is_some() {
             // (Not on an ear: it is thin, and what sinks on both its sides comes out through itself.)
-            *x += n[i] * aged.rises(folded(q), usize::from(neutral[i].x > 0.0)) * (1.0 - leaf[i]);
+            *x += n[i] * age::cords(g, &years, neutral[i]) * (1.0 - leaf[i]);
         }
     }
     // Over each eye, the fold a lid opens by: some have it deep, some hardly.

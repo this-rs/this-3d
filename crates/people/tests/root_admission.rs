@@ -102,11 +102,14 @@ fn actual_public_neutral_heldout_roots() {
     // Fixed independent input bank spanning untouched female and diagnostic pattern
     // masks; overrides deliberately not represented as biological individual aging.
     let bank = [
-        (31u64, 26., 0.0, 0.3),
-        (19, 19., 0.0, 0.7),
-        (137, 48., 0.25, 0.55),
-        (909, 62., 0.75, 0.2),
+        (31u64, -1., 26., 0.0, 0.3),
+        (19, -1., 19., 0.0, 0.7),
+        (137, -1., 48., 0.25, 0.55),
+        (909, -1., 62., 0.75, 0.2),
+        // (A man's recedes, and leaves down behind it.)
+        (909, 1., 62., 0.75, 0.2),
     ];
+    let mut down_total = 0;
     let (
         mut total,
         mut outside,
@@ -117,8 +120,9 @@ fn actual_public_neutral_heldout_roots() {
         mut max_error,
         mut undercoverage,
     ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0f32, 0usize);
-    for (seed, age, gone, curl) in bank {
-        let mut g = Genes::drawn(seed, -1., age, 0.3);
+    for (seed, sex, age, gone, curl) in bank {
+        let mut g = Genes::drawn(seed, sex, age, 0.3);
+        g.hair.top = g.hair.top.max(0.12);
         g.hair.gone = gone;
         g.hair.curl = curl;
         // (What grows on a face and on a scalp falls together: both are asked for at once.)
@@ -159,6 +163,7 @@ fn actual_public_neutral_heldout_roots() {
             }
             let mut local_legacy = 0;
             let mut local_under = 0;
+            let mut local_down = 0;
             for l in raw {
                 let a = &l.anchor;
                 assert!(a.valid());
@@ -169,9 +174,19 @@ fn actual_public_neutral_heldout_roots() {
                 let [r, s, t] = a.bary;
                 let q = (x * r + y * s + z * t) * 100.;
                 let p = (u * r + v * s + w * t) * zones::SIDE;
-                let local = zones::root_scalp(part, p, q, g.hair.gone);
+                // A root whose hair receded and that makes but down is where it always was: its mask is that of the head before.
+                let receded = zones::root_scalp(part, p, q, g.recedes());
+                let before = zones::root_scalp(part, p, q, 0.0);
+                let down = (receded - a.root_mask).abs() >= 4e-5;
+                let (local, gone) = if down {
+                    local_down += 1;
+                    assert!(g.recedes() > 0.1 && l.wide < 0.000_05, "{}", l.wide);
+                    (before, 0.0)
+                } else {
+                    (receded, g.recedes())
+                };
                 assert!((local - a.root_mask).abs() < 4e-5);
-                if zones::place(part, p, q, g.hair.gone).scalp < 0.03 {
+                if zones::place(part, p, q, gone).scalp < 0.03 {
                     local_legacy += 1;
                 }
                 if density(local) > density(a.scalp_mask) + 1e-6 {
@@ -226,6 +241,7 @@ fn actual_public_neutral_heldout_roots() {
                     .all(|(_, why)| *why != RootRejection::InvalidAnchor)
             );
             total += raw.len();
+            down_total += local_down;
             outside += dropped;
             density_rejected += dens;
             kept_total += filtered.len();
@@ -233,7 +249,7 @@ fn actual_public_neutral_heldout_roots() {
             legacy_outside += local_legacy;
             undercoverage += local_under;
             println!(
-                "seed {seed} age {age} mask {gone} {part:?}: source {} admitted {} outside {} density {} width_changed {} legacy_outside {} local_above_proposal {}",
+                "seed {seed} sex {sex} age {age} mask {gone} {part:?}: source {} admitted {} outside {} density {} width_changed {} legacy_outside {} local_above_proposal {} down where hair was {local_down}",
                 raw.len(),
                 filtered.len(),
                 dropped,
@@ -251,6 +267,7 @@ fn actual_public_neutral_heldout_roots() {
             && width_count > 0
             && legacy_outside > 0
             && undercoverage > 0
+            && down_total > 100
     );
     println!(
         "public neutral heldout total {total}, admitted {kept_total}, outside {outside}, density {density_rejected}, width {width_count}, legacy outside {legacy_outside}, undercoverage proposals {undercoverage}, max bary offset error {}mm",
@@ -525,6 +542,7 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
             body: false,
         },
     );
+    let own = this_3d_people::fibre::Grown::of(&owner.person().genes);
     let guides = owner.person().locks.iter().flatten().collect::<Vec<_>>();
     let anchors = owner.root_anchors().iter().flatten().collect::<Vec<_>>();
     assert_eq!(guides.len(), anchors.len());
@@ -552,7 +570,7 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
         .find(|h| h["noeuds"].as_u64().unwrap() >= 20)
         .unwrap();
     // (Hair that curls has more points, and fewer of them are told.)
-    let most = if hair["noeuds"] == 20 { 24_000 } else { 15_000 };
+    let most = (864_000 / hair["noeuds"].as_u64().unwrap() as usize).min(24_000);
     assert!(guides.len() > most);
     let root = &hair["rootAnchors"];
     assert_eq!(root["count"], most);
@@ -577,10 +595,12 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
         assert_eq!(at(7), anchor.ordinal);
         assert_eq!((at(6) as u64) << 32 | at(5) as u64, anchor.seed);
         let guide = guides[source];
+        // (Of one colour each: that of its middle.)
+        let colour = guide.at(&own, 0.4).colour;
         let expected = [
-            guide.colour.x.sqrt(),
-            guide.colour.y.sqrt(),
-            guide.colour.z.sqrt(),
+            colour.x.sqrt(),
+            colour.y.sqrt(),
+            colour.z.sqrt(),
             guide.wide / 0.0003,
         ]
         .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);

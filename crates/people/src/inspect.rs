@@ -1634,7 +1634,9 @@ impl Someone {
             // (Hair that is cut to a few millimetres hides nothing, and is not asked to.)
             .filter(|h| h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.014)
             .map(|h| h[0])
+            // (Those of a head: what is as low as a mouth and before the back of an ear is a beard, and neither a nose nor an ear is asked to be covered by it.)
             .filter(|q| q.y > 0.0)
+            .filter(|q| q.y > self.lips.y + 0.050 || q.z < self.lips.z - 0.125)
             .collect();
         if roots.len() < 2000 {
             return;

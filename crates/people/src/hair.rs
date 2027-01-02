@@ -1,8 +1,10 @@
 //! Hair, one by one: on the head, the jaw and the brows, and the down that covers all skin. Each has a root on a triangle of the skin, and goes with it.
 
+use crate::fibre::{Fibre, WHITE};
 use crate::genes::{Comb, Dice, Genes, lisse};
 use crate::model::Part;
 use crate::skin::tone;
+use crate::years::{LATER, SHEDS, Years};
 use crate::zones::{self, SIDE};
 use glam::{Vec2, Vec3};
 
@@ -53,6 +55,63 @@ pub fn dye(brown: f32, red: f32) -> Vec3 {
     c * Vec3::ONE.lerp(Vec3::new(1.05, 0.5, 0.28), red * (1.0 - brown * brown))
 }
 
+/// What the years did to the hair of a head, root by root (`years`). It turns grey at the temples first and at the nape last. Roots are lost everywhere, slowly; what a man loses at his brow and
+/// his crown is not lost at once: each hair that grows there is shorter and finer than the last, until it is down. A woman's goes from its parting out, and keeps its line. And a hair is at its
+/// thickest at forty.
+pub struct Crown<'a> {
+    g: &'a Genes,
+    years: Years<'static>,
+}
+
+/// What of the hairs that grew at a place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rooted {
+    /// How many are left (1: all), and how thick they are beside what they were.
+    pub left: f32,
+    pub fine: f32,
+    /// How many have become down, beside as many as there were.
+    pub small: f32,
+    /// How many are grey.
+    pub grey: f32,
+}
+
+impl<'a> Crown<'a> {
+    pub fn of(g: &'a Genes) -> Self {
+        Self {
+            g,
+            years: Years::head(g),
+        }
+    }
+    /// At this place of the neutral head (metres).
+    pub fn at(&self, p: Vec3) -> Rooted {
+        let a = self.years.at(p, 0.0);
+        let (w, h) = (a.worn(), &self.g.hair);
+        let sheds = h.gone * a.lot[SHEDS];
+        let (went, thins) = if self.g.sex > 0.0 {
+            // (Where his line was: what is there now is down.)
+            let was = zones::scalp(p * 100.0, 0.0);
+            let is = zones::scalp(p * 100.0, self.g.recedes());
+            ((was - is).max(0.0), 0.35 * sheds)
+        } else {
+            (0.25 * sheds, 0.62 * sheds)
+        };
+        // (So many are grey in all: more where they turn sooner. The odds go by the year.)
+        let grey = h.grey.clamp(0.0, 1.0);
+        let grey = if grey <= 0.0 || grey >= 1.0 {
+            grey
+        } else {
+            let odds = (grey / (1.0 - grey)).ln() - 0.13 * (a.lot[LATER] - 1.0);
+            1.0 / (1.0 + (-odds).exp())
+        };
+        Rooted {
+            left: (1.0 - thins) * (1.0 - 0.28 * lisse(0.45, 1.3, w)),
+            fine: (1.0 - 0.45 * sheds) * (1.0 - 0.18 * lisse(0.45, 1.3, w)),
+            small: went,
+            grey,
+        }
+    }
+}
+
 /// A stretch of skin where hair grows: its triangles, in the points of the drawn surface.
 pub struct Ground<'a> {
     pub part: Part,
@@ -69,6 +128,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
     let mut d = Dice(g.seed ^ 0x4A17 ^ salt);
     let mut v = Vec::new();
     let of_head = dye(g.hair.brown, g.hair.red);
+    let crown = Crown::of(g);
     let whorl = Vec3::new(-0.4, 13.2, -4.5);
     let long_enough = lisse(0.018, 0.032, g.hair.top);
     for (rank, (t, uv)) in ground.triangles.iter().zip(ground.uv).enumerate() {
@@ -81,7 +141,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
         let normal =
             (ground.normals[a] + ground.normals[b] + ground.normals[c]).normalize_or(Vec3::Y);
         let seen = (ground.seen[a] + ground.seen[b] + ground.seen[c]) / 3.0;
-        let z = zones::place(ground.part, on, q, g.hair.gone);
+        let z = zones::place(ground.part, on, q, g.recedes());
         let near_eye = eyes
             .iter()
             .map(|e| {
@@ -93,6 +153,17 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
         if near_eye < 1.0 && q.z > 0.0 || z.lips > 0.4 {
             continue;
         }
+        let hairy = z.scalp > 0.02 || z.beard > 0.02 || z.brow > 0.02;
+        let rooted = if hairy || (g.recedes() > 0.0 && q.y > 4.0) {
+            crown.at(q * 0.01)
+        } else {
+            Rooted {
+                left: 1.0,
+                fine: 1.0,
+                small: 0.0,
+                grey: g.hair.grey,
+            }
+        };
         // A point on it.
         let sow = |d: &mut Dice| {
             let (mut u, mut w) = (d.one(), d.one());
@@ -104,7 +175,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
         let many = |d: &mut Dice, x: f32| x.floor() as usize + usize::from(d.one() < x.fract());
         // (Long hair grows elsewhere: `locks`.)
         let (scalp, beard) = (
-            if g.hair.top > 0.0 && g.hair.top < LONG {
+            if g.hair.top > 0.0 && !g.hair.winds() {
                 z.scalp
             } else {
                 0.0
@@ -142,6 +213,34 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 });
             }
         }
+        // What was hair and is down: short, fine, almost without colour; it stands where the rest went from.
+        if rooted.small > 0.02 && g.hair.top > 0.0 {
+            for _ in 0..many(&mut d, area * 105.0 * rooted.small.min(1.0)) {
+                let (u, w) = sow(&mut d);
+                let towards = ((q - whorl).normalize_or_zero()
+                    + Vec3::new(d.both(), d.both(), d.both()) * 0.8
+                    + normal * 0.7)
+                    .normalize_or(normal);
+                let grey = d.one() < rooted.grey;
+                v.push(Strand {
+                    root: pa + (pb - pa) * u + (pc - pa) * w - normal * 0.000_2,
+                    normal,
+                    towards,
+                    length: (0.002 + 0.010 * d.one().powi(2)).min(g.hair.top.max(0.003)),
+                    wide: 0.000_026 + 0.000_016 * d.one(),
+                    colour: if grey {
+                        WHITE
+                    } else {
+                        of_head.lerp(WHITE, 0.10)
+                    },
+                    on: 0,
+                    kind: Kind::Head,
+                });
+            }
+        }
+        // (The outer part of a brow goes first.)
+        let outer = lisse(445.0, 330.0, on.x.min(SIDE - on.x));
+        let aged = lisse(0.3, 1.25, crown.years.at(q * 0.01, 0.01).worn());
         // How far down from the top of the head this is, as an angle (degrees); and how much of the length of the top it has. It is cut as a barber cuts it: longer by a third of a
         // centimetre for each that one goes up, so that the ends lie one over the other from the ears to the crown, and no edge is seen where long ones stop. In front it is long from
         // the forehead on.
@@ -158,7 +257,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 0,
                 scalp,
                 // (As many as a head has: a hundred and eighty to a square centimetre, by twos and threes.)
-                205.0 * (1.0 - 0.35 * g.hair.gone),
+                205.0 * rooted.left,
                 // (Cut to the head.)
                 (g.hair.sides + (g.hair.top - g.hair.sides) * cut)
                     * (1.0
@@ -180,7 +279,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 2,
                 // (A woman's are finer.)
                 z.brow.powf(if g.sex < 0.0 { 1.6 } else { 1.1 }),
-                170.0 * g.hair.brows,
+                170.0 * g.hair.brows * (1.0 - (0.30 + 0.50 * outer) * aged),
                 // (Short by the nose, where they begin.)
                 0.0072 * g.hair.brows * lisse(500.0, 420.0, on.x.min(SIDE - on.x)).max(0.5),
             ),
@@ -281,8 +380,11 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     let stands = match kind {
                         // (Long enough to lie, it lies.)
                         0 => {
-                            0.75 - 0.45 * lisse(0.006, 0.024, length)
-                                - 0.07 * lisse(0.022, 0.045, length)
+                            // (And where few are left, there are fewer to hold one another up.)
+                            (0.75
+                                - 0.45 * lisse(0.006, 0.024, length)
+                                - 0.07 * lisse(0.022, 0.045, length))
+                                * (0.6 + 0.4 * rooted.left)
                         }
                         1 => 0.55,
                         _ => 0.24,
@@ -296,24 +398,32 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     let towards = (lies.normalize_or(Vec3::NEG_Y) + normal * stands).normalize();
                     // (What is told of a head is a hair for every two or three: as white as those are together, or a few white ones would be cords.)
                     let grey = match kind {
-                        0 => (0..3).filter(|_| d.one() < g.hair.grey).count() as f32 / 3.0,
-                        _ => f32::from(u8::from(d.one() < (g.hair.grey * 1.25).min(1.0))),
+                        0 => (0..3).filter(|_| d.one() < rooted.grey).count() as f32 / 3.0,
+                        _ => f32::from(u8::from(d.one() < (rooted.grey * 1.25).min(1.0))),
                     };
+                    // (Without its pigment a hair is wiry. And some of an old man's brows forget to stop growing.)
+                    let wiry = kind == 2 && g.sex > 0.0 && d.one() < 0.10 * aged;
                     // (A beard is often redder than the head, brows darker.)
                     let own = match kind {
                         1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)),
                         2 => dye((g.hair.brown * 0.90 + 0.07).min(1.0), g.hair.red * 0.5),
                         _ => of_head,
                     };
-                    // (A brow greys as one, or it would look torn: each of its hairs loses a part of its colour.)
+                    // (A brow greys as one, or it would look torn: each of its hairs loses a part of its colour. And it does after the head: with one white hair in ten up there, hardly.)
                     let colour = if kind == 2 {
                         (own * shade * (0.75 + 0.5 * d.one())).lerp(
-                            Vec3::new(0.34, 0.33, 0.315),
-                            (g.hair.grey * (0.35 + 0.9 * d.one())).min(0.95),
+                            WHITE * 0.85,
+                            (g.hair.grey.powi(2) * (0.35 + 0.9 * d.one())).min(0.95),
                         )
                     } else {
-                        (own * shade * (0.7 + 0.6 * d.one()))
-                            .lerp(Vec3::new(0.42, 0.41, 0.39) * (0.7 + 0.45 * d.one()), grey)
+                        {
+                            // (Halfway to its tip. A beard has as much sun as a head.)
+                            let of = own * shade * (0.7 + 0.6 * d.one());
+                            let f = Fibre::of(of).tanned(0.8 * g.hair.sun);
+                            f.at(0.6 * length)
+                                .colour
+                                .lerp(WHITE * (0.88 + 0.16 * d.one()), grey)
+                        }
                     };
                     let edge = if kind == 2 {
                         1.0
@@ -329,13 +439,16 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                             * longer
                             * if kind == 0 {
                                 1.08 - 0.42 * d.one().powi(2)
+                            } else if wiry {
+                                1.7 + 0.9 * d.one()
                             } else {
                                 0.6 + 0.7 * d.one()
                             },
                         wide: match kind {
                             1 => 0.000_085,
-                            0 => 0.000_075,
-                            _ => 0.000_068,
+                            0 => 0.000_075 * rooted.fine,
+                            _ if wiry => 0.000_095,
+                            _ => 0.000_068 * (1.0 - 0.2 * aged),
                         },
                         colour,
                         on: 0,
@@ -358,6 +471,50 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_head_turns_grey_from_its_temples_and_thins_where_it_does() {
+        let at = |sex: f32, gone: f32, p: [f32; 3]| {
+            let mean = |f: &dyn Fn(&Rooted) -> f32| {
+                (0..40)
+                    .map(|s| {
+                        let mut g = Genes::drawn(s, sex, 72.0, 0.1);
+                        (g.hair.grey, g.hair.gone) = (0.5, gone);
+                        f(&Crown::of(&g).at(Vec3::from(p) * 0.01))
+                    })
+                    .sum::<f32>()
+                    / 40.0
+            };
+            [
+                mean(&|r| r.grey),
+                mean(&|r| r.left),
+                mean(&|r| r.small),
+                mean(&|r| r.fine),
+            ]
+        };
+        let (temple, top, nape) = ([7.0, 5.0, 2.0], [1.5, 14.0, -1.0], [2.0, -2.0, -9.0]);
+        let grey = |p| at(-1.0, 0.3, p)[0];
+        assert!(grey(temple) > grey(top) + 0.08 && grey(top) > grey(nape) + 0.15);
+        // A woman's crown thins and keeps its line; her nape keeps what it has.
+        let (hers, kept) = (at(-1.0, 0.8, top), at(-1.0, 0.8, nape));
+        assert!(
+            hers[1] < 0.65 * kept[1] && hers[3] < 0.85 * kept[3],
+            "{hers:?} {kept:?}"
+        );
+        let line = |sex: f32| {
+            let mut g = Genes::drawn(3, sex, 72.0, 0.1);
+            g.hair.gone = 0.8;
+            zones::scalp(Vec3::new(3.6, 11.2, 7.0), g.recedes())
+        };
+        assert!(
+            line(-1.0) > 0.5 && line(1.0) < 0.1,
+            "{} {}",
+            line(-1.0),
+            line(1.0)
+        );
+        // A man's brow is not bare where it went from: down is left.
+        assert!(at(1.0, 0.8, [3.6, 11.2, 7.0])[2] > 0.5);
+    }
 
     #[test]
     fn hair_goes_from_flaxen_to_black_and_can_be_red() {

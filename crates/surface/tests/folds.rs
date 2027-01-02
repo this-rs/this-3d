@@ -386,3 +386,27 @@ fn the_same_seed_folds_it_the_same_and_another_otherwise() {
     assert_eq!(of(1).folds.lines, of(1).folds.lines);
     assert_ne!(of(1).folds.lines, of(2).folds.lines);
 }
+
+#[test]
+fn a_fold_ends_in_nothing() {
+    // Two layers pressed one way, walked across by steps of four thousandths of a millimetre, with points finer and coarser than the folds are wide.
+    let m = made(
+        64,
+        &plate,
+        &|p| Vec3::new(p.x * 0.80, p.y, 0.0),
+        &[(1.0 * MM, 15.0), (0.12 * MM, 24.0)],
+        11,
+    );
+    for point in [0.05 * MM, 1.0 * MM] {
+        for y in [20.3f32, 41.7] {
+            let line: Vec<f32> = (0..12_000)
+                .map(|k| m.folds.height(Vec2::new(8.0 + k as f32 * 0.004, y), point))
+                .collect();
+            let step = line
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max);
+            assert!(step < 0.0015 * MM, "a step of {step} m");
+        }
+    }
+}

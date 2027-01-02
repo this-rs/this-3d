@@ -28,6 +28,8 @@ pub mod close_fit;
 #[cfg(feature = "make")]
 pub mod cloth_state;
 #[cfg(feature = "make")]
+pub mod coil;
+#[cfg(feature = "make")]
 pub mod cut;
 #[cfg(feature = "make")]
 pub mod design;
@@ -46,6 +48,8 @@ pub mod fabric;
 #[cfg(feature = "make")]
 pub mod feet;
 #[cfg(feature = "make")]
+pub mod fibre;
+#[cfg(feature = "make")]
 pub mod fit;
 #[cfg(feature = "make")]
 pub mod flesh;
@@ -61,6 +65,8 @@ pub mod gpu;
 pub mod hair;
 #[cfg(feature = "make")]
 pub mod hair_anchor;
+#[cfg(feature = "make")]
+pub mod hairdo;
 #[cfg(feature = "make")]
 pub mod inspect;
 #[cfg(feature = "make")]
@@ -98,6 +104,8 @@ pub mod relief;
 #[cfg(feature = "make")]
 pub mod render_topology;
 #[cfg(feature = "make")]
+pub mod ropes;
+#[cfg(feature = "make")]
 pub mod sheet;
 #[cfg(feature = "make")]
 pub mod shoe;
@@ -127,5 +135,7 @@ pub mod veins;
 pub mod wardrobe;
 #[cfg(feature = "make")]
 pub mod wear;
+#[cfg(feature = "make")]
+pub mod years;
 #[cfg(feature = "make")]
 pub mod zones;

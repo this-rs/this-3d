@@ -450,7 +450,7 @@ fn sporty() -> &'static (Design, Person) {
     static ONCE: std::sync::OnceLock<(Design, Person)> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| {
         let d = Design::read(
-            r#"{ "seed": 31, "sex": "woman", "age": 26, "height": 1.72, "wears": { "top": "sports top", "bottom": "leggings", "shoes": "none" } }"#,
+            r#"{ "seed": 31, "sex": "woman", "age": 26, "height": 1.72, "hair": { "top": 0.42, "sides": 0.4, "curl": 0.16 }, "wears": { "top": "sports top", "bottom": "leggings", "shoes": "none" } }"#,
         )
         .unwrap();
         let p = make(

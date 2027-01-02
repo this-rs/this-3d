@@ -46,9 +46,61 @@ pub struct Hair {
     pub brown: f32,
     pub red: f32,
     pub brows: f32,
+    /// How it is worn, and how much sun it has in a year (0 to 1: all there is).
+    pub style: Style,
+    pub sun: f32,
     /// How much of it grows on the body: 0 none, 1 much.
     pub body: f32,
     pub combed: Comb,
+}
+
+/// How hair is worn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// It falls, or stands if it is short.
+    Loose,
+    /// It is combed out, and cut round: `top` and `sides` are how far it stands off the head.
+    Afro,
+    /// It is wound into ropes that are never undone.
+    Locks,
+}
+
+impl Hair {
+    /// Whether it is drawn point by point: it falls, or it coils.
+    pub fn winds(&self) -> bool {
+        self.top >= crate::hair::LONG
+            || self.top > 0.0
+                && (self.style != Style::Loose || self.curl > 0.45 && self.top >= 0.005)
+    }
+}
+
+impl Hair {
+    /// What someone does with it, and what their years did to it where a man would have lost it. (Chances of their own, so that they move no other.)
+    fn kept(mut self, seed: u64, man: f32, age: f32) -> Self {
+        let mut d = Dice(seed ^ 0x57F1);
+        self.sun = 0.08 + 0.72 * d.one().powi(2);
+        // (A woman's thins from its parting out, and keeps its line.)
+        if man < 0.5 {
+            self.gone = 0.75 * lisse(42.0, 88.0, age) * d.one().powf(1.3);
+        }
+        let how = d.one();
+        if self.curl > crate::hairdo::COILS && self.top > 0.006 {
+            if how < 0.36 {
+                self.style = Style::Afro;
+                self.top = if man > 0.5 {
+                    d.within(0.022, 0.07)
+                } else {
+                    d.within(0.05, 0.12)
+                };
+                self.sides = self.top * d.within(0.55, 1.0);
+            } else if how < 0.54 && self.gone < 0.4 {
+                self.style = Style::Locks;
+                self.top = d.within(0.12, 0.34);
+                self.sides = self.top * d.within(0.9, 1.0);
+            }
+        }
+        self
+    }
 }
 /// How hair that is short, but long enough for a comb, goes on top: forward, over the brow; back; or to a side (1, its left; −1), from a parting on the other.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -184,6 +236,8 @@ impl Genes {
             brown,
             red,
             brows: d.within(0.75, 1.2) * if man > 0.5 { 1.15 } else { 0.85 },
+            style: Style::Loose,
+            sun: 0.0,
             // (It comes until thirty-five.)
             body: {
                 let mut d = Dice(seed ^ 0xD0_4E5);
@@ -207,7 +261,8 @@ impl Genes {
                     Comb::Forward
                 }
             },
-        };
+        }
+        .kept(seed, man, age);
         // An iris is brown but for a third of fair people.
         let iris = if melanin > 0.33 || d.one() < 0.45 {
             BROWN * d.within(0.35, 1.4)
@@ -227,6 +282,15 @@ impl Genes {
             iris,
             build: Build::drawn(seed, sex, age),
             seed,
+        }
+    }
+
+    /// How far its hairline goes back on this head: a man's by how much he has lost; a woman's hardly.
+    pub fn recedes(&self) -> f32 {
+        if self.sex > 0.0 {
+            self.hair.gone
+        } else {
+            0.12 * self.hair.gone
         }
     }
 
@@ -284,8 +348,11 @@ impl Genes {
         if man < 0.5 {
             let long = 0.34 + 0.14 * Dice(self.seed ^ 0x10E6).one();
             let h = &mut self.hair;
-            h.top += (long - h.top) * m;
-            h.sides += (long - h.sides) * m;
+            // (What stands is as large as it is: nobody is cast for hair that touches the ceiling.)
+            if h.style != Style::Afro {
+                h.top += (long - h.top) * m;
+                h.sides += (long - h.sides) * m;
+            }
             h.curl += (h.curl.max(0.16) - h.curl) * m;
             h.brows += (1.0 - h.brows) * m;
         }
@@ -349,6 +416,9 @@ impl Genes {
             b.hair.red
         };
         c.hair.curl = (a.hair.curl + b.hair.curl) * 0.5;
+        if c.hair.curl < crate::hairdo::COILS && c.hair.style != Style::Loose {
+            c.hair.style = Style::Loose;
+        }
         c.iris = if d.one() < 0.5 { a.iris } else { b.iris };
         // (As tall as its parents, each beside the others of their sex.)
         let own = |g: &Self| g.build.height - 0.064 * g.sex;

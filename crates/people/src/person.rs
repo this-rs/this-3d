@@ -1,8 +1,9 @@
 //! A person, made: the shape its genes give, eyes that fit its lids, lids that close on them, teeth, skin, hair, and all that moves.
 
+use crate::age;
 use crate::attire::{Attire, dress};
 use crate::body::{self, Stand};
-use crate::eyes::{self, Ball};
+use crate::eyes::{self, Ball, Life};
 use crate::genes::{Dice, Genes, lisse};
 use crate::hair::{self, Ground, Strand};
 use crate::locks::{self, Long};
@@ -524,6 +525,12 @@ fn make_internal<T>(
             *p += *d * *x;
         }
     }
+    // What the years brought down, and back.
+    let life = Life::of(g);
+    let down = age::come_down(g, &base);
+    for (p, d) in base.iter_mut().zip(&down) {
+        *p += *d;
+    }
     let centres = m.eyes().map(|i| {
         let p = base[i];
         Vec3::new(p.x, p.y, p.z - 0.002_1)
@@ -701,7 +708,8 @@ fn make_internal<T>(
         if near.is_empty() {
             continue;
         }
-        let lacks = (-UNDER - near.iter().sum::<f32>() / near.len() as f32).clamp(0.0, 0.003);
+        let lacks = (-UNDER - life.lids[1] - near.iter().sum::<f32>() / near.len() as f32)
+            .clamp(0.0, 0.003);
         for (i, q) in p.iter_mut().enumerate() {
             if of_eye[i] != Some(e) {
                 continue;
@@ -818,7 +826,7 @@ fn make_internal<T>(
         if many == 0.0 || goes <= 0.0 {
             continue;
         }
-        let rests = LID.0 + LID.1 * (0.5 - 0.5 * g.sex);
+        let rests = LID.0 + LID.1 * (0.5 - 0.5 * g.sex) - life.lids[0];
         let t = ((high / many - rests) / (goes / many)).clamp(0.0, 0.5);
         for (i, d) in &mut moves[k] {
             let i = *i as usize;
@@ -1094,6 +1102,7 @@ fn make_internal<T>(
                         side,
                         dark.min(Vec3::splat(if g.sex < 0.0 { 0.014 } else { 0.05 })),
                         if g.sex < 0.0 { 1.28 } else { 0.92 },
+                        &life,
                         dice,
                     ));
                 }
@@ -1130,7 +1139,7 @@ fn make_internal<T>(
         neutral: &neutral,
         seen: &seen,
     });
-    let has = g.hair.top >= hair::LONG;
+    let has = g.hair.winds();
     let (locks, sidecar) = if capture == CaptureRoots::None {
         let mut long = if has {
             locks::grow(g, &grounds, &is_skin)
@@ -1475,6 +1484,15 @@ fn make_internal<T>(
                     .fold(f32::MAX, f32::min)
                     .sqrt();
                 let under = under * lisse(0.003, 0.010, end);
+                // (What is past that top comes down to it, and less and less further up: all of it brought there would lie on one line, drawn out and turned over.)
+                let past = {
+                    let off = q - on_it;
+                    let beside = (off - n * off.dot(n)).length();
+                    lisse(0.006, 0.028, beside)
+                        * lisse(0.6, 0.85, beside / off.length().max(1e-6))
+                        * lisse(0.008, 0.005, end)
+                };
+                let on = on * (1.0 - past);
                 (on > 0.0 && q.distance(on_it) < 0.03).then(|| {
                     (
                         q.lerp(on_it, on) - n * under,

@@ -2,6 +2,7 @@
 //! reader but core glTF: no extension, PNG pictures, triangles only — what the asset catalogue of `this-3d` accepts, within its bounds.
 
 use crate::eyes::{self, Ball};
+use crate::fibre::Grown;
 use crate::frame::Follows;
 use crate::genes::{Dice, lisse};
 use crate::hair::{Kind, Strand};
@@ -141,8 +142,10 @@ const LOCKS: usize = 1_800;
 const STUBBLE: f32 = 0.005;
 /// And a beard under this one.
 const SHORT: f32 = 0.014;
-/// The points of a lock that its card goes through.
-const THROUGH: [usize; 9] = [0, 1, 3, 6, 9, 12, 16, 20, NODES - 1];
+/// What was hair and is down is finer than this: a card is a tuft, and there are none left there. (It is painted.)
+const DOWNY: f32 = 0.000_045;
+/// The places of a lock that its card goes through, from its root to its tip.
+const THROUGH: [f32; 9] = [0.0, 0.043, 0.13, 0.26, 0.39, 0.52, 0.70, 0.87, 1.0];
 
 /// Where each of these expressions is among those of the person, with its share.
 fn among(names: &[String], of: &[(&str, f32)]) -> Vec<(usize, f32)> {
@@ -1005,7 +1008,19 @@ pub(crate) struct Hairs {
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(24_000, 20), (60_000, 6)];
-const CURLED: (usize, usize) = (15_000, 36);
+/// What hair that goes round and round has altogether, in points, and how many a hair of it has at most.
+const ROUND: (usize, usize) = (864_000, 72);
+/// How many hairs of a head a scene is told, and how many points of each, when it was grown with so many: four or five to a turn. (With fewer its turns are cut short, and it looks half as
+/// long as it is; a wave, that hardly leaves its way, needs three.) Those that need more of them are fewer.
+fn told(grown: usize, curl: f32) -> (usize, usize) {
+    if grown == NODES {
+        return HAIRS[0];
+    }
+    let share = 0.58 + 0.22 * lisse(0.25, 0.55, curl);
+    let points = ((grown - 1) as f32 * share).ceil() as usize + 1;
+    let points = points.clamp(HAIRS[0].1, ROUND.1);
+    ((ROUND.0 / points).min(HAIRS[0].0), points)
+}
 /// How wide a cell is, of the grid that tells how much hair there is (metres).
 const CELL: f32 = 0.006;
 
@@ -1108,34 +1123,20 @@ fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>
     };
     let mut sets = Sets::new();
     if !long.is_empty() {
-        // (Curls take more points: fewer of them are told.)
-        let nodes = long[0].nodes.len();
-        let (most, points) = if nodes == NODES { HAIRS[0] } else { CURLED };
+        let (most, points) = told(long[0].nodes.len(), p.genes.hair.curl);
         let kept = some(long.len(), most);
         let mut at: Vec<Vec3> = kept
             .iter()
-            .flat_map(|i| {
-                (0..points).map(|k| {
-                    let x = k as f32 / (points - 1) as f32 * (nodes - 1) as f32;
-                    let j = (x as usize).min(nodes - 2);
-                    let l = &long[*i].nodes;
-                    // (Through its points, not from one to the next.)
-                    let [a, b, c, e] =
-                        [j.saturating_sub(1), j, j + 1, (j + 2).min(nodes - 1)].map(|k| l[k]);
-                    let t = x - j as f32;
-                    0.5 * (2.0 * b
-                        + (c - a) * t
-                        + (2.0 * a - 5.0 * b + 4.0 * c - e) * t * t
-                        + (3.0 * b - a - 3.0 * c + e) * t * t * t)
-                })
-            })
+            .flat_map(|i| (0..points).map(|k| long[*i].place(k as f32 / (points - 1) as f32)))
             .collect();
         let through = over_cloth(p, &mut at, points);
+        // (Of one colour each: that of its middle.)
+        let own = Grown::of(&p.genes);
         let of = kept
             .iter()
             .zip(&through)
             .filter(|(_, t)| !**t)
-            .map(|(i, _)| (long[*i].colour, long[*i].wide))
+            .map(|(i, _)| (long[*i].at(&own, 0.4).colour, long[*i].wide))
             .collect::<Vec<_>>();
         // (The few that cannot but go through it are left out.)
         let at: Vec<Vec3> = at
@@ -1527,7 +1528,9 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
     };
     for (kind, most, half) in [(Kind::Head, TUFTS, 0.0024f32), (Kind::Beard, BEARD, 0.002)] {
         let least = if kind == Kind::Head { STUBBLE } else { SHORT };
-        let all: Vec<_> = of(kind).filter(|s| s.length >= least).collect();
+        let all: Vec<_> = of(kind)
+            .filter(|s| s.length >= least && s.wide > DOWNY)
+            .collect();
         // (A card is many hairs: it has the colour of all of them, grey ones too, and its picture tells them apart.)
         let mean = all.iter().map(|s| s.colour).sum::<Vec3>() / all.len().max(1) as f32;
         let every = all.len().div_ceil(most).max(1);
@@ -1568,25 +1571,26 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
             .fold(f32::MIN, f32::max)
             - 0.07
     });
+    let own = Grown::of(&p.genes);
     for (i, l) in locks.into_iter().step_by(every).enumerate() {
         let mut line = Vec::new();
-        let last = l.nodes.len() - 1;
-        for k in THROUGH.map(|k| k * last / (NODES - 1)) {
+        let (fibre, long) = (own.at(l.nodes[0]), l.length());
+        for (k, t) in THROUGH.into_iter().enumerate() {
+            let at = l.way(t);
             // (What goes under the clothes, which are thicker than the skin that the lock was let fall on, is not drawn.)
-            if k > 2 && (l.nodes[k].y < edge || garment.is_some_and(|m| under(l.nodes[k], m))) {
+            if k > 1 && (at.y < edge || garment.is_some_and(|m| under(at, m))) {
                 break;
             }
-            let way = (l.nodes[(k + 1).min(last)] - l.nodes[k.saturating_sub(1)])
-                .normalize_or(Vec3::NEG_Y);
-            let out = l.nodes[k] - skull;
+            let way =
+                (l.way((t + 0.05).min(1.0)) - l.way((t - 0.05).max(0.0))).normalize_or(Vec3::NEG_Y);
+            let out = at - skull;
             let normal = (out - way * out.dot(way)).normalize_or(Vec3::Z);
-            let t = k as f32 / last as f32;
             // (Each card at its own height, as hair lies on hair.)
             let lift = 0.0012 + 0.0009 * (i % 4) as f32;
             line.push((
-                l.nodes[k] + normal * lift * (t * 6.0).min(1.0),
+                at + normal * lift * (t * 6.0).min(1.0),
                 normal,
-                l.colour * (0.45 + 0.55 * (t * 4.0).min(1.0)),
+                fibre.at(t * long).colour * (0.45 + 0.55 * (t * 4.0).min(1.0)),
             ));
         }
         // (One that goes into a collar is cut there: it has no tips.)
@@ -1594,4 +1598,37 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
         r.card(&line, 0.0052, i as u32 % TUFT, until);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::Design;
+
+    #[test]
+    fn in_a_scene_a_coil_keeps_its_turns() {
+        // A wave, a curl, and tight coils a finger long.
+        for (curl, top) in [(0.3, 0.3), (0.75, 0.3), (0.95, 0.05)] {
+            let sheet = format!(
+                r#"{{ "seed": 7, "sex": "woman", "age": 34, "skin": 0.7, "body": false, "picture": 512, "hair": {{ "grey": 0, "gone": 0, "curl": {curl}, "top": {top}, "sides": {top} }} }}"#
+            );
+            let p = Design::read(&sheet).unwrap().person().unwrap();
+            let hair: Vec<_> = p.locks.iter().flatten().collect();
+            let grown = hair.iter().map(|l| l.length()).sum::<f32>() / hair.len() as f32;
+            let sets = standing(&p, None);
+            let (points, _, of, at, _) = &sets[0];
+            let told = at
+                .chunks_exact(*points)
+                .map(|l| l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())
+                .sum::<f32>()
+                / of.len() as f32;
+            println!(
+                "{curl} {top}: {points} points, {} hairs, {told} m of {grown}",
+                of.len()
+            );
+            // (From point to point, a turn is a little shorter than it is round.)
+            assert!(told > 0.84 * grown, "{curl}, {top} m: {told} of {grown}");
+            assert!(of.len() > 8_000, "{curl}, {top} m: {} hairs", of.len());
+        }
+    }
 }

@@ -44,6 +44,9 @@ pub struct Point {
     pub flesh: f32,
     pub stands: f32,
     pub raised: f32,
+    /// How worn it is there, and what of that the sun did.
+    pub worn: f32,
+    pub burnt: f32,
 }
 
 impl Flat {
@@ -123,6 +126,18 @@ pub struct Body<'a> {
     pub raised: &'a [f32],
 }
 
+/// How worn each point of a head is (`years::Aged::worn`), and how much of what wore it was the sun.
+fn wears(g: &Genes, neutral: &[Vec3]) -> (Vec<f32>, Vec<f32>) {
+    let years = crate::years::Years::head(g);
+    neutral
+        .iter()
+        .map(|p| {
+            let a = years.at(*p, 0.0);
+            (a.worn(), a.worn() * a.lot[crate::years::SUN])
+        })
+        .unzip()
+}
+
 /// The pictures an engine reads: the colour, the slopes, what hides light with how rough it is, and the depth of the flesh with where pores and lines go on.
 #[derive(Clone)]
 pub struct Maps {
@@ -141,7 +156,7 @@ pub(crate) fn grain(g: &Genes) -> Vec3 {
 /// The height of the skin here, in metres, over its smooth shape: all but the folds that its life has left on it (`wear`).
 fn height(g: &Genes, folds: &crate::ear::Folds, part: Part, p: Vec2, at: &Point, z: &Place) -> f32 {
     let q = at.place + grain(g);
-    let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
+    let old = at.worn;
     let still = 1.0 - z.lips;
     // The pores: wide on the nose, round on the cheeks, small elsewhere; deeper with age.
     let (size, deep) = {
@@ -206,7 +221,7 @@ fn height(g: &Genes, folds: &crate::ear::Folds, part: Part, p: Vec2, at: &Point,
         };
         h -= z.lips
             * (0.000_055 * across(8.0, 343) + 0.000_032 * across(3.7, 344))
-            * (1.0 + 0.8 * old);
+            * (1.0 + 1.1 * old);
         // (And, across those, the plates of a lip that dries.)
         let (a, b, _) = cells(q * Vec3::new(1.0, 1.8, 1.4), 0.001_35, 346);
         h -= z.lips * 0.000_022 * (-((b - a) / 0.12).powi(2)).exp();
@@ -232,7 +247,7 @@ fn height(g: &Genes, folds: &crate::ear::Folds, part: Part, p: Vec2, at: &Point,
 fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let q = at.neutral;
     let own = (g.seed as u32).wrapping_mul(977) & 0xffff;
-    let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
+    let old = at.worn;
     // What the sun has reached: what looks up and out.
     let sun = (0.45 + 0.4 * at.normal.y + 0.25 * at.normal.z.max(0.0)).clamp(0.05, 1.0)
         * lisse(-15.0, -8.0, q.y * 100.0).max(0.4)
@@ -269,11 +284,13 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
                 [0.000_3, 0.000_8],
                 own + 11,
             );
+    // (Where it was in the sun for a life, it has gathered in stains.)
+    let burnt = at.burnt * (1.0 - z.lips);
     m += sun * 0.11 * spots(q, 0.0036, 0.07 + 0.06 * old, [0.000_3, 0.000_9], own + 20)
-        + sun
-            * old
-            * (0.17 * spots(q, 0.012, 0.03 + 0.2 * old, [0.0009, 0.0032], own + 30)
-                + 0.05 * deep * cloud(q, 0.012, own + 31));
+        + burnt
+            * (0.20 * spots(q, 0.012, 0.03 + 0.24 * burnt, [0.0009, 0.0032], own + 30)
+                + 0.09 * spots(q, 0.0052, 0.22 * burnt, [0.000_4, 0.001_3], own + 32)
+                + 0.08 * deep * cloud(q, 0.012, own + 31));
     let mole = spots(q, 0.027, 0.03, [0.000_45, 0.001_3], own + 40);
     // Its blood.
     let mut b = g.blood + crate::limbs::MORE;
@@ -287,6 +304,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         - 0.2 * z.neck
         - 0.25 * z.beard;
     b += db + 0.3 * cloud(q, 0.018, own + 52);
+    // (Fewer vessels reach the top of an old skin.)
+    b -= 0.12 * old * (1.0 - z.nose) * (1.0 - z.lips);
     b +=
         0.8 * spots(
             q,
@@ -327,6 +346,11 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         - 0.07 * z.neck
         + 0.03 * z.cheek)
         .exp();
+    // What the sun leaves of elastic fibres is a yellow mass, that shows through.
+    c *= Vec3::ONE.lerp(
+        Vec3::new(0.975, 0.962, 0.915),
+        (0.55 * burnt + 0.15 * old).min(1.0) * (1.0 - z.lips),
+    );
     // Under thin skin, the veins: blue, and faint.
     let vein = {
         let (a, d, _) = cells(
@@ -339,6 +363,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     c *= Vec3::ONE.lerp(
         Vec3::new(0.86, 0.95, 1.0),
         fair * vein
+            * (1.0 + 0.5 * old)
             * (0.4 * z.hollow
                 + 0.3 * z.lid
                 + 0.25 * lisse(5.5, 7.0, q.x.abs() * 100.0) * lisse(3.0, 5.0, q.y * 100.0)),
@@ -380,7 +405,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
             * (1.0 - 0.55 * under * (0.4 + 0.6 * who) * lisse(0.22, 0.08, a));
     }
     // Under hair that stands, the skin is in the shade of it, and takes its colour.
-    let dye = crate::hair::dye(g.hair.brown, g.hair.red).lerp(Vec3::splat(0.4), g.hair.grey);
+    let dye =
+        crate::hair::dye(g.hair.brown, g.hair.red).lerp(crate::fibre::WHITE * 0.8, g.hair.grey);
     let long = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y * 100.0);
     let shade = (z.scalp * lisse(0.001, 0.010, long))
         .max(0.75 * z.brow * g.hair.brows.min(1.2) * (1.0 - 0.6 * g.hair.grey))
@@ -415,6 +441,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
 pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, side: usize) -> Maps {
     let flat = Flat::of(part, quads, uv, side);
     let unit = side as f32 / SIDE;
+    let (worn, burnt) = wears(g, body.neutral);
     let point = |i: usize| Point {
         neutral: flat.read(i, body.neutral),
         place: flat.read(i, body.places),
@@ -423,12 +450,14 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         flesh: flat.read(i, body.flesh).clamp(0.0, 1.0),
         stands: flat.read(i, body.stands),
         raised: flat.read(i, body.raised),
+        worn: flat.read(i, &worn),
+        burnt: flat.read(i, &burnt),
     };
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
     let worth = |i: usize, by: usize| worth(&flat, body.places, i, by);
-    let (gone, folds) = (g.hair.gone, crate::ear::Folds::of(g));
+    let (gone, folds) = (g.recedes(), crate::ear::Folds::of(g));
     // (The picture of a face is a little over thirty centimetres wide.)
-    let worn = (part == Part::Face)
+    let life = (part == Part::Face)
         .then(|| crate::wear::folds(g, &crate::wear::Habits::of(g), 0.315 / side as f32));
     pictures(&flat, body.places, tone(g.melanin, g.blood), |i| {
         let (p, at) = (on(i), point(i));
@@ -445,8 +474,11 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
             0.85 * nostril,
         );
         // How it shines: oily in the middle of the face, dry on the cheeks; the lips are moist.
-        let oil = (z.nose + 0.7 * z.forehead + 0.35 * z.chin).min(1.0);
+        // (An old skin makes little oil, and dries.)
+        let oil =
+            (z.nose + 0.7 * z.forehead + 0.35 * z.chin).min(1.0) * (1.0 - 0.55 * at.worn).max(0.2);
         let rough = (0.5 - 0.12 * oil
+            + 0.05 * at.worn
             + 0.06 * z.neck
             + 0.05 * cloud(at.place, 0.0016, 880)
             + 0.04 * cloud(at.place, 0.007, 881))
@@ -454,7 +486,7 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
             + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
         // (What its life has left on it, and the light that does not reach the bottom of that.)
-        let (lifts, hides) = worn
+        let (lifts, hides) = life
             .as_ref()
             .map_or((0.0, 0.0), |w| w.carved(crate::wear::cell(p), fine));
         let high = height(g, &folds, part, p, &at, &z) + lifts * keeps;

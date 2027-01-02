@@ -31211,6 +31211,672 @@
   "fails": [
    "nothing_in_wood_nor_in_another"
   ]
- }
+ },
+  {
+   "id": "flesh-that-loses-what-comes-down",
+   "issue": 0,
+   "why": "A flesh that comes down gathers nowhere: it is no thicker above what holds it.",
+   "file": "crates/surface/src/hang.rs",
+   "find": "h.thick[i] * (1.0 / (1.0 + s) - 1.0)",
+   "replace": "0.0 * h.thick[i] * (1.0 / (1.0 + s) - 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs"
+   ],
+   "fails": [
+    "it_gathers_above_what_holds_it_and_goes_from_what_does_not"
+   ]
+  },
+  {
+   "id": "flesh-that-nothing-around-holds",
+   "issue": 0,
+   "why": "Each point of a flesh falls alone, as if its skin did not pull.",
+   "file": "crates/surface/src/hang.rs",
+   "find": "0.5 * cot.max(0.02) * pull",
+   "replace": "0.001 * cot.max(0.02) * pull",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs"
+   ],
+   "fails": [
+    "hung_by_its_top_it_stretches_as_a_cloth_does"
+   ]
+  },
+  {
+   "id": "places-that-inherit-nothing",
+   "issue": 0,
+   "why": "A place within another is told as if it were in none.",
+   "file": "crates/surface/src/lots.rs",
+   "find": "own.own *= self.own;",
+   "replace": "own.own = self.own;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs"
+   ],
+   "fails": [
+    "a_place_has_from_the_one_around_it_all_that_it_does_not_say"
+   ]
+  },
+  {
+   "id": "everywhere-as-old",
+   "issue": 0,
+   "why": "A nose and what is under a chin have the same age: the sun counts for nothing.",
+   "file": "crates/people/src/years.rs",
+   "find": "0.72 + 0.28 * sun / 0.7",
+   "replace": "1.0 + 0.0 * sun / 0.7",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "what_sees_the_sun"
+   ],
+   "fails": [
+    "what_sees_the_sun_is_older_than_what_does_not"
+   ]
+  },
+  {
+   "id": "flesh-that-stays-firm",
+   "issue": 0,
+   "why": "The flesh of someone of eighty is held as at twenty: age is only drawn on their skin.",
+   "file": "crates/people/src/age.rs",
+   "find": "fall(&|k| aged[k].firm())",
+   "replace": "fall(&|k| 10.0 + 0.0 * aged[k].firm())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "at_twenty"
+   ],
+   "fails": [
+    "at_twenty_nothing_has_come_down_and_then_more_and_more"
+   ]
+  },
+  {
+   "id": "lips-that-part-with-age",
+   "issue": 0,
+   "why": "A lip grows thin away from its own skin: the two sides of a shut mouth part.",
+   "file": "crates/people/src/age.rs",
+   "find": "*b = b.lerp(teeth, lisse(1.0, 0.7, far))",
+   "replace": "*b = b.lerp(teeth, 0.0 * lisse(1.0, 0.7, far))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eyes_and_lips"
+   ],
+   "fails": [
+    "eyes_and_lips_stay_where_they_can_work"
+   ]
+  },
+  {
+   "id": "skin-that-does-not-follow-its-flesh",
+   "issue": 0,
+   "why": "Flesh comes down under a skin that stays as it was: a jowl is as smooth as a forehead at rest.",
+   "file": "crates/people/src/wear.rs",
+   "find": "LOOSE * a.slack() * worked",
+   "replace": "0.0 * LOOSE * a.slack() * worked",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "a_skin_folds"
+   ],
+   "fails": [
+    "a_skin_folds_where_its_flesh_has_moved_and_more_and_more"
+   ]
+  },
+  {
+   "id": "folds-that-end-in-a-step",
+   "issue": 0,
+   "why": "Past so many widths a fold is cut off where it is still seen.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "const FADES: f32 = 3.0;",
+   "replace": "const FADES: f32 = 0.001;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds",
+    "a_fold_ends"
+   ],
+   "fails": [
+    "a_fold_ends_in_nothing"
+   ]
+  },
+  {
+   "id": "eyes-that-stay-young",
+   "issue": 0,
+   "why": "Everyone's eyes are those of a child: a face of eighty looks out of new ones.",
+   "file": "crates/people/src/years.rs",
+   "find": "            side: 0.0,\n            ..Self::of(g, eye())",
+   "replace": "            side: 0.0,\n            age: 18.0,\n            ..Self::of(g, eye())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eye"
+   ],
+   "fails": [
+    "an_eye_shows_how_long_it_has_seen"
+   ]
+  },
+  {
+   "id": "covered-white-as-old-as-the-open",
+   "issue": 0,
+   "why": "What a lid covers is as yellow as what the sun has seen.",
+   "file": "crates/people/src/years.rs",
+   "find": "place(\"white\", 2.4, move |p: Vec3| lisse(5.6, 6.2, far(p)))\n                    .says(&[(SUN, 0.1)])",
+   "replace": "place(\"white\", 2.4, move |p: Vec3| lisse(5.6, 6.2, far(p)))\n                    .says(&[(SUN, 0.8)])",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eye"
+   ],
+   "fails": [
+    "an_eye_ages_where_its_lids_leave_it_open"
+   ]
+  },
+  {
+   "id": "lids-left-before-their-eye",
+   "issue": 0,
+   "why": "An old eye goes back, and its lids stay where they were, in the air.",
+   "file": "crates/people/src/age.rs",
+   "find": "moved[i].z -= sinks * follows_eye(m.neutral[i]);",
+   "replace": "moved[i].z -= 0.0 * sinks * follows_eye(m.neutral[i]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eyes_and_lips"
+   ],
+   "fails": [
+    "eyes_and_lips_stay_where_they_can_work"
+   ]
+  },
+  {
+   "id": "an-iris-within-an-iris",
+   "issue": 0,
+   "why": "The ring of an old cornea is as wide as a third of the iris and hides it: one sees a small young iris inside a large pale one.",
+   "file": "crates/people/src/eyes.rs",
+   "find": "0.46 * ring * lisse(4.65, 5.05, r)",
+   "replace": "0.72 * ring * lisse(3.60, 4.20, r)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "an_eye"
+   ],
+   "fails": [
+    "an_eye_shows_how_long_it_has_seen"
+   ]
+  },
+  {
+   "id": "hair-that-weighs-nothing",
+   "issue": 0,
+   "why": "A long wave is as deep at its root as at its tip: nothing hangs from it.",
+   "file": "crates/people/src/coil.rs",
+   "find": "1.5 * WEIGHS * hangs",
+   "replace": "0.0 * WEIGHS * hangs",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "coil"
+   ],
+   "fails": [
+    "what_hangs_draws_out_a_wave_and_not_a_tight_coil"
+   ]
+  },
+  {
+   "id": "coils-that-grow-longer",
+   "issue": 0,
+   "why": "A hair that coils is as long as it looks, and its coil comes on top: it stretches.",
+   "file": "crates/people/src/coil.rs",
+   "find": "1.0 + (next - 1.0) * self.much",
+   "replace": "1.0 + 0.0 * (next - 1.0) * self.much",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "coil"
+   ],
+   "fails": [
+    "a_hair_keeps_its_length"
+   ]
+  },
+  {
+   "id": "tips-as-new-as-roots",
+   "issue": 0,
+   "why": "The sun takes as much from the root of a hair as from its tip: a head is of one colour.",
+   "file": "crates/people/src/fibre.rs",
+   "find": "let dose = self.sun * years;",
+   "replace": "let dose = self.sun + 0.0 * years;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "fibre"
+   ],
+   "fails": [
+    "the_sun_takes_more_of_what_is_older"
+   ]
+  },
+  {
+   "id": "white-hair-that-is-painted",
+   "issue": 0,
+   "why": "A white hair is a dark one painted white: no light goes through it.",
+   "file": "crates/people/src/fibre.rs",
+   "find": "(self.pigmented(dose), (WHITE, 1.0))",
+   "replace": "(self.pigmented(dose), (WHITE, 0.2))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "fibre"
+   ],
+   "fails": [
+    "a_hair_that_turned_white_is_still_dark_further_down"
+   ]
+  },
+  {
+   "id": "heads-that-turn-grey-all-at-once",
+   "issue": 0,
+   "why": "A nape is as grey as the temples.",
+   "file": "crates/people/src/hair.rs",
+   "find": "0.13 * (a.lot[LATER] - 1.0)",
+   "replace": "0.0 * (a.lot[LATER] - 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "hair"
+   ],
+   "fails": [
+    "a_head_turns_grey_from_its_temples_and_thins_where_it_does"
+   ]
+  },
+  {
+   "id": "ropes-that-cross",
+   "issue": 0,
+   "why": "Ropes fall as if each were alone, and go through one another.",
+   "file": "crates/people/src/ropes.rs",
+   "find": "by += way * ((room - far) * 0.28);",
+   "replace": "by += way * ((room - far) * 0.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "ropes"
+   ],
+   "fails": [
+    "ropes_hang_and_none_goes_through_another_or_the_head"
+   ]
+  },
+  {
+   "id": "sections-without-room",
+   "issue": 0,
+   "why": "Two places are taken where there is room for one.",
+   "file": "crates/surface/src/strew.rs",
+   "find": "0.5 * (self.room[a] + self.room[b])",
+   "replace": "0.2 * (self.room[a] + self.room[b])",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "strewn"
+   ],
+   "fails": [
+    "over_a_ball_they_are_close_to_as_close_as_can_be"
+   ]
+  },
+  {
+   "id": "afro-that-falls",
+   "issue": 0,
+   "why": "Hair that is combed out falls on the shoulders.",
+   "file": "crates/people/src/locks.rs",
+   "find": "    let stands = g.hair.style == Worn::Afro\n",
+   "replace": "    let stands = g.hair.style == Worn::Locks\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "afro"
+   ],
+   "fails": [
+    "an_afro_is_round_and_stands_as_far_as_it_was_asked"
+   ]
+  },
+  {
+   "id": "hair-heaped-on-its-tip",
+   "issue": 0,
+   "why": "A hair is longer than the lock it goes with: what is over is heaped on the last point of its way.",
+   "file": "crates/people/src/locks.rs",
+   "find": "(r.length / (keys[k].1.3 / keys[k].1.4)).min(1.0) * shorter",
+   "replace": "(r.length / (keys[k].1.3 / keys[k].1.4)).max(1.4) * shorter",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "ringlet"
+   ],
+   "fails": [
+    "a_ringlet_is_drawn_out_where_more_of_it_hangs"
+   ]
+  },
+  {
+   "id": "coils-cut-short-in-a-scene",
+   "issue": 0,
+   "why": "With two points to a turn a scene is told half of each curl: bands run across a head and its hair looks half as long.",
+   "file": "crates/people/src/stage.rs",
+   "find": "let share = 0.58 + 0.22 * lisse(0.25, 0.55, curl);",
+   "replace": "let share = 0.40 + 0.0 * lisse(0.25, 0.55, curl);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "in_a_scene"
+   ],
+   "fails": [
+    "in_a_scene_a_coil_keeps_its_turns"
+   ]
+  },
+  {
+   "id": "short-coils-that-nobody-plants",
+   "issue": 0,
+   "why": "Hair that coils is drawn point by point however short it is. Asked only of long hair, a head of short coils comes out bald.",
+   "file": "crates/people/src/person.rs",
+   "find": "let has = g.hair.winds();",
+   "replace": "let has = g.hair.top >= hair::LONG;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "what_is_wound"
+   ],
+   "fails": [
+    "what_is_wound_hangs_in_ropes_and_short_hair_coils_on_the_head"
+   ]
+  },
+  {
+   "id": "hairdos-that-nothing-forbids",
+   "issue": 0,
+   "why": "Hair that hangs straight is combed out into a ball, because nothing says that it cannot.",
+   "file": "crates/people/src/hairdo.rs",
+   "find": "m.require(&[STYLE, CURL], |v| coils(v[0], v[1]))?;",
+   "replace": "m.require(&[STYLE, CURL], |v| coils(v[0], v[1]) || true)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "no_two_heads"
+   ],
+   "fails": [
+    "no_two_heads_of_a_crowd_are_alike_and_none_is_impossible"
+   ]
+  },
+  {
+   "id": "clothes-of-someone-else",
+   "issue": 0,
+   "why": "Composed by their paths alone, a head of thirty is put in the clothes cut for the body of eighty.",
+   "file": "crates/people/src/hairdo.rs",
+   "find": "if same != d {",
+   "replace": "if false && same != d {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "a_hairdo_goes"
+   ],
+   "fails": [
+    "a_hairdo_goes_through_the_years_and_under_clothes"
+   ]
+  },
+  {
+   "id": "a-person-too-heavy-for-its-scene",
+   "issue": 0,
+   "why": "Nothing keeps a person under what a catalogue takes: one with much hair and a worn skin is refused by every scene.",
+   "file": "crates/people/src/glb.rs",
+   "find": "        if takes <= room {",
+   "replace": "        if takes <= room || true {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "the_pictures_of_a_scene"
+   ],
+   "fails": [
+    "the_pictures_of_a_scene_take_the_room_that_is_left_or_say_so"
+   ]
+  },
+  {
+   "id": "tufts-on-a-bare-head",
+   "issue": 0,
+   "why": "Down left where hair was is drawn in a scene as so many tufts: a bald man has a full head of hair, and is too heavy.",
+   "file": "crates/people/src/stage.rs",
+   "find": ".filter(|s| s.length >= least && s.wide > DOWNY)",
+   "replace": ".filter(|s| s.length >= least && s.wide > 0.0 * DOWNY)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "person",
+    "a_heavy_person"
+   ],
+   "fails": [
+    "a_heavy_person_still_fits_the_catalogue_of_a_scene"
+   ]
+  },
+  {
+   "id": "hair-cut-out-where-it-goes-back-along-a-temple",
+   "issue": 0,
+   "why": "Hair that goes back from its own root along a temple is taken for hair on a face, and cut out with that root: a head is bare there.",
+   "file": "crates/people/src/locks.rs",
+   "find": "        && (p.y < root.y - 0.012 || p.z > root.z + 0.006)",
+   "replace": "        && (p.y < root.y + 1.0 || p.z > root.z + 0.006)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "a_head_of_hair"
+   ],
+   "fails": [
+    "a_head_of_hair_has_no_hole"
+   ]
+  },
+  {
+   "id": "a-skin-that-is-a-spring",
+   "issue": 0,
+   "why": "Skin pulls as hard however far it has gone: all that comes down a neck heaps up in one roll over where it is held.",
+   "file": "crates/surface/src/hang.rs",
+   "find": "let to = own * (1.0 + far.min(30.0).powi(3));",
+   "replace": "let to = own * (1.0 + 0.0 * far.min(30.0).powi(3));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs",
+    "however_suddenly"
+   ],
+   "fails": [
+    "however_suddenly_it_is_held_it_does_not_heap_up_there"
+   ]
+  },
+  {
+   "id": "a-neck-that-gives-without-end",
+   "issue": 0,
+   "why": "Nothing says that the skin of a neck gives a little everywhere and much nowhere: it has a roll at its foot.",
+   "file": "crates/people/src/years.rs",
+   "find": "(GIVES, 0.09),",
+   "replace": "(GIVES, 9.0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "an_old_neck"
+   ],
+   "fails": [
+    "an_old_neck_is_a_little_too_large_all_along_and_has_no_roll"
+   ]
+  }
  ]
 }
