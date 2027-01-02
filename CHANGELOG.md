@@ -48,6 +48,8 @@ This file starts on 24 December 2026. What came before is told by the
 - **A hairdo is a cutting** in [people](docs/boutures.md#une-coiffure-sur-plusieurs-têtes) (`hairdo`): how hair is worn, coils and is cut, taken from one head, composed with others and with
   a wardrobe by the common solver. The same through the years, six heads of which no two are alike, or the proof that there are none. What no head can wear is refused by `Design::admitted_person`
   too, for a `Design` written in Rust; sheets are read as before.
+- A person asked `"for": "scene"` is always within what the asset catalogue takes (8 MiB), or is refused with the reason: when much hair and a worn skin leave too little room for its
+  pictures, their last bits go. Down left on a bare head is painted there, no longer drawn as tufts.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the

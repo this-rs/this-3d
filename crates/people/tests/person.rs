@@ -666,6 +666,33 @@ fn scene_lid_witness(doc: &serde_json::Value, bin: &[u8]) -> Result<(), String> 
     Ok(())
 }
 
+#[test]
+fn a_heavy_person_still_fits_the_catalogue_of_a_scene() {
+    // Long hair, a skin of seventy-two years, and a bare top where down is left: each of them alone has been too much.
+    use this_3d_people::design::Design;
+    let d = Design::read(
+        r#"{"seed":4,"sex":"man","age":72,"for":"scene","skin":0.7,"hair":{"top":0.3,"sides":0.28,"curl":0.1}}"#,
+    )
+    .unwrap();
+    assert!(d.genes.hair.gone > 0.5);
+    let file = d.file().unwrap();
+    // (`ASSET_LIMITS.bytes` of web/src/asset-catalog.js; a scene takes three such people, of 240,000 corners in all.)
+    assert!(file.len() <= 8 * 1024 * 1024, "{} bytes", file.len());
+    let long = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+    let told: serde_json::Value = serde_json::from_slice(&file[20..20 + long]).unwrap();
+    let corners: u64 = told["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["primitives"].as_array().unwrap())
+        .map(|p| {
+            let k = p["attributes"]["POSITION"].as_u64().unwrap() as usize;
+            told["accessors"][k]["count"].as_u64().unwrap()
+        })
+        .sum();
+    assert!(corners <= 80_000, "{corners} corners");
+}
+
 /// A person asked for a scene is within what the asset catalogue of `this-3d` admits, in core glTF, and still lives: it blinks, and its feelings differ.
 #[test]
 fn for_a_scene_a_person_is_light_plain_and_still_expressive() {

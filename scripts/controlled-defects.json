@@ -31512,6 +31512,51 @@
    "fails": [
     "a_hairdo_goes_through_the_years_and_under_clothes"
    ]
+  },
+  {
+   "id": "a-person-too-heavy-for-its-scene",
+   "issue": 0,
+   "why": "Nothing keeps a person under what a catalogue takes: one with much hair and a worn skin is refused by every scene.",
+   "file": "crates/people/src/glb.rs",
+   "find": "        if takes <= room {",
+   "replace": "        if takes <= room || true {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "the_pictures_of_a_scene"
+   ],
+   "fails": [
+    "the_pictures_of_a_scene_take_the_room_that_is_left_or_say_so"
+   ]
+  },
+  {
+   "id": "tufts-on-a-bare-head",
+   "issue": 0,
+   "why": "Down left where hair was is drawn in a scene as so many tufts: a bald man has a full head of hair, and is too heavy.",
+   "file": "crates/people/src/stage.rs",
+   "find": ".filter(|s| s.length >= least && s.wide > DOWNY)",
+   "replace": ".filter(|s| s.length >= least && s.wide > 0.0 * DOWNY)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "person",
+    "a_heavy_person"
+   ],
+   "fails": [
+    "a_heavy_person_still_fits_the_catalogue_of_a_scene"
+   ]
   }
  ]
 }

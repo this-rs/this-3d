@@ -23,6 +23,44 @@ struct File {
 fn numbers(v: impl Iterator<Item = f32>) -> Vec<u8> {
     v.flat_map(f32::to_le_bytes).collect()
 }
+/// How heavy a file the asset catalogue of a scene takes (`ASSET_LIMITS.bytes`), and what is kept of it for the text, which is written last.
+const SCENE_BYTES: usize = 8 * 1024 * 1024;
+const SCENE_TEXT: usize = 96 * 1024;
+
+/// The pictures, each as `write` writes it at its quality, in no more than `room` altogether. Those of a scene are written without loss, and the last bits of a skin are its heaviest: when
+/// there is no room for them they go, one after the other and from all pictures alike, before anything that one sees does.
+fn pictures(
+    asked: &[(&RgbImage, u8)],
+    room: usize,
+    write: impl Fn(&RgbImage, u8) -> Result<Vec<u8>, String>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let mut takes = 0;
+    for bits in 0..4 {
+        let v = asked
+            .iter()
+            .map(|(i, q)| {
+                if bits == 0 {
+                    return write(i, *q);
+                }
+                let mut i = (*i).clone();
+                // (Rounded, not cut: it would be darker. What is flat, at 128, stays flat.)
+                let half = 1 << (bits - 1);
+                for c in i.iter_mut() {
+                    *c = c.saturating_add(half) >> bits << bits;
+                }
+                write(&i, *q)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        takes = v.iter().map(Vec::len).sum();
+        if takes <= room {
+            return Ok(v);
+        }
+    }
+    Err(format!(
+        "pictures of {takes} bytes, where a scene has room for {room}"
+    ))
+}
+
 /// Ranks among `many`, in two bytes each when they fit.
 fn ranks(v: &[u32], many: usize) -> (Vec<u8>, u32) {
     if many <= 65_535 {
@@ -1086,25 +1124,23 @@ fn write_impl(
     }
     // (A skin has a fourth picture, of the light that goes through it, for an engine that knows it.)
     let per = if stage { 3 } else { 4 };
-    let mut images = Vec::new();
+    let mut asked: Vec<(&RgbImage, u8)> = Vec::new();
     for m in p
         .skins
         .iter()
         .map(|(_, m, _)| m)
         .chain(p.body.iter().map(|b| &b.skin.2))
     {
-        for (i, q) in [
-            (&m.colour, 92),
-            (&m.normal, 92),
-            (&m.sheet, 90),
-            (&m.flesh, 88),
-        ]
-        .into_iter()
-        .take(per)
-        {
-            let v = f.put(picture(i, q)?);
-            images.push(json!({"bufferView": v, "mimeType": mime}));
-        }
+        asked.extend(
+            [
+                (&m.colour, 92),
+                (&m.normal, 92),
+                (&m.sheet, 90),
+                (&m.flesh, 88),
+            ]
+            .into_iter()
+            .take(per),
+        );
     }
     for m in p
         .body
@@ -1112,23 +1148,33 @@ fn write_impl(
         .flat_map(|b| &b.worn)
         .filter_map(|w| w.maps.as_ref())
     {
-        for (i, q) in [(&m.colour, 90), (&m.normal, 90), (&m.sheet, 88)] {
-            let v = f.put(picture(i, q)?);
-            images.push(json!({"bufferView": v, "mimeType": mime}));
-        }
+        asked.extend([(&m.colour, 90), (&m.normal, 90), (&m.sheet, 88)]);
     }
     // (The last picture of a scene: its hair.)
-    let locks = if stage {
+    let cards = if stage {
         let mut v = Vec::new();
         crate::stage::sheet()
             .write_with_encoder(image::codecs::png::PngEncoder::new(&mut v))
             .map_err(|e| e.to_string())?;
-        let v = f.put(v);
-        images.push(json!({"bufferView": v, "mimeType": "image/png"}));
-        Some(images.len() - 1)
+        Some(v)
     } else {
         None
     };
+    let room = if small {
+        SCENE_BYTES.saturating_sub(SCENE_TEXT + f.bin.len() + cards.as_ref().map_or(0, Vec::len))
+    } else {
+        usize::MAX
+    };
+    let mut images = Vec::new();
+    for v in pictures(&asked, room, picture)? {
+        let v = f.put(v);
+        images.push(json!({"bufferView": v, "mimeType": mime}));
+    }
+    let locks = cards.map(|v| {
+        let v = f.put(v);
+        images.push(json!({"bufferView": v, "mimeType": "image/png"}));
+        images.len() - 1
+    });
     // (A body that lives: what its flesh does when it moves, `live`.)
     let living = p
         .body
@@ -1212,6 +1258,12 @@ fn write_impl(
     }
     while !f.bin.len().is_multiple_of(4) {
         f.bin.push(0);
+    }
+    if small && 28 + text.len() + f.bin.len() > SCENE_BYTES {
+        return Err(format!(
+            "a person of {} bytes: a scene takes {SCENE_BYTES}",
+            28 + text.len() + f.bin.len()
+        ));
     }
     let mut s = Vec::with_capacity(28 + text.len() + f.bin.len());
     for x in [
@@ -1587,6 +1639,49 @@ mod lead_transition_tests {
             write_lead_transition_pair_with_root_anchors(&g, &wear, Finish::default(), &[], true)
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn the_pictures_of_a_scene_take_the_room_that_is_left_or_say_so() {
+        // A flat one, and one as grainy as a skin.
+        let mut d = crate::genes::Dice(5);
+        let flat = RgbImage::from_pixel(64, 64, image::Rgb([128, 128, 255]));
+        let grain = RgbImage::from_fn(64, 64, |x, _| {
+            image::Rgb([0; 3].map(|_| (90.0 + x as f32 + 24.0 * d.both()) as u8))
+        });
+        let asked = [(&flat, 92), (&grain, 92)];
+        let png = |i: &RgbImage, _: u8| {
+            let mut v = Vec::new();
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            let to =
+                PngEncoder::new_with_quality(&mut v, CompressionType::Best, FilterType::Adaptive);
+            i.write_with_encoder(to).map_err(|e| e.to_string())?;
+            Ok(v)
+        };
+        let read = |v: &[u8]| image::load_from_memory(v).unwrap().to_rgb8();
+        let all: usize = asked.iter().map(|(i, q)| png(i, *q).unwrap().len()).sum();
+        // With room enough, nothing is lost.
+        let v = pictures(&asked, all, png).unwrap();
+        assert!(read(&v[0]) == flat && read(&v[1]) == grain);
+        // With less, they fit, and no more than the last bits went.
+        for (share, off) in [(0.90, 2), (0.80, 4)] {
+            let room = (all as f32 * share) as usize;
+            let v = pictures(&asked, room, png).unwrap();
+            assert!(v.iter().map(Vec::len).sum::<usize>() <= room);
+            assert_eq!(read(&v[0]).get_pixel(3, 3).0[..2], [128, 128]);
+            let most = read(&v[1])
+                .iter()
+                .zip(grain.iter())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert_eq!(most, Some(off), "{share}");
+        }
+        assert!(pictures(&asked, all / 9, png).is_err_and(|e| e.contains("room for")));
     }
 }
 

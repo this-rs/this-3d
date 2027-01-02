@@ -139,6 +139,8 @@ const LOCKS: usize = 1_800;
 const STUBBLE: f32 = 0.005;
 /// And a beard under this one.
 const SHORT: f32 = 0.014;
+/// What was hair and is down is finer than this: a card is a tuft, and there are none left there. (It is painted.)
+const DOWNY: f32 = 0.000_045;
 /// The places of a lock that its card goes through, from its root to its tip.
 const THROUGH: [f32; 9] = [0.0, 0.043, 0.13, 0.26, 0.39, 0.52, 0.70, 0.87, 1.0];
 
@@ -1238,7 +1240,9 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
     };
     for (kind, most, half) in [(Kind::Head, TUFTS, 0.0024f32), (Kind::Beard, BEARD, 0.002)] {
         let least = if kind == Kind::Head { STUBBLE } else { SHORT };
-        let all: Vec<_> = of(kind).filter(|s| s.length >= least).collect();
+        let all: Vec<_> = of(kind)
+            .filter(|s| s.length >= least && s.wide > DOWNY)
+            .collect();
         // (A card is many hairs: it has the colour of all of them, grey ones too, and its picture tells them apart.)
         let mean = all.iter().map(|s| s.colour).sum::<Vec3>() / all.len().max(1) as f32;
         let every = all.len().div_ceil(most).max(1);
