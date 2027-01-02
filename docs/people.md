@@ -126,7 +126,8 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   place is. So a nose is older than what is under its chin, a hand than a thigh, less so under a dark skin, and one side a little more than the other;
 - **its flesh comes down** as it loses its tone, and no jowl or bag is drawn (`age`): it hangs under its own weight between the ligaments that sew a face to its bones
   ([what hangs](surface.md#what-hangs)). A cheek gathers over the line of the mouth, a jowl behind the ligament of the jaw, a bag over the rim of the orbit, a brow on its lid; a temple
-  and what is under a cheekbone go hollow;
+  and what is under a cheekbone go hollow. Each place says too by how much its skin can still give (`years::GIVES`): that of a neck, one thin sheet from the jaw to the chest, a tenth. So it is
+  a little too large all the way down, and has no roll at its foot;
 - **its lines** are drawn by nobody. Each expression shortens the skin somewhere, which is read off the shapes the face moves by; a person makes some more than others, and more on one
   side (`wear::Habits`); the years of each place add them up, and a skin made of layers folds as any surface does ([surface](surface.md)). A forehead gets its lines, the corner of an eye its rays, a
   neck its rings, and no two people the same. And a skin goes with its flesh: where

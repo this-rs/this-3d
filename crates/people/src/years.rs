@@ -24,10 +24,12 @@ pub const OIL: usize = 7;
 /// How many years later than elsewhere on a head its hair turns grey, and how much a man's hormones shrink that hair.
 pub const LATER: usize = 8;
 pub const SHEDS: usize = 9;
-pub const MANY: usize = 10;
+/// By what part of its length its skin can still be drawn out or gathered before it gives no more.
+pub const GIVES: usize = 10;
+pub const MANY: usize = 11;
 
 /// What a place is that says nothing.
-const PLAIN: [f32; MANY] = [0.35, 0.3, 8.0, 3.0, 400.0, 1.2, 0.0, 0.4, 3.0, 0.0];
+const PLAIN: [f32; MANY] = [0.35, 0.3, 8.0, 3.0, 400.0, 1.2, 0.0, 0.4, 3.0, 0.0, 0.30];
 
 /// How far inside a stretched ball a point is: 1 up to `full` of the way to its edge. Both sides of a body are one (`x` is folded) unless `side` tells them apart.
 fn ball(at: [f32; 3], wide: [f32; 3], full: f32) -> impl Fn(Vec3) -> f32 + Send + Sync {
@@ -191,7 +193,14 @@ pub fn head() -> &'static Lieu {
                     3.0,
                     ball([5.0, -5.0, 7.0], [2.9, 2.8, 3.4], 0.15),
                 )
-                .says(&[(FLESH, 13.0), (HELD, 0.40), (BORNE, 1.4), (SUN, 0.45)])
+                // (The thickest of its flesh, and the loosest: it gives a little more.)
+                .says(&[
+                    (FLESH, 13.0),
+                    (HELD, 0.40),
+                    (BORNE, 1.4),
+                    (SUN, 0.45),
+                    (GIVES, 0.36),
+                ])
                 .varies(0.14),
                 // (What holds a cheek: to its bone, to the muscle that chews, and to the jaw, in front of what comes down.)
                 place(
@@ -382,12 +391,14 @@ pub fn head() -> &'static Lieu {
                     (DERMIS, 0.85),
                     (OIL, 0.15),
                     (LOSES, 1.3),
+                    // (One thin sheet from the jaw to the chest, on a flat muscle: no ligament stops it on its way, and all of it gives a little.)
+                    (GIVES, 0.09),
                 ])
                 .varies(0.12)
                 .holds([
-                    // (Where it becomes the skin of the body, it is held by all of it.)
-                    place("base of the neck", 12.0, |p: Vec3| {
-                        lisse(-0.120, -0.140, p.y)
+                    // (It goes on into the skin of the body, which bears it: where one becomes the other, and no higher.)
+                    place("foot of the neck", 12.0, |p: Vec3| {
+                        lisse(1.0, 0.80, crate::body::seam(p))
                     })
                     .says(&[(HELD, 300.0), (BORNE, 400.0), (LOSES, 0.0)]),
                 ]),

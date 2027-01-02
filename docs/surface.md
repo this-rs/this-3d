@@ -53,10 +53,15 @@ it grows thin, so that its volume stays. A bulge is therefore found above what h
 
 ```rust
 let out = outwards(&places, &triangles, 8);              // which way is out of what bears it, smoother than its skin
-let moved = hang(&Hung { places: &places, triangles: &triangles, out: &out, thick: &thick, held: &held, pulls: &pulls, weight });
+let moved = hang(&Hung { places: &places, triangles: &triangles, out: &out, thick: &thick, held: &held, pulls: &pulls, gives: &gives, weight });
 ```
 
-It is a first order: how far it comes down is told as if it had not moved yet, so that nothing touches or folds over itself.
+A skin is no spring: its fibres are slack, then drawn, and it gives no more; flesh that is gathered fills, and gives no more either. `gives` says by what part of its length each place
+can be drawn out or gathered before it pulls twice as hard; past that it pulls much harder (by the cube). The system is solved again with what each stretch was found to be, a few times,
+each from where the last one ended. So what one stretch cannot take the next one does, and however suddenly a skin is held, it does not heap up there in one roll.
+`f32::INFINITY` is a spring.
+
+It is a first order in where things are: how far it comes down is told as if it had not moved yet, so that nothing touches or folds over itself.
 
 ## A place within a place
 
@@ -81,7 +86,8 @@ On two shared processor cores, in release.
 | reading the height of one point | half a millionth of a second |
 | a sheet hung by its top | within 4 % of `w (L y - y² / 2) / T`; held everywhere, within 0.02 mm of its weight over its hold |
 | 2,600 places on a ball, 160 of them taken | 0.4 s; they cover 0.61 of it, where taking them by chance one after the other covers 0.55 |
-| the flesh of a head, 14,000 points, hung twice | a tenth of a second |
+| a skin that is held from one point to the next | as a spring, gathered by more than half in one place; giving a tenth, by less than a quarter anywhere |
+| the flesh of a head, 14,000 points, hung twice | two tenths of a second |
 
 ![At 33, 48 and 80](surface-ages.jpg)
 

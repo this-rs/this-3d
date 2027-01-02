@@ -5,7 +5,7 @@
 use crate::eyes::Life;
 use crate::genes::{Genes, lisse};
 use crate::model::{Model, Part};
-use crate::years::{BORNE, DERMIS, FLESH, HELD, LOSES, Years};
+use crate::years::{BORNE, DERMIS, FLESH, GIVES, HELD, LOSES, Years};
 use glam::Vec3;
 use this_3d_surface::{Hung, hang, outwards};
 
@@ -79,6 +79,7 @@ pub fn come_down(g: &Genes, rest: &[Vec3]) -> Vec<Vec3> {
     // (A heavy face has more to hold.)
     let full = 1.0 + 0.14 * g.build.weight.clamp(-1.4, 2.5);
     let thick: Vec<f32> = aged.iter().map(|a| a.lot[FLESH] * 0.001 * full).collect();
+    let gives: Vec<f32> = aged.iter().map(|a| a.lot[GIVES]).collect();
     let fall = |firm: &dyn Fn(usize) -> f32| {
         let held: Vec<[f32; 2]> = aged
             .iter()
@@ -100,6 +101,7 @@ pub fn come_down(g: &Genes, rest: &[Vec3]) -> Vec<Vec3> {
             thick: &thick,
             held: &held,
             pulls: &pulls,
+            gives: &gives,
             weight: HEAVY,
         })
     };
@@ -172,6 +174,55 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn an_old_neck_is_a_little_too_large_all_along_and_has_no_roll() {
+        let m = Model::shipped();
+        let mut edges = std::collections::BTreeSet::new();
+        for q in m.quads.iter().filter(|q| q.part == Part::Face) {
+            for k in 0..4 {
+                let (a, b) = (q.at[k], q.at[(k + 1) % 4]);
+                // (From under the chin to where a body begins.)
+                let p = m.neutral[a as usize];
+                if a != b && p.y < -0.095 && p.z > -0.02 {
+                    edges.insert((a.min(b) as usize, a.max(b) as usize));
+                }
+            }
+        }
+        for (seed, sex, weight) in [
+            (11, -1.0, 0.0),
+            (4, 1.0, 0.0),
+            (8, 1.0, 1.5),
+            (21, -1.0, -1.0),
+        ] {
+            for age in [60.0, 75.0, 90.0] {
+                let mut g = Genes::drawn(seed, sex, age, 0.1);
+                g.build.weight = weight;
+                let u = come_down(&g, &m.neutral);
+                let most = edges
+                    .iter()
+                    .map(|(a, b)| u[*a].distance(u[*b]) / m.neutral[*a].distance(m.neutral[*b]))
+                    .fold(0.0f32, f32::max);
+                assert!(most < 0.30, "{seed}, {age} years: a stretch gives {most}");
+                // It did come down, and where it joins the body nothing moves.
+                let at = |y: f32| {
+                    let of: Vec<f32> = edges
+                        .iter()
+                        .map(|e| e.0)
+                        .filter(|i| (m.neutral[*i].y - y).abs() < 0.006 && m.neutral[*i].z > 0.02)
+                        .map(|i| -u[i].y * 1000.0)
+                        .collect();
+                    of.iter().sum::<f32>() / of.len() as f32
+                };
+                assert!(at(-0.105) > 0.9, "{seed}, {age} years: {}", at(-0.105));
+                assert!(
+                    at(-0.160).abs() < 0.25,
+                    "{seed}, {age} years: {}",
+                    at(-0.160)
+                );
+            }
+        }
+    }
+
     /// The mean of what moved within so many centimetres of a place.
     fn near(all: &[(Vec3, Vec3)], at: [f32; 3], wide: f32) -> Vec3 {
         let of: Vec<Vec3> = all

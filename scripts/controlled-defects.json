@@ -31579,6 +31579,51 @@
    "fails": [
     "a_head_of_hair_has_no_hole"
    ]
+  },
+  {
+   "id": "a-skin-that-is-a-spring",
+   "issue": 0,
+   "why": "Skin pulls as hard however far it has gone: all that comes down a neck heaps up in one roll over where it is held.",
+   "file": "crates/surface/src/hang.rs",
+   "find": "let to = own * (1.0 + far.min(30.0).powi(3));",
+   "replace": "let to = own * (1.0 + 0.0 * far.min(30.0).powi(3));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs",
+    "however_suddenly"
+   ],
+   "fails": [
+    "however_suddenly_it_is_held_it_does_not_heap_up_there"
+   ]
+  },
+  {
+   "id": "a-neck-that-gives-without-end",
+   "issue": 0,
+   "why": "Nothing says that the skin of a neck gives a little everywhere and much nowhere: it has a roll at its foot.",
+   "file": "crates/people/src/years.rs",
+   "find": "(GIVES, 0.09),",
+   "replace": "(GIVES, 9.0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "an_old_neck"
+   ],
+   "fails": [
+    "an_old_neck_is_a_little_too_large_all_along_and_has_no_roll"
+   ]
   }
  ]
 }

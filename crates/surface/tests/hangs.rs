@@ -27,6 +27,7 @@ fn fallen(
     thick: f32,
     held: &dyn Fn(Vec3) -> f32,
     pull: f32,
+    gives: f32,
 ) -> Vec<Vec3> {
     let held: Vec<[f32; 2]> = p.iter().map(|q| [held(*q), 1e7]).collect();
     hang(&Hung {
@@ -36,6 +37,7 @@ fn fallen(
         thick: &vec![thick; p.len()],
         held: &held,
         pulls: &vec![pull; p.len()],
+        gives: &vec![gives; p.len()],
         weight: HEAVY,
     })
 }
@@ -43,7 +45,7 @@ fn fallen(
 #[test]
 fn held_the_same_everywhere_it_comes_down_the_same_everywhere() {
     let (p, t) = sheet(21, 4.0 * MM);
-    let u = fallen(&p, &t, 10.0 * MM, &|_| 2.0e4, 50.0);
+    let u = fallen(&p, &t, 10.0 * MM, &|_| 2.0e4, 50.0, f32::INFINITY);
     // Its weight over its hold: ten millimetres of flesh, a hundred newtons a square metre, five millimetres down.
     for u in &u {
         assert!(
@@ -67,6 +69,7 @@ fn hung_by_its_top_it_stretches_as_a_cloth_does() {
         5.0 * MM,
         &|q| if q.y > top - 0.1 * MM { 1e9 } else { 0.0 },
         pull,
+        f32::INFINITY,
     );
     for (q, u) in p.iter().zip(&u) {
         if q.x < 14.0 * MM || q.x > 46.0 * MM {
@@ -93,7 +96,7 @@ fn it_gathers_above_what_holds_it_and_goes_from_what_does_not() {
             1.2e4
         }
     };
-    let u = fallen(&p, &t, 12.0 * MM, &hold, 12.0);
+    let u = fallen(&p, &t, 12.0 * MM, &hold, 12.0, f32::INFINITY);
     let at = |y: f32| {
         let of: Vec<f32> = p
             .iter()
@@ -112,11 +115,36 @@ fn it_gathers_above_what_holds_it_and_goes_from_what_does_not() {
 }
 
 #[test]
+fn however_suddenly_it_is_held_it_does_not_heap_up_there() {
+    // A skin that hangs over ten centimetres, and from one point to the next is held for good: what comes down stops there.
+    let n = 61;
+    let (p, t) = sheet(n, 2.0 * MM);
+    let hold = |q: Vec3| if q.y < 20.0 * MM { 3e6 } else { 5.5e3 };
+    let of = |gives: f32| {
+        let u = fallen(&p, &t, 6.0 * MM, &hold, 1.0, gives);
+        // Down the middle of it: how far it came, and by what part of its length each stretch is gathered.
+        let down: Vec<f32> = (0..n).map(|y| -u[y * n + n / 2].y).collect();
+        let most = down
+            .windows(2)
+            .map(|w| (w[1] - w[0]) / (2.0 * MM))
+            .fold(0.0f32, f32::max);
+        let bulge = (0..n).map(|y| u[y * n + n / 2].z).fold(0.0, f32::max);
+        (most, bulge, down[n / 2 + 10])
+    };
+    let (spring, skin) = (of(f32::INFINITY), of(0.1));
+    // A spring heaps up over what it is long, a centimetre and a half: in a roll that no neck has.
+    assert!(spring.0 > 0.5 && spring.1 > 2.0 * MM, "{spring:?}");
+    // A skin that gives a tenth gives little more anywhere, and hardly swells; but it has come down.
+    assert!(skin.0 < 0.24 && skin.1 < 0.35 * spring.1, "{skin:?}");
+    assert!(skin.2 > 0.3 * spring.2, "{skin:?} {spring:?}");
+}
+
+#[test]
 fn firmer_it_comes_down_less() {
     let (p, t) = sheet(31, 3.0 * MM);
     let hold = |q: Vec3| if q.y > 80.0 * MM { 1e6 } else { 1.0e4 };
     let low = |k: f32| {
-        fallen(&p, &t, 12.0 * MM, &|q| hold(q) * k, 30.0 * k)
+        fallen(&p, &t, 12.0 * MM, &|q| hold(q) * k, 30.0 * k, f32::INFINITY)
             .iter()
             .map(|u| -u.y)
             .fold(0.0f32, f32::max)

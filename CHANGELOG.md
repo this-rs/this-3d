@@ -36,7 +36,8 @@ This file starts on 24 December 2026. What came before is told by the
   shared, so a sheet gives another skin than before. Pores have their own places on everyone.
 - **Age, place by place** in [people](docs/people.md) and [surface](docs/surface.md#what-hangs). `Place` tells a thing as places that hold places, each with what sets it apart;
   `hang` says where a flesh that slackens comes down to and where it gathers. A face of eighty now has jowls, bags, heavy lids and hollow temples that nobody drew, each person their
-  own, and its lines are half as marked. Every person over twenty changes. `age::Aged` is gone: `age::come_down` gives where each point of a head goes.
+  own, and its lines are half as marked. Every person over twenty changes. A skin pulls the harder the further it
+  has gone (`Hung::gives`, a part of its length for each place): what comes down spreads, and heaps up nowhere in one roll. `age::Aged` is gone: `age::come_down` gives where each point of a head goes.
 - **Eyes that age** in [people](docs/people.md): `eyes::Life` (a yellower white, the ring of the cornea, a smaller pupil, a fading rim, fewer lashes), in the colours of the file for any
   reader and in `extras.this.oeil.vecu` for an engine, which draws it with the new `living_eye_seen`. `living_eye` draws an eye as new, as before. `Ball::colours` takes the `Life` and
   the side of the eye.
