@@ -13,6 +13,7 @@ import {forestWeightGLSL} from './forest.js';
 import {fallenGLSL} from './leaf-look.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
+import {residentCloudsGLSL} from './reflected-clouds.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {landscapeAirGLSL,landscapeLightGLSL,landscapeTransportGLSL} from './landscape-light.js';
 
@@ -61,7 +62,13 @@ void main(){
   gl_FragColor=cloudLayer(normalize(sight),60000000.);
 }`;
 
+// Everything a cloud integral needs, for passes that own their vertex stage.
+export const cloudGLSL=air;
+
 export const skyFragment=air+/* glsl */`
+#ifdef RESIDENT_CLOUDS
+${residentCloudsGLSL}
+#endif
 uniform vec2 size;
 varying vec3 sight;
 float hash(vec2 p){
@@ -82,6 +89,8 @@ void main() {
   #ifdef PROJECTED_SKY
     // A downward frustum below the cloud shell has unit transmittance.
     vec4 clouds=projectedClouds?projectedLayer(gl_FragCoord.xy/size):vec4(0.,0.,0.,1.);
+  #elif defined(RESIDENT_CLOUDS)
+    vec4 clouds=residentClouds(ray);
   #else
     vec4 clouds=cloudLayer(ray,60000000.);
   #endif

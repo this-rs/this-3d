@@ -312,6 +312,36 @@ const world = createExplorer(document.querySelector('#planet'), {url: './nadir.h
 world.navigate({view: 'ground', lat: 0, lon: 0});
 ```
 
+### Resident reflected clouds
+
+`?reflets=residents` keeps the cloud radiance seen by the reflected eye in an
+atlas of viewing directions, instead of integrating the weather shell again
+for each texel of the mirror on each frame. Compile the planner first with
+`bash wasm/build.sh --sky`. It is off by default. Without the module the
+reflection is integrated directly, as it always was.
+
+`src/sky_tiles.rs` integrates a tile again before the motion of the air and
+of the eye can have turned anything in it by two texels, a tenth of a degree.
+The bound uses the distance to the cloud floor on the sphere and the largest
+speed of `atmosphere()`. It covers advection, not the slower growth and decay
+of a cloud during the life of a tile. An active storm cell, a discharge, a
+cyclone, a steep upward reflection or a lens finer than an atlas texel all
+return to direct integration.
+
+The gain depends on how much sky the mirror sees and on the frame rate: a
+tile lives for a given time, not for a given number of frames. There is none
+away from water, where the mirror is not drawn.
+
+```sh
+bash wasm/build.sh --planet && bash wasm/build.sh --sky
+node web/examples/descent/check-reflected-clouds.mjs
+node web/examples/descent/check-reflected-clouds.mjs --gpu
+```
+
+The check replays the same poses through both paths and compares the
+framebuffers, next to a control that draws the direct path twice. With
+`--gpu` it also times both at 3840 × 2160, in alternating order.
+
 ### Local GPU and frame pacing
 
 Build a self-contained player for the viewer's own browser.

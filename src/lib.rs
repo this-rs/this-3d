@@ -9,6 +9,7 @@ pub mod hydraulic;
 pub mod materials;
 pub mod planet;
 pub mod porous;
+pub mod sky_tiles;
 pub mod structures;
 pub mod swell;
 
