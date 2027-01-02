@@ -1,0 +1,80 @@
+name: Native fractal rain coupling witness
+on:
+  pull_request:
+    paths:
+      - "crates/liquid/**"
+      - "crates/lattice/**"
+      - "experiments/rain-fractal-coupling-witness/**"
+      - "docs/rain-physical-coupling-witness.md"
+      - ".github/workflows/rain-fractal-coupling-witness.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Native liquid conservation and fractal selection
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Record exact source, environment and locks
+        run: |
+          set -euo pipefail
+          mkdir -p receipts/rain
+          git rev-parse HEAD | tee receipts/rain/checkout.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/rain/tree.txt
+          rustc -Vv | tee receipts/rain/rustc.txt
+          cargo -V | tee receipts/rain/cargo.txt
+          uname -a | tee receipts/rain/machine.txt
+          lscpu | tee -a receipts/rain/machine.txt
+          cargo generate-lockfile --manifest-path experiments/rain-fractal-coupling-witness/Cargo.toml
+          cp Cargo.lock receipts/rain/workspace.Cargo.lock
+          cp experiments/rain-fractal-coupling-witness/Cargo.lock receipts/rain/experiment.Cargo.lock
+          sha256sum Cargo.lock crates/liquid/tests/rain_transfer.rs crates/liquid/tests/support/rain_patch.rs experiments/rain-fractal-coupling-witness/{Cargo.toml,Cargo.lock,src/main.rs} | tee receipts/rain/inputs.sha256
+      - name: Check formatting and strict Clippy
+        run: |
+          set -euo pipefail
+          rustfmt --check --edition 2024 crates/liquid/tests/rain_transfer.rs crates/liquid/tests/support/rain_patch.rs experiments/rain-fractal-coupling-witness/src/main.rs
+          cargo clippy --locked -p this-3d-liquid --test rain_transfer -- -D warnings |& tee receipts/rain/clippy-liquid.log
+          cargo clippy --locked --manifest-path experiments/rain-fractal-coupling-witness/Cargo.toml --all-targets -- -D warnings |& tee receipts/rain/clippy-fractal.log
+      - name: Native liquid transfer and refusal tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p this-3d-liquid --test rain_transfer -- --nocapture --test-threads=1 |& tee receipts/rain/liquid-tests.log
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored' receipts/rain/liquid-tests.log
+      - name: Native multiscale selection and refusal tests
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --manifest-path experiments/rain-fractal-coupling-witness/Cargo.toml -- --nocapture --test-threads=1 |& tee receipts/rain/fractal-tests.log
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored' receipts/rain/fractal-tests.log
+          sed -n 's/^.*RAIN_FRACTAL_RECEIPT=//p' receipts/rain/fractal-tests.log > receipts/rain/test.json
+          test "$(wc -l < receipts/rain/test.json)" -eq 1
+      - name: Independent fresh run and receipt comparison
+        run: |
+          set -euo pipefail
+          cargo run --release --locked --manifest-path experiments/rain-fractal-coupling-witness/Cargo.toml | tee receipts/rain/run.json
+          jq -e 'def magnitude: if . < 0 then -. else . end; (.authority == false) and (.total_pl == 4800000000) and ((.accounted_m3 - 0.0000048 | magnitude) <= 0.0000000000003) and (.regions | length == 3) and all(.regions[]; (.volume_pl == 1600000000) and (.film_m3 >= 0) and (.held_m3 >= 0) and ((.accounted_m3 - 0.0000016 | magnitude) <= 0.0000000000001) and (.level == [12,4] or .level == [24,8])) and (.regions[0].held_m3 == 0) and all(.regions[1:][]; .held_m3 > 0) and (.descent.scales | length == 2) and all(.descent.scales[]; .parts == 3 and .proved == 3 and .worth == .most) and (.descent.proofs | length == 3) and all(.descent.proofs[]; .regime.why[0].proved == true and .regime.why[0].verdict == "follows" and .detail.why[0].proved == true and .detail.why[0].verdict == "follows")' receipts/rain/run.json
+          jq -Sc . receipts/rain/test.json > receipts/rain/test-canonical.json
+          jq -Sc . receipts/rain/run.json > receipts/rain/run-canonical.json
+          diff -u receipts/rain/test-canonical.json receipts/rain/run-canonical.json
+      - name: Retain evidence including failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rain-fractal-coupling-${{ github.sha }}
+          path: receipts/rain/
+          if-no-files-found: warn
