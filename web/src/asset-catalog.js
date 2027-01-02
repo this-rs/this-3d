@@ -15,6 +15,10 @@ const ID=/^[a-z0-9][a-z0-9._-]{0,62}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const CATALOGS=new WeakMap();
 export const POSITION_MORPH_PROFILE='three-position-morph';
+// Explicit static source profile for measured assemblies. Native Places
+// exports declare these known names even when no extension is present.
+export const MEASURED_STATIC_PROFILE='measured-static-native';
+const UNUSED_DECLARATIONS=new Set(['KHR_lights_punctual','KHR_materials_emissive_strength']);
 // A mesh rounded to 16-bit steps moves by whole steps, and its node gives them their size.
 const MAX_TARGETS=8, MAX_POSITION_DELTA=1<<16;
 // Brand means each private byte snapshot passed inspect(): catalog options
@@ -22,7 +26,7 @@ const MAX_TARGETS=8, MAX_POSITION_DELTA=1<<16;
 export const isAssetCatalog=value=>CATALOGS.has(value);
 export const assetCatalogProfile=value=>CATALOGS.get(value);
 function morphProfile(profile){
-  if(profile!==undefined&&profile!==POSITION_MORPH_PROFILE)fail('unknown asset profile');
+  if(profile!==undefined&&profile!==POSITION_MORPH_PROFILE&&profile!==MEASURED_STATIC_PROFILE)fail('unknown asset profile');
   return profile===POSITION_MORPH_PROFILE;
 }
 function morphWeights(value,count){
@@ -77,7 +81,7 @@ function chunks(bytes,limits){
 // The first profile accepts core triangle meshes, transforms, joints/skins,
 // embedded PNGs and TRS clips. No external resources, alternate decoders or
 // custom glTF extensions are resolved. It is not a general glTF conformance checker.
-function rejectReferences(root){
+function rejectReferences(root,allowUnused){
   const pending=[root];
   for(let seen=0;pending.length;seen++){
     if(seen>100_000)fail('metadata structure budget');
@@ -85,6 +89,15 @@ function rejectReferences(root){
     if(value===null||typeof value!=='object')continue;
     for(const [k,v] of Object.entries(value)){
       if(k==='uri'||k==='url')fail('resource references are not allowed');
+      if(allowUnused&&value===root&&k==='extensionsUsed'){
+        if(!Array.isArray(v)||v.length>2||new Set(v).size!==v.length||!v.every(x=>UNUSED_DECLARATIONS.has(x)))fail('unexpected native extension declaration');
+        continue;
+      }
+      if(allowUnused&&['extensions','extensionsUsed','extensionsRequired'].includes(k)){
+        if(k==='extensions'&&v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===0)continue;
+        if(k==='extensionsRequired'&&value===root&&Array.isArray(v)&&v.length===0)continue;
+        fail('native extension content or required extension is not supported');
+      }
       if(['extensions','extensionsUsed','extensionsRequired'].includes(k)&&
          v!==null&&typeof v==='object'&&Object.keys(v).length)fail('extensions are not supported');
       if(v&&typeof v==='object')pending.push(v);
@@ -92,9 +105,10 @@ function rejectReferences(root){
   }
 }
 
-function inspect(bytes,limits,allowMorph){
+function inspect(bytes,limits,allowMorph,allowUnused=false){
   const {doc,bin}=chunks(bytes,limits);
-  rejectReferences(doc);
+  rejectReferences(doc,allowUnused);
+  if(allowUnused&&(list(doc.animations,limits.clips,'clips').length||list(doc.skins,32,'skins').length))fail('measured source must be static');
   if(doc.asset?.version!=='2.0')fail('expected glTF 2.0 asset');
   const buffers=list(doc.buffers,1,'buffers');
   const declared=buffers[0]?.byteLength;
@@ -148,7 +162,7 @@ function inspect(bytes,limits,allowMorph){
     texturePixels+=w*h;if(texturePixels>limits.texturePixels)fail('texture pixel budget');
   }
   for(const texture of list(doc.textures,64,'textures'))item(images,texture?.source,'texture image');
-  const materials=list(doc.materials,128,'materials');
+  const materials=list(doc.materials,allowUnused?512:128,'materials');
   let vertices=0,triangles=0,primitives=0,declaredPrimitives=0,morphBytes=0;
   const maxIndex=new Map(), checkedMorphs=new Set(), morphCounts=[];
   const meshes=list(doc.meshes,256,'meshes').map(m=>{
@@ -344,12 +358,13 @@ function inspect(bytes,limits,allowMorph){
       }
     }
   }
+  if(allowUnused&&!still)fail('measured source must be static');
   return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names],uvs,colors,still:still&&!names.size,...measureAsset({doc,nodes,roots,accessors,reader})};
 }
 
 export function inspectLocalGlb(input, limits={},profile){
   const bounded=options(limits);
-  return inspect(bytesOf(input,bounded.bytes),bounded,morphProfile(profile));
+  return inspect(bytesOf(input,bounded.bytes),bounded,morphProfile(profile),profile===MEASURED_STATIC_PROFILE);
 }
 
 export async function createAssetCatalog(records,limits={},profile){
@@ -368,7 +383,7 @@ export async function createAssetCatalog(records,limits={},profile){
     const owned=Uint8Array.from(input);
     const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',owned)),b=>b.toString(16).padStart(2,'0')).join('');
     if(actual!==sha256)fail('asset hash mismatch');
-    const statistics=inspect(owned,bounded,allowMorph);
+    const statistics=inspect(owned,bounded,allowMorph,profile===MEASURED_STATIC_PROFILE);
     assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics,...declared(id,{collider,lod})}});
   }
   levelsAreThere(new Map([...assets].map(([id,{metadata}])=>[id,metadata])));

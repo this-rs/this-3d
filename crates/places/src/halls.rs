@@ -146,14 +146,20 @@ pub struct Room {
     pub rise: f32,
 }
 impl Room {
-    fn new(centre: [f32; 2], half: [f32; 2], y: f32, middle: Middle) -> Self {
+    pub(crate) fn new(
+        centre: [f32; 2],
+        half: [f32; 2],
+        y: f32,
+        middle: Middle,
+        explicit_bays: Option<[usize; 2]>,
+    ) -> Self {
         let n = |d: f32| match 2.0 * d {
             l if l < 12.0 => 1,
             l if l < 21.0 => 3,
             l if l < 33.0 => 5,
             _ => 7,
         };
-        let bays = [n(half[0]), n(half[1])];
+        let bays = explicit_bays.unwrap_or_else(|| [n(half[0]), n(half[1])]);
         let mut s = Room {
             centre,
             half,
@@ -367,6 +373,21 @@ pub enum Solid {
 }
 
 impl Halls {
+    /// The actual native masonry source's pierced daylight aperture rule.
+    pub fn has_oculus(&self, i: usize) -> bool {
+        let Some(s) = self.rooms.get(i) else {
+            return false;
+        };
+        let chance = crate::noise::unit(crate::noise::hash(i as i32, 11, self.seed));
+        !s.crossing()
+            && match s.middle {
+                Middle::Dais => true,
+                Middle::Pedestal => false,
+                _ if s.bays[0].min(s.bays[1]) > 1 => chance < 0.55 || s.bays[0].max(s.bays[1]) > 3,
+                _ => chance < 0.12,
+            }
+    }
+
     /// `{id, seed, stone, light, rooms: [[x, z, w, d, y, middle]…], corridors: [[a, b, across, gate]…]}`.
     pub fn read(v: &Value) -> Result<Self, String> {
         let id = v["id"]
@@ -407,8 +428,33 @@ impl Halls {
                 })
                 .collect()
         };
+        let specs = numbers("rooms", 6, ROOMS)?;
+        // Explicit solved bay topology is part of the persisted source, not a
+        // post-dressing override. Older authored sources retain their exact rule.
+        let explicit = match v.get("vault_bays") {
+            None => None,
+            Some(Value::Array(rows)) if rows.len() == specs.len() => Some(
+                rows.iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        let a = row
+                            .as_array()
+                            .filter(|a| a.len() == 2)
+                            .ok_or_else(|| format!("vault_bays[{i}]: two odd counts"))?;
+                        let axis = |k: usize| {
+                            a[k].as_u64()
+                                .filter(|n| matches!(*n, 1 | 3 | 5 | 7))
+                                .map(|n| n as usize)
+                                .ok_or_else(|| format!("vault_bays[{i}]: counts 1,3,5,7"))
+                        };
+                        Ok::<[usize; 2], String>([axis(0)?, axis(1)?])
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Some(_) => return Err("vault_bays: one pair per room".into()),
+        };
         let mut rooms = Vec::new();
-        for (i, r) in numbers("rooms", 6, ROOMS)?.iter().enumerate() {
+        for (i, r) in specs.iter().enumerate() {
             if r[2].min(r[3]) < PASSAGE - 1e-3 || r[2].max(r[3]) > 46.0 {
                 return Err(format!("rooms[{i}]: from {PASSAGE} to 46 m a side"));
             }
@@ -428,7 +474,19 @@ impl Halls {
                 [r[2] / 2.0, r[3] / 2.0],
                 r[4],
                 middle,
+                explicit.as_ref().map(|b| b[i]),
             ));
+            if rooms[i].crossing() && rooms[i].bays != [1, 1] {
+                return Err(format!("vault_bays[{i}]: corridor crossing must be 1×1"));
+            }
+            if explicit.is_some()
+                && !rooms[i].crossing()
+                && rooms[i].bay().iter().any(|b| !(2.5..=9.0).contains(b))
+            {
+                return Err(format!(
+                    "vault_bays[{i}]: explicit native spans from 2.5 to 9 m"
+                ));
+            }
         }
         if rooms.is_empty() {
             return Err("rooms: one room at least".into());

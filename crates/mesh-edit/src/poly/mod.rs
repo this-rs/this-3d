@@ -29,6 +29,7 @@ pub mod deformations;
 pub mod extra;
 pub mod geo;
 pub mod knife;
+pub mod metric_uv;
 pub mod normals;
 pub mod pile;
 pub mod primitives;

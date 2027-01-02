@@ -44,6 +44,8 @@ pub struct Worn {
     pub follows: Vec<Follows>,
     pub maps: Option<Maps>,
     pub weave: Weave,
+    pub native_cloth: Option<crate::cloth_state::Record>,
+    pub fitted_cloth: Option<crate::close_fit::Record>,
 }
 
 fn along(p: Vec2, line: &[Vec2]) -> (f32, f32) {
@@ -102,7 +104,30 @@ pub struct Dye {
 
 /// Finishes a garment: its mesh, whose first triangles (so many corners) are the cloth itself and the others what is turned in at its ends.
 /// Its points follow what they follow of the body under them, as they did before the arms came down.
+/// Compatibility entry point for callers that only need the render mesh.
 pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<Sewn>, usize) {
+    let Finished {
+        mesh,
+        follows,
+        sewn,
+        own,
+        ..
+    } = finish_retained(g, s, m);
+    (mesh, follows, sewn, own)
+}
+
+/// Native render result with physical point provenance for every render rank.
+pub struct Finished {
+    pub mesh: Mesh,
+    pub follows: Vec<Follows>,
+    pub sewn: Vec<Sewn>,
+    pub own: usize,
+    pub render: Vec<crate::cloth_state::RenderPoint>,
+}
+
+/// Finish the garment and retain the physical-to-render vertex embedding,
+/// including distinct UV ranks and the four returned hem rows.
+pub fn finish_retained(g: &Garment, s: &Stand, m: &Measures) -> Finished {
     let parts = usize::from(g.part.iter().copied().max().unwrap_or(0)) + 1;
     let mut boxes = vec![(Vec2::MAX, Vec2::MIN); parts];
     for (f, p) in g.cloth.flat.iter().zip(&g.part) {
@@ -178,6 +203,7 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
     };
     let mut mesh = Mesh::default();
     let (mut follows, mut sewn) = (Vec::new(), Vec::new());
+    let mut render = Vec::new();
     // (A piece sewn to itself — a sleeve — has two places for the same point of its seam.)
     let key = |i: u32, part: u8, q: Vec2| {
         (
@@ -188,32 +214,47 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
         )
     };
     let mut ranks: HashMap<(u32, u8, i32, i32), u32> = HashMap::new();
-    let mut point =
-        |mesh: &mut Mesh, p: Vec3, n: Vec3, q: Vec2, part: u8, f: Follows, inner: bool| -> u32 {
-            let b = &boxes[usize::from(part)];
-            let u = (at[usize::from(part)] + q - b.0) / side;
-            mesh.places.push(p);
-            mesh.normals.push(n);
-            mesh.uv.push(Vec2::new(u.x, 1.0 - u.y));
-            follows.push(f);
-            let (mut hem, mut seam) = ((1.0f32, 0.0f32), (1.0f32, 0.0f32));
-            for (k, is_hem, line) in &g.lines {
-                if *k == part {
-                    let d = along(q, line);
-                    let to = if *is_hem { &mut hem } else { &mut seam };
-                    if d.0 < to.0 {
-                        *to = d;
-                    }
+    let mut point = |mesh: &mut Mesh,
+                     p: Vec3,
+                     n: Vec3,
+                     q: Vec2,
+                     part: u8,
+                     f: Follows,
+                     inner: bool,
+                     vertex: u32,
+                     row: u8|
+     -> u32 {
+        let b = &boxes[usize::from(part)];
+        let u = (at[usize::from(part)] + q - b.0) / side;
+        mesh.places.push(p);
+        mesh.normals.push(n);
+        mesh.uv.push(Vec2::new(u.x, 1.0 - u.y));
+        render.push(crate::cloth_state::RenderPoint {
+            vertex,
+            row,
+            part,
+            flat: q,
+            uv: Vec2::new(u.x, 1.0 - u.y),
+        });
+        follows.push(f);
+        let (mut hem, mut seam) = ((1.0f32, 0.0f32), (1.0f32, 0.0f32));
+        for (k, is_hem, line) in &g.lines {
+            if *k == part {
+                let d = along(q, line);
+                let to = if *is_hem { &mut hem } else { &mut seam };
+                if d.0 < to.0 {
+                    *to = d;
                 }
             }
-            sewn.push(Sewn {
-                at: q,
-                hem,
-                seam,
-                inner: f32::from(u8::from(inner)),
-            });
-            mesh.places.len() as u32 - 1
-        };
+        }
+        sewn.push(Sewn {
+            at: q,
+            hem,
+            seam,
+            inner: f32::from(u8::from(inner)),
+        });
+        mesh.places.len() as u32 - 1
+    };
     for ((t, f), part) in g.cloth.triangles.iter().zip(&g.cloth.flat).zip(&g.part) {
         for (i, q) in t.iter().zip(f) {
             let r = *ranks.entry(key(*i, *part, *q)).or_insert_with(|| {
@@ -225,6 +266,8 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                     *part,
                     of[*i as usize],
                     false,
+                    *i,
+                    0,
                 )
             });
             mesh.indices.push(r);
@@ -278,7 +321,17 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                     u.normalize_or_zero(),
                 );
                 [
-                    point(&mut mesh, p, (n - d).normalize_or(n), q, part, f, false),
+                    point(
+                        &mut mesh,
+                        p,
+                        (n - d).normalize_or(n),
+                        q,
+                        part,
+                        f,
+                        false,
+                        i,
+                        1,
+                    ),
                     point(
                         &mut mesh,
                         p - n * thick,
@@ -287,6 +340,8 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                         part,
                         f,
                         false,
+                        i,
+                        2,
                     ),
                     point(
                         &mut mesh,
@@ -296,6 +351,8 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                         part,
                         f,
                         true,
+                        i,
+                        3,
                     ),
                     point(
                         &mut mesh,
@@ -305,6 +362,8 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                         part,
                         f,
                         true,
+                        i,
+                        4,
                     ),
                 ]
             })
@@ -315,7 +374,13 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                 .extend([y[w], x[w], y[w + 1], x[w], x[w + 1], y[w + 1]]);
         }
     }
-    (mesh, follows, sewn, own)
+    Finished {
+        mesh,
+        follows,
+        sewn,
+        own,
+        render,
+    }
 }
 
 /// What a point of a garment is of its cut: its place on its piece, how far it is from a hem and from a seam and how far along each, and whether it is of its inner side.

@@ -612,7 +612,14 @@ pub fn dress(
 
     let mut worn = Vec::new();
     for (k, (c, weave, colour)) in garments.iter().enumerate() {
-        let (mut mesh, follows, sewn, own) = fabric::finish(c, s, &m);
+        let fabric::Finished {
+            mut mesh,
+            follows,
+            sewn,
+            own,
+            render,
+        } = fabric::finish_retained(c, s, &m);
+        let native_cloth = crate::cloth_state::Record::from_garment(c, render);
         let own = mesh.indices[..own].to_vec();
         // (Under a shirt, the top of trousers is not drawn.)
         if k + 1 < garments.len() {
@@ -705,6 +712,8 @@ pub fn dress(
             follows,
             maps: Some(maps),
             weave: *weave,
+            native_cloth,
+            fitted_cloth: None,
         });
     }
     if !barefoot {
@@ -927,6 +936,8 @@ pub fn dress(
             follows: put.follows,
             maps: Some(put.maps),
             weave: Weave::Jersey,
+            native_cloth: None,
+            fitted_cloth: Some(put.fitted),
         });
     }
     for ((q, n), x) in mesh.places.iter_mut().zip(&mesh.normals).zip(&press) {
@@ -1034,6 +1045,8 @@ fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
         follows,
         maps: None,
         weave: Weave::Leather,
+        native_cloth: None,
+        fitted_cloth: None,
     }
 }
 

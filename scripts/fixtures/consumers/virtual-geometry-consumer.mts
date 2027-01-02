@@ -134,5 +134,16 @@ assert.deepEqual([bone(lifted(.5)), bone(lifted(.75))], [[32, 0], [48, 32]]);
 // What moves is looked for in each frame, and its shadow is apart from that of what stands.
 assert.equal(asked.filter(step => step === 'shadow, pages: 1 × 1').length >= 2, true);
 arm.dispose();
+// An explicit extended photograph still uses the entire normal eye/steady schedule.
+// Keep all earlier consumer assertions unchanged.
+const extended = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm'});
+await extended.ready(); extended.resize(64, 64); extended.stand([things[0]!]); extended.make([slate]);
+for (const [mode, code] of [['photograph', 6], ['photograph-hdr', 7]] as const) {
+  const from = asked.length;
+  extended.draw(encoder, {...view, environment: {toneMapping: mode}}, {});
+  assert.equal(new Uint32Array(written.get('view')!)[70], code);
+  assert.equal(asked.slice(from).filter(step => step.startsWith('eye:')).length, 4);
+}
+extended.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
 console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; a picture was hung, and a bone carried what hangs on it.');

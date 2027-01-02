@@ -23,6 +23,18 @@ jobs:
           ref: 56bf92d885cdf1403578147af89f531887d28e35
           path: legacy-baseline
           persist-credentials: false
+      # Compare each root-sidecar change against the same eye topology.
+      # The original contract remains pinned to the merge of #502 on main.
+      - uses: actions/checkout@v4
+        with:
+          ref: bb7fbc4f8fa1ca56383dd49f5d09d6e334a69ad8
+          path: legacy-with-roots
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fb43e940426f2363cdd4bb252642c513c431ed5c
+          path: corrected-baseline
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -31,37 +43,54 @@ jobs:
           set -euxo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           test "$(git -C legacy-baseline rev-parse HEAD)" = 56bf92d885cdf1403578147af89f531887d28e35
+          test "$(git -C legacy-with-roots rev-parse HEAD)" = bb7fbc4f8fa1ca56383dd49f5d09d6e334a69ad8
+          test "$(git -C corrected-baseline rev-parse HEAD)" = fb43e940426f2363cdd4bb252642c513c431ed5c
           results="$RUNNER_TEMP/root-legacy"
           mkdir -p "$results"
+          witness=experiments/people-root-legacy/witness.rs
+          cmp "$witness" "legacy-with-roots/$witness"
+          cmp legacy-with-roots/Cargo.lock legacy-baseline/Cargo.lock
+          cmp Cargo.lock corrected-baseline/Cargo.lock
           {
-            git rev-parse HEAD HEAD^{tree}
-            git -C legacy-baseline rev-parse HEAD HEAD^{tree}
             rustc -Vv
-            sha256sum experiments/people-root-legacy/witness.rs Cargo.lock legacy-baseline/Cargo.lock
+            sha256sum "$witness" crates/people/examples/compare_root_poles.rs
+            for checkout in legacy-baseline legacy-with-roots corrected-baseline .; do
+              git -C "$checkout" rev-parse HEAD HEAD^{tree}
+              sha256sum "$checkout/Cargo.lock"
+            done
           } > "$results/source.txt"
-          cmp Cargo.lock legacy-baseline/Cargo.lock
-          # The exact same external consumer is copied to both isolated sources.
-          for checkout in . legacy-baseline; do
-            test ! -e "$checkout/crates/people/examples/root_legacy_witness.rs"
-            cp experiments/people-root-legacy/witness.rs "$checkout/crates/people/examples/root_legacy_witness.rs"
-          done
-          (
-            cd legacy-baseline
-            cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/old"
-          )
-          cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/new"
+
+          # Distinct targets prevent Cargo from reusing a sibling's binary.
+          run_consumer() {
+            local checkout="$1" label="$2" example=crates/people/examples/root_legacy_witness.rs
+            test ! -e "$checkout/$example"
+            cp "$witness" "$checkout/$example"
+            (
+              cd "$checkout"
+              export CARGO_TARGET_DIR="$RUNNER_TEMP/root-build-$label"
+              cargo run --locked --release -p this-3d-people --example root_legacy_witness -- "$results/$label"
+            )
+            rm "$checkout/$example"
+          }
+          run_consumer legacy-baseline legacy
+          run_consumer legacy-with-roots legacy-roots
+          run_consumer corrected-baseline old
+          run_consumer . new
           for name in long no-long; do
             for form in portrait lead scene; do
+              cmp "$results/legacy/$name-$form.glb" "$results/legacy-roots/$name-$form.glb"
               cmp "$results/old/$name-$form.glb" "$results/new/$name-$form.glb"
             done
           done
-          sha256sum "$results"/{old,new}/*.glb > "$results/GLB-SHA256SUMS"
-          rm crates/people/examples/root_legacy_witness.rs legacy-baseline/crates/people/examples/root_legacy_witness.rs
+          cargo test --locked --release -p this-3d-people --example compare_root_poles
+          cargo run --locked --release -p this-3d-people --example compare_root_poles -- "$results/legacy" "$results/new"
+          sha256sum "$results"/{legacy,legacy-roots,old,new}/*.glb > "$results/GLB-SHA256SUMS"
       - name: Native root masks, adverse sidecar and empty root export
         run: |
           set -euxo pipefail
           cargo test --locked --release -p this-3d-people --test root_admission -- --nocapture
           cargo test --locked --release -p this-3d-people --lib root_sidecar_tests
+          cargo test --locked --release -p this-3d-people --test root_support
           cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
           cargo fmt -p this-3d-people -- --check
       - name: Native animated provenance-only Lead pair

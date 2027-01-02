@@ -1,0 +1,81 @@
+name: Source parcel interior capture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/source-parcel-capture.yml'
+      - 'scripts/check-parcel-capture.mjs'
+      - 'crates/places/examples/parcel_capture.rs'
+      - 'crates/places/tests/fixtures/atelier/atelier-photometry-oracle.mjs'
+      - 'crates/clusters-gpu/examples/frames.rs'
+      - 'crates/clusters/gpu/show.wgsl'
+      - 'crates/clusters/gpu/eye.wgsl'
+      - 'crates/places/examples/parcel_capture/**'
+      - 'crates/places/src/parcel_plan.rs'
+      - 'crates/places/src/furnish.rs'
+      - 'crates/places/src/furnish/daylight.rs'
+      - 'crates/places/src/chair.rs'
+      - 'crates/places/src/design_choice.rs'
+      - 'crates/places/tests/fixtures/waterfront-parcels.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-source-parcel:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Record exact tree and native display adapter
+        run: |
+          mkdir -p capture-parcel
+          git rev-parse HEAD > capture-parcel/commit.txt
+          git rev-parse 'HEAD^{tree}' > capture-parcel/tree.txt
+          set -o pipefail
+          # Headless hosted Metal may report no display records; the rendered adapter is checked below.
+          system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > capture-parcel/displays.txt
+      - name: Check paired chair geometry and refusal cases
+        run: cargo test --release --locked -p this-3d-places --example parcel_capture
+      - name: Cook the same source parcel with and without constrained seating and layout
+        run: |
+          ID='nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/empty" "$ID"
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/fitted" "$ID" cafe
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/resolved" "$ID" cafe-resolved
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/planned" "$ID" cafe-planned
+      - name: Render that exact scene using the native renderer
+        run: |
+          for variant in empty fitted resolved planned; do
+            OUT="$PWD/capture-parcel/$variant"
+            (
+              cd crates/clusters-gpu
+              if [[ "$variant" == resolved || "$variant" == planned ]]; then export THIS_3D_PHOTOMETRY_WITNESS=1; fi
+              cargo run --release --locked --example frames -- "$OUT/scene.json" "$OUT/seen"
+            )
+          done
+      - name: Require actual Metal output and no missing allocations or pending textures
+        run: |
+          node scripts/check-parcel-capture.mjs capture-parcel
+          shasum -a 256 capture-parcel/{empty,fitted,resolved,planned}/{source.json,scene.json,place.glb,place.clus,place.pics,seen/15.rgba,seen/15.seen,seen/47.rgba,seen/47.seen,seen/told.json} capture-parcel/{fitted,resolved,planned}/furnishing.json capture-parcel/{resolved,planned}/display.json capture-parcel/{resolved,planned}/seen/{15,31,47}.{view,eye}.bin capture-parcel/{resolved,planned}/seen/47.{light,steady,depth}.bin > capture-parcel/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: source-parcel-native
+          path: |
+            capture-parcel/commit.txt
+            capture-parcel/tree.txt
+            capture-parcel/displays.txt
+            capture-parcel/*/source.json
+            capture-parcel/*/scene.json
+            capture-parcel/*/furnishing.json
+            capture-parcel/SHA256SUMS
+            capture-parcel/*/seen/told.json
+            capture-parcel/*/seen/15.rgba
+            capture-parcel/*/seen/15.seen
+            capture-parcel/*/seen/47.rgba
+            capture-parcel/*/seen/47.seen
+            capture-parcel/*/display.json
+            capture-parcel/*/seen/*.bin

@@ -171,6 +171,7 @@ jobs:
           cargo fmt -p this-3d-clusters -- --check
           cargo clippy --locked -p this-3d-clusters --all-targets -- -D warnings
           cargo test --release --locked -p this-3d-clusters
+          cargo test --locked -p this-3d-clusters --features ground-material-witness --example nadir_ground_material
       - name: What is drawn natively, held to a picture without a short cut and to the tracer
         if: ${{ !cancelled() }}
         run: |

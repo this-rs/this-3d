@@ -21,6 +21,11 @@ pub enum Surface {
     Sand,
     Snow,
     Wood,
+    Plaster,
+    Paper,
+    BookCloth,
+    BookLeather,
+    BookBoard,
 }
 
 /// How a matter behaves in the light.
@@ -185,8 +190,24 @@ pub struct Dressing {
     pub floors: Vec<Levels>,
     /// From where what is being laid is seen.
     seen: Option<Seen>,
+    // Original local grain slot per part when combining existing banks.
+    // Uncombined dressings always use the bank index directly.
+    material_slots: Vec<usize>,
 }
 impl Dressing {
+    pub(crate) fn material_slot(&self, part: usize) -> usize {
+        self.material_slots.get(part).copied().unwrap_or(part)
+    }
+
+    pub(crate) fn append_bank(&mut self, src: &Self) -> usize {
+        let start = self.parts.len();
+        self.material_slots.extend(self.material_slots.len()..start);
+        self.material_slots
+            .extend((0..src.parts.len()).map(|i| src.material_slot(i)));
+        self.parts.extend_from_slice(&src.parts);
+        start
+    }
+
     /// What is laid by `f` is seen from there.
     fn seen(&mut self, seen: Seen, f: impl FnOnce(&mut Self)) {
         let before = self.seen.replace(seen);
