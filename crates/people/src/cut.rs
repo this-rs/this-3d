@@ -314,6 +314,21 @@ impl Ring {
 }
 
 impl Measures {
+    /// How high its crotch is: where the trunk ends, between the legs, there a point goes with one as much as with the other. (Heavy thighs touch, further down, in the same place.)
+    pub(crate) fn fork(&self) -> f32 {
+        let (hips, knee) = (
+            self.joints[joint("hips")].y,
+            self.joints[joint("l_lowleg")].y,
+        );
+        self.places
+            .iter()
+            .zip(&self.limb)
+            .filter(|(p, l)| {
+                p.x.abs() < 0.012 && (l[3] - l[4]).abs() < 0.4 && p.y < hips && p.y > knee
+            })
+            .map(|(p, _)| p.y)
+            .fold(f32::MAX, f32::min)
+    }
     pub fn of(s: &Stand) -> Self {
         let limb = s
             .follows
@@ -961,16 +976,7 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
     let of = |n: &str| m.joints[joint(n)];
     let (hips, thigh, knee, ankle) = (of("hips"), of("l_upleg"), of("l_lowleg"), of("l_foot"));
     let size = (thigh.y - ankle.y) / 0.83;
-    // The crotch is where the trunk ends, between the legs: there a point goes with one as much as with the other. (Heavy thighs touch, further down, in the same place.)
-    let fork = m
-        .places
-        .iter()
-        .zip(&m.limb)
-        .filter(|(p, l)| {
-            p.x.abs() < 0.012 && (l[3] - l[4]).abs() < 0.4 && p.y < hips.y && p.y > knee.y
-        })
-        .map(|(p, _)| p.y)
-        .fold(f32::MAX, f32::min);
+    let fork = m.fork();
     let belt = hips.y + 0.085 * size;
     let waist = m.level(Limb::Trunk, belt)?;
     let widest = (1..12)

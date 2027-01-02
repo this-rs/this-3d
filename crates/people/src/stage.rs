@@ -1008,7 +1008,19 @@ pub(crate) struct Hairs {
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(24_000, 20), (60_000, 6)];
-const CURLED: (usize, usize) = (15_000, 36);
+/// What hair that goes round and round has altogether, in points, and how many a hair of it has at most.
+const ROUND: (usize, usize) = (540_000, 72);
+/// How many hairs of a head a scene is told, and how many points of each, when it was grown with so many: four or five to a turn. (With fewer its turns are cut short, and it looks half as
+/// long as it is; a wave, that hardly leaves its way, needs three.) Those that need more of them are fewer.
+fn told(grown: usize, curl: f32) -> (usize, usize) {
+    if grown == NODES {
+        return HAIRS[0];
+    }
+    let share = 0.58 + 0.22 * lisse(0.25, 0.55, curl);
+    let points = ((grown - 1) as f32 * share).ceil() as usize + 1;
+    let points = points.clamp(HAIRS[0].1, ROUND.1);
+    ((ROUND.0 / points).min(HAIRS[0].0), points)
+}
 /// How wide a cell is, of the grid that tells how much hair there is (metres).
 const CELL: f32 = 0.006;
 
@@ -1111,9 +1123,7 @@ fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>
     };
     let mut sets = Sets::new();
     if !long.is_empty() {
-        // (Curls take more points: fewer of them are told.)
-        let nodes = long[0].nodes.len();
-        let (most, points) = if nodes == NODES { HAIRS[0] } else { CURLED };
+        let (most, points) = told(long[0].nodes.len(), p.genes.hair.curl);
         let kept = some(long.len(), most);
         let mut at: Vec<Vec3> = kept
             .iter()

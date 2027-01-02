@@ -570,7 +570,7 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
         .find(|h| h["noeuds"].as_u64().unwrap() >= 20)
         .unwrap();
     // (Hair that curls has more points, and fewer of them are told.)
-    let most = if hair["noeuds"] == 20 { 24_000 } else { 15_000 };
+    let most = (540_000 / hair["noeuds"].as_u64().unwrap() as usize).min(24_000);
     assert!(guides.len() > most);
     let root = &hair["rootAnchors"];
     assert_eq!(root["count"], most);

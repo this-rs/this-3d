@@ -657,7 +657,8 @@ fn scene_lid_witness(doc: &serde_json::Value, bin: &[u8]) -> Result<(), String> 
         // A broad central eye is visible at rest but nearly closed at blink.
         // Count residual exposed samples separately; do not call the Scene
         // LOD's finite sub-mm envelope a watertight anatomical closure.
-        if total < 1000 || open * 100 < 65 * total || exposed != 0 || gap > 0.0001 {
+        // (Made on the coarse surface, a lid hangs over a third of it.)
+        if total < 1000 || open * 100 < 75 * total || exposed != 0 || gap > 0.0001 {
             return Err(format!(
                 "{name}: {open}/{total} open, {exposed}/{total} blink, gap {gap:e} m"
             ));

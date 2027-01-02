@@ -181,11 +181,11 @@ fn a_strong_man_has_a_chest_and_a_woman_has_breasts() {
 #[test]
 fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
     let (_, p) = made(
-        r#"{ "seed": 7, "sex": "woman", "age": 29, "wears": { "top": "sweater", "bottom": "jeans" } }"#,
+        r#"{ "seed": 12, "sex": "man", "age": 31, "wears": { "top": "sweater", "bottom": "jeans" } }"#,
     );
     let worn = &p.body.as_ref().unwrap().worn;
     let top = worn.iter().find(|w| w.name == "sweater").unwrap();
-    // It is told by a point every centimetre: where one of its threads is three, it broke.
+    // It is told by a point every centimetre: where one of its threads is two and a half, it gave way.
     let long = top
         .mesh
         .indices
@@ -195,7 +195,7 @@ fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
         .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
         .map(|(a, b)| top.mesh.places[a as usize].distance(top.mesh.places[b as usize]))
         .fold(0.0, f32::max);
-    assert!(long < 0.034, "a side of {long} m");
+    assert!(long < 0.024, "a side of {long} m");
 }
 
 /// What a file holds: its text, and its numbers.
@@ -652,14 +652,21 @@ fn off_the_hips(who: &str) -> f32 {
     let (body, skin) = (p.body.as_ref().unwrap(), bare.body.as_ref().unwrap());
     let cloth = &body.worn.iter().find(|w| w.name == "jeans").unwrap().mesh;
     let hip = skin.joints[this_3d_people::frame::joint("l_upleg")];
-    let arms = ["l_uparm", "l_lowarm", "l_wrist"].map(this_3d_people::frame::joint);
+    // (An arm is all that hangs from a shoulder, to the tips of its fingers.)
+    let arm = this_3d_people::frame::joint("l_uparm");
+    let of_an_arm = |mut j: usize| {
+        while j > arm {
+            j = this_3d_people::frame::JOINTS[j].1;
+        }
+        j == arm
+    };
     let own: Vec<glam::Vec3> = skin
         .skin
         .0
         .places
         .iter()
         .zip(&skin.skin.1)
-        .filter(|(q, f)| q.x > 0.0 && f.iter().all(|(j, w)| w < 0.05 || !arms.contains(&j)))
+        .filter(|(q, f)| q.x > 0.0 && f.iter().all(|(j, w)| w < 0.05 || !of_an_arm(j)))
         .map(|(q, _)| *q)
         .filter(|q| q.x < 0.26)
         .collect();

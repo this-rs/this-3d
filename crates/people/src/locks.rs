@@ -1193,8 +1193,10 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         // How it coils: as those of its wisp do, more or less.
         let turned = coil.path(length, n, (!stands).then_some(cut[k]));
         let hand = if draw(r.wisp, 5) < 0.5 { -1.0 } else { 1.0 };
+        // (A wisp whose turns are wider has fewer of them: it is no longer for it.)
+        let wide = 0.80 + 0.40 * draw(r.wisp, 7);
         let (size, phase) = (
-            (0.80 + 0.40 * draw(r.wisp, 7)) * (1.0 + 0.12 * (1.0 - 0.7 * ringlets) * d.both()),
+            wide * (1.0 + 0.12 * (1.0 - 0.7 * ringlets) * d.both()),
             draw(r.wisp, 3) * TAU + if stands { 2.4 } else { 1.2 - 0.85 * ringlets } * d.both(),
         );
         // (All that takes a hair off its lock is as long as it is: a short one has not the room.)
@@ -1222,7 +1224,7 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
                 let (j, f) = (x as usize, x.fract());
                 let along = (way[j + 1] - way[j]).normalize_or(Vec3::NEG_Y);
                 let side = along.cross(beside).normalize_or(Vec3::X);
-                let (s, c) = (phase + hand * go.round * TAU).sin_cos();
+                let (s, c) = (phase + hand * go.round / wide * TAU).sin_cos();
                 let coils = (side * c + along.cross(side) * s)
                     * (go.off * size * lisse(0.0, 0.007, go.along));
                 let share = 1.0 - 0.72 * lisse(0.25, 1.0, t);

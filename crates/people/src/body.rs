@@ -2187,6 +2187,20 @@ mod tests {
     /// and it goes down to its elbow as theirs do (four bodies that are none of ours: over it, it has 80 to 93 hundredths of what it has half-way down). It was a ninth too long, and drawn in
     /// over its elbow: 69 hundredths.
     #[test]
+    fn a_crotch_is_where_a_trunk_ends_and_not_where_thighs_touch() {
+        for (seed, sex, weight) in [(49u64, 1.0f32, 1.9f32), (5, -1.0, 1.9), (12, 1.0, 0.0)] {
+            let mut g = Genes::drawn(seed, sex, 50.0, 0.3);
+            g.build.weight = weight;
+            let (s, _) = stand(&g);
+            let m = crate::cut::Measures::of(&s);
+            // (Under the heads of the thighs by a little less than a hand, in everyone.)
+            let under = (m.joints[joint("l_upleg")].y - m.fork()) / g.build.height;
+            println!("{seed}: {under:.3}");
+            assert!((0.03..0.085).contains(&under), "{seed}: {under}");
+        }
+    }
+
+    #[test]
     fn an_arm_is_one_of_people_s_all_along() {
         let mut long = Vec::new();
         for (seed, sex, height, weight, muscle) in [

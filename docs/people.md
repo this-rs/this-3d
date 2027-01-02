@@ -339,7 +339,7 @@ The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons s
 
 | key | what it is |
 |---|---|
-| `noeuds` | how many points a hair has: 20 when it is long (36 when it curls), 6 when it is short |
+| `noeuds` | how many points a hair has: 20 when it is long, 6 when it is short; when it goes round, three to each turn of a wave and four or five to each of a curl, up to 72, and then fewer hairs are told |
 | `points` | an accessor (`VEC4`, 16 bits): the points of each hair, from its root, as parts of a cube; then how much of the sky each sees through the others |
 | `de`, `grand` | the corner and the side of that cube (metres, in the frame of the mesh) |
 | `teintes` | an accessor (`VEC4`, 8 bits): the square root of its colour, and its width in parts of 0.3 mm |

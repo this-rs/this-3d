@@ -31293,7 +31293,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "what_sees_the_sun"
    ],
    "fails": [
     "what_sees_the_sun_is_older_than_what_does_not"
@@ -31314,7 +31315,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "at_twenty"
    ],
    "fails": [
     "at_twenty_nothing_has_come_down_and_then_more_and_more"
@@ -31335,7 +31337,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "eyes_and_lips"
    ],
    "fails": [
     "eyes_and_lips_stay_where_they_can_work"
@@ -31672,6 +31675,29 @@
    ],
    "fails": [
     "a_ringlet_is_drawn_out_where_more_of_it_hangs"
+   ]
+  },
+  {
+   "id": "coils-cut-short-in-a-scene",
+   "issue": 0,
+   "why": "With two points to a turn a scene is told half of each curl: bands run across a head and its hair looks half as long.",
+   "file": "crates/people/src/stage.rs",
+   "find": "let share = 0.58 + 0.22 * lisse(0.25, 0.55, curl);",
+   "replace": "let share = 0.40 + 0.0 * lisse(0.25, 0.55, curl);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "in_a_scene"
+   ],
+   "fails": [
+    "in_a_scene_a_coil_keeps_its_turns"
    ]
   },
   {
