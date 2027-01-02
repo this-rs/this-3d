@@ -80,7 +80,7 @@ fn kept(file: &str, write: bool) -> Result<usize, Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let mut wrong = 0;
+    let mut wrong = 0usize;
     // (`same <people.json>`: those that are written there still are what they were; `write <people.json>`: they are what they are now.)
     if let [what, file] = &a[..]
         && (what == "same" || what == "write")
