@@ -1,0 +1,13 @@
+[package]
+name = "resolved-locomotion-witness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
+this-inert-generator = { git = "https://github.com/this-rs/this", rev = "5c0be16368eefbdc3a93372a1c806121bfb79d2e" }
+this-game-partie = { git = "https://github.com/this-rs/this-game", rev = "42a484b4871ae4608a89a0883bc37ba08bc4aae7" }
+this-game-ecran = { git = "https://github.com/this-rs/this-game", rev = "42a484b4871ae4608a89a0883bc37ba08bc4aae7" }
