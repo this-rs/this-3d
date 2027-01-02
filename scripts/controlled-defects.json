@@ -21930,7 +21930,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "lips_meet_on_a_p"
    ],
    "fails": [
     "lips_meet_on_a_p_even_in_a_smile"
@@ -21951,7 +21952,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "its_tip_touches"
    ],
    "fails": [
     "its_tip_touches_the_ridge_and_never_goes_through"
@@ -29862,7 +29864,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "each_makes_faces"
    ],
    "fails": [
     "each_makes_faces_of_their_own"
@@ -29883,7 +29886,8 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--lib"
+    "--lib",
+    "folds_come_where_faces"
    ],
    "fails": [
     "folds_come_where_faces_have_them_and_nobody_drew_them"

@@ -260,7 +260,7 @@ moments of a stride and in four more poses — arms out, arms up, arms turned wi
 | `HairThrough`, `HairOff`, `Bald` | hair through a cloth, off the head, or gone from where it grows |
 
 `someone` asks it before it writes a `lead` or a `scene`, and refuses to write whoever has one (`--even-so` writes them). `cargo run --release -p this-3d-people --example inspect -- one.glb [poses.json]`
-says what it finds in a file, with the poses of an engine if they are given; `inspect draw 1 30 folder` draws thirty people by lot and keeps those at fault.
+says what it finds in a file, with the poses of an engine if they are given; `inspect draw 1 30 folder` draws thirty people by lot and keeps those at fault. Of forty, two were refused after four outfits, on 2 January 2027: heavy men with their arms up, whose shirt is carried by bones and does not slide as cloth does.
 
 What must not change is written down: `data/people.json` has some people, and two hundred measures of each — outline, chest, limbs standing and in a stride, face, lashes, brows, hair. `inspect same
 crates/people/data/people.json` makes them again and says what is more than 2.5 mm off (4 % for what is counted); `inspect write` writes the new measures, once somebody has looked.

@@ -2028,6 +2028,7 @@ fn keeps_over(
             .collect();
         let bare = used.iter().filter(|u| **u).count();
         let w = &worn[*k];
+        let yoke = joints[joint("l_uparm")].y - 0.06;
         let own: Vec<usize> = w
             .follows
             .iter()
@@ -2048,7 +2049,8 @@ fn keeps_over(
             let lacks = each(w.mesh.places.len(), |i| {
                 if one[i] as usize != i
                     || w.under.get(i).is_some_and(|u| *u > 0.0)
-                    || up && !matches!(own[i], 1 | 2)
+                    // (And over the collarbones, that go up with the arms and take the chest beside them.)
+                    || up && !matches!(own[i], 1 | 2) && w.mesh.places[i].y < yoke
                 {
                     return Vec3::ZERO;
                 }

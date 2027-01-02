@@ -707,11 +707,7 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         // (At its edge there are as many as further in, but short and fine: that is what makes a hairline, not a row of long ones.)
         // (A narrow one: a finger's breadth of down where hair parts, and one sees a bald place there.)
         let edge = 1.0 - lisse(0.10, 0.42, thick);
-        let many = (pb - pa).cross(pc - pa).length()
-            * 0.5
-            * 1e4
-            * dense
-            * thick.max(0.95 * lisse(0.03, 0.16, thick));
+        let many = (pb - pa).cross(pc - pa).length() * 0.5 * 1e4 * dense * root_density(thick);
         for _ in 0..many as usize + usize::from(d.one() < many.fract()) {
             let (mut u, mut w) = (d.one(), d.one());
             if u + w > 1.0 {
@@ -999,6 +995,79 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
     out
 }
 
+// A root's stable source identity never depends on which other roots are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootRejection {
+    InvalidAnchor,
+    OutsideMask,
+    DensityTransition,
+}
+#[derive(Clone, Debug)]
+pub struct AdmissionReceipt {
+    /// Number of real long guides after the original finish thinning.
+    pub source_count: usize,
+    pub kept_count: usize,
+    pub rejected: Vec<(RootAnchor, RootRejection)>,
+    pub width_adjusted: usize,
+}
+fn root_density(mask: f32) -> f32 {
+    mask.max(0.95 * lisse(0.03, 0.16, mask))
+}
+fn diameter_fraction(mask: f32) -> f32 {
+    0.40 + 0.60 * lisse(0.0, 0.7, mask)
+}
+fn acceptance(a: &RootAnchor) -> f32 {
+    (root_density(a.root_mask) / root_density(a.scalp_mask)).min(1.0)
+}
+fn independent_draw(a: &RootAnchor) -> f32 {
+    // Separate deterministic draw from the original generation/thinning RNG.
+    let mut d = Dice(
+        a.seed
+            ^ (a.part as u64).wrapping_mul(0x9E3779B97F4A7C15)
+            ^ (a.ordinal as u64).wrapping_mul(0xBF58476D1CE4E5B9)
+            ^ 0x983BE29A7646CD05,
+    );
+    d.one()
+}
+/// Post-generation admission: preserve all retained guide coordinates,
+/// colours, source IDs, ordering and seed. Never invent missing guides where
+/// the local density exceeds the legacy proposal (undercoverage is explicit).
+/// Call only after original finish.hair thinning; no change to draw sequence.
+pub fn admit_long(roots: &mut Vec<AnchoredLong>) -> AdmissionReceipt {
+    let mut report = AdmissionReceipt {
+        source_count: roots.len(),
+        kept_count: 0,
+        rejected: Vec::new(),
+        width_adjusted: 0,
+    };
+    roots.retain_mut(|r| {
+        let a = &r.anchor;
+        let reject = if !a.valid() || !r.wide.is_finite() || r.wide <= 0.0 {
+            Some(RootRejection::InvalidAnchor)
+        } else if !a.locally_eligible() {
+            Some(RootRejection::OutsideMask)
+        } else if independent_draw(a) >= acceptance(a) {
+            Some(RootRejection::DensityTransition)
+        } else {
+            None
+        };
+        if let Some(reason) = reject {
+            report.rejected.push((*a, reason));
+            return false;
+        }
+        let before = diameter_fraction(a.scalp_mask);
+        let after = diameter_fraction(a.root_mask);
+        if !r.admission_applied && before.to_bits() != after.to_bits() {
+            r.long.wide *= after / before;
+            report.width_adjusted += 1;
+        }
+        r.admission_applied = true;
+        true
+    });
+    report.kept_count = roots.len();
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1091,77 +1160,4 @@ mod tests {
         println!("{much:.4} m thick, and {little:.4} with a twentieth of it");
         assert!(much > little + 0.002 && much < 0.03, "{much} {little}");
     }
-}
-
-// A root's stable source identity never depends on which other roots are kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RootRejection {
-    InvalidAnchor,
-    OutsideMask,
-    DensityTransition,
-}
-#[derive(Clone, Debug)]
-pub struct AdmissionReceipt {
-    /// Number of real long guides after the original finish thinning.
-    pub source_count: usize,
-    pub kept_count: usize,
-    pub rejected: Vec<(RootAnchor, RootRejection)>,
-    pub width_adjusted: usize,
-}
-fn root_density(mask: f32) -> f32 {
-    mask.max(0.9 * lisse(0.03, 0.18, mask))
-}
-fn diameter_fraction(mask: f32) -> f32 {
-    0.40 + 0.60 * lisse(0.0, 0.7, mask)
-}
-fn acceptance(a: &RootAnchor) -> f32 {
-    (root_density(a.root_mask) / root_density(a.scalp_mask)).min(1.0)
-}
-fn independent_draw(a: &RootAnchor) -> f32 {
-    // Separate deterministic draw from the original generation/thinning RNG.
-    let mut d = Dice(
-        a.seed
-            ^ (a.part as u64).wrapping_mul(0x9E3779B97F4A7C15)
-            ^ (a.ordinal as u64).wrapping_mul(0xBF58476D1CE4E5B9)
-            ^ 0x983BE29A7646CD05,
-    );
-    d.one()
-}
-/// Post-generation admission: preserve all retained guide coordinates,
-/// colours, source IDs, ordering and seed. Never invent missing guides where
-/// the local density exceeds the legacy proposal (undercoverage is explicit).
-/// Call only after original finish.hair thinning; no change to draw sequence.
-pub fn admit_long(roots: &mut Vec<AnchoredLong>) -> AdmissionReceipt {
-    let mut report = AdmissionReceipt {
-        source_count: roots.len(),
-        kept_count: 0,
-        rejected: Vec::new(),
-        width_adjusted: 0,
-    };
-    roots.retain_mut(|r| {
-        let a = &r.anchor;
-        let reject = if !a.valid() || !r.wide.is_finite() || r.wide <= 0.0 {
-            Some(RootRejection::InvalidAnchor)
-        } else if !a.locally_eligible() {
-            Some(RootRejection::OutsideMask)
-        } else if independent_draw(a) >= acceptance(a) {
-            Some(RootRejection::DensityTransition)
-        } else {
-            None
-        };
-        if let Some(reason) = reject {
-            report.rejected.push((*a, reason));
-            return false;
-        }
-        let before = diameter_fraction(a.scalp_mask);
-        let after = diameter_fraction(a.root_mask);
-        if !r.admission_applied && before.to_bits() != after.to_bits() {
-            r.long.wide *= after / before;
-            report.width_adjusted += 1;
-        }
-        r.admission_applied = true;
-        true
-    });
-    report.kept_count = roots.len();
-    report
 }

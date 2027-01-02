@@ -306,8 +306,10 @@ impl Someone {
         let back = t
             .numbers(&t.text["skins"][0]["inverseBindMatrices"])?
             .0
-            .chunks_exact(16)
-            .map(Mat4::from_cols_slice)
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(Mat4::from_cols_array)
             .collect();
         let head = names.iter().position(|n| n == "Head").ok_or("no head")?;
         let mut me = Self {
@@ -438,9 +440,11 @@ impl Someone {
                     let into: Vec<Mat4> = t
                         .numbers(&s["inverseBindMatrices"])?
                         .0
-                        .chunks_exact(16)
+                        .as_chunks::<16>()
+                        .0
+                        .iter()
                         .zip(&to)
-                        .map(|(m, j)| me.back[*j].inverse() * Mat4::from_cols_slice(m))
+                        .map(|(m, j)| me.back[*j].inverse() * Mat4::from_cols_array(m))
                         .collect();
                     places
                         .iter()
@@ -1708,6 +1712,21 @@ impl Someone {
         let grown: Vec<u32> = counts.into_iter().filter(|c| *c > 0).collect();
         let usual = grown.get(grown.len() * 3 / 4).copied().unwrap_or(0) as f32;
         const SIZE: f32 = 0.001;
+        // (Cropped to some millimetres, it is mostly told by the picture of the skin under it: there one sees skin between hairs everywhere.)
+        let cropped = {
+            let mut long: Vec<f32> = self
+                .hair
+                .iter()
+                .flat_map(|s| s.points.chunks_exact(s.each))
+                .filter(|h| h[0].y > 0.0)
+                .map(|h| h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())
+                .collect();
+            long.sort_by(f32::total_cmp);
+            long.get(long.len() / 2).is_none_or(|l| *l < 0.008)
+        };
+        if cropped {
+            return;
+        }
         for (a, b) in [
             (0.0f32, 0.25f32),
             (0.0, 0.9),
@@ -2017,19 +2036,24 @@ impl Someone {
                 .chunks_exact(s.each)
                 .map(|h| h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())
                 .sum();
-            let (a, b) = s
-                .points
-                .iter()
-                .fold((Vec3::MAX, Vec3::MIN), |(a, b), q| (a.min(*q), b.max(*q)));
+            // (But for one in two hundred on each side: where a single hair ends is chance, and not the same on two processors.)
+            let most = |of: fn(&Vec3) -> f32| {
+                let mut v: Vec<f32> = s.points.iter().map(of).collect();
+                v.sort_by(f32::total_cmp);
+                let off = v.len() / 200;
+                let at = |i: usize| v.get(i).copied().unwrap_or(0.0);
+                (at(off), at(v.len().saturating_sub(1 + off)))
+            };
+            let (across, high) = (most(|q| q.x), most(|q| q.y));
             m.insert(format!("hair {k} hairs"), many);
             m.insert(format!("hair {k} long"), long / many * 1000.0);
             m.insert(
                 format!("hair {k} wide (µm)"),
                 s.wide.iter().sum::<f32>() / many * 1e6,
             );
-            m.insert(format!("hair {k} spreads"), (b.x - a.x) * 1000.0);
-            m.insert(format!("hair {k} stands"), (b.y - tall) * 1000.0);
-            m.insert(format!("hair {k} falls"), a.y * 1000.0);
+            m.insert(format!("hair {k} spreads"), (across.1 - across.0) * 1000.0);
+            m.insert(format!("hair {k} stands"), (high.1 - tall) * 1000.0);
+            m.insert(format!("hair {k} falls"), high.0 * 1000.0);
         }
         // (Lashes and brows: blades, each on its own.)
         let eyes = |low: f32, high: f32| {

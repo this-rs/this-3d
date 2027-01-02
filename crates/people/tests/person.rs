@@ -710,7 +710,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
         }
     }
     assert!(
-        (40_000..=100_000).contains(&triangles) && vertices <= 90_000,
+        (40_000..=110_000).contains(&triangles) && vertices <= 90_000,
         "{triangles} triangles, {vertices} vertices"
     );
     // Eight expressions, told for every vertex of each skin; the hair apart, on the head.

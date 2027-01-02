@@ -17,7 +17,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 fn density(m: f32) -> f32 {
-    m.max(0.9 * smooth(0.03, 0.18, m))
+    m.max(0.95 * smooth(0.03, 0.16, m))
 }
 fn fine(m: f32) -> f32 {
     0.4 + 0.6 * smooth(0., 0.7, m)
@@ -356,7 +356,11 @@ fn full_people_opt_in_same_person() {
         .iter()
         .find_map(|m| m["extras"]["this"]["meches"].as_array())
         .unwrap();
-    let root = hair.iter().find(|h| h["noeuds"] == 20).unwrap()["rootAnchors"].clone();
+    let root = hair
+        .iter()
+        .find(|h| h["noeuds"].as_u64().unwrap() >= 20)
+        .unwrap()["rootAnchors"]
+        .clone();
     assert_eq!(root["version"], 2);
     assert_eq!(root["rootMaskProfile"], "continuous-74-88-v1");
     assert_eq!(root["physicalAttachmentQualified"], false);
@@ -524,7 +528,6 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
     let guides = owner.person().locks.iter().flatten().collect::<Vec<_>>();
     let anchors = owner.root_anchors().iter().flatten().collect::<Vec<_>>();
     assert_eq!(guides.len(), anchors.len());
-    assert!(guides.len() > 18_000);
     let bytes =
         this_3d_people::glb::write_with_root_anchors(&owner, &[], this_3d_people::glb::Form::Lead)
             .unwrap();
@@ -546,23 +549,26 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
         .find_map(|m| m["extras"]["this"]["meches"].as_array())
         .unwrap()
         .iter()
-        .find(|h| h["noeuds"] == 20)
+        .find(|h| h["noeuds"].as_u64().unwrap() >= 20)
         .unwrap();
+    // (Hair that curls has more points, and fewer of them are told.)
+    let most = if hair["noeuds"] == 20 { 24_000 } else { 15_000 };
+    assert!(guides.len() > most);
     let root = &hair["rootAnchors"];
-    assert_eq!(root["count"], 18_000);
+    assert_eq!(root["count"], most);
     assert_eq!(root["physicalAttachmentQualified"], false);
     let ids = view(&root["ids"]);
     let colours = view(&hair["teintes"]);
-    assert_eq!(ids.len(), 18_000 * 32);
-    assert_eq!(colours.len(), 18_000 * 4);
+    assert_eq!(ids.len(), most * 32);
+    assert_eq!(colours.len(), most * 4);
     // Independent consumer replay of the original deterministic partial shuffle.
     let mut permutation = (0..guides.len()).collect::<Vec<_>>();
     let mut dice = this_3d_people::genes::Dice(g.seed ^ 0x5714);
-    for i in 0..18_000 {
+    for i in 0..most {
         let j = i + (dice.one() * (guides.len() - i) as f32) as usize;
         permutation.swap(i, j.min(guides.len() - 1));
     }
-    for (i, &source) in permutation.iter().take(18_000).enumerate() {
+    for (i, &source) in permutation.iter().take(most).enumerate() {
         let id = &ids[i * 32..(i + 1) * 32];
         let at = |j: usize| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
         let anchor = anchors[source];
