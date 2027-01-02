@@ -2,8 +2,8 @@
 use serde_json::Value;
 use std::sync::OnceLock;
 use this_3d_people::design::Design;
+use this_3d_people::dressing;
 use this_3d_people::inspect::{Fault, Kind, Someone};
-use this_3d_people::wardrobe;
 
 const SHEET: &str = r#""seed": 31, "sex": "woman", "age": 26, "height": 1.74, "hair": { "top": 0.3, "sides": 0.28, "curl": 0.2 }, "for": "lead""#;
 
@@ -276,7 +276,7 @@ fn whoever_is_whole_is_found_so_and_each_fault_is_named() {
 fn clothes_are_made_apart_and_put_on() {
     let apart =
         made(r#"{ "top": "long sleeves", "bottom": "jeans", "shoes": "boots", "apart": true }"#);
-    let clothes = wardrobe::clothes(&apart).unwrap();
+    let clothes = dressing::clothes(&apart).unwrap();
     let matters = |f: &[u8]| -> Vec<String> {
         let t = Open::of(f).text;
         t["materials"]
@@ -294,7 +294,7 @@ fn clothes_are_made_apart_and_put_on() {
         clothes.len(),
         apart.len()
     );
-    let dressed = wardrobe::dress(bare(), &clothes).unwrap();
+    let dressed = dressing::dress(bare(), &clothes).unwrap();
     assert!(has(&dressed, "face") && has(&dressed, "jeans") && !has(&dressed, "briefs"));
     let found = faults(&dressed);
     assert!(
@@ -316,5 +316,5 @@ fn clothes_are_made_apart_and_put_on() {
     }
     // What was not made to be put on by someone else is refused, not put on askew.
     let not = made(r#"{ "top": "t-shirt", "bottom": "jeans", "shoes": "boots" }"#);
-    assert!(wardrobe::dress(bare(), &wardrobe::clothes(&not).unwrap()).is_err());
+    assert!(dressing::dress(bare(), &dressing::clothes(&not).unwrap()).is_err());
 }

@@ -8,9 +8,9 @@
 //! Whoever was not told what to wear wears something else when that does not hold as they move. Whoever has a fault all the same — skin that opens, cloth that goes through a limb, a head that lost its hair — is not written: it is said where. (`--even-so` writes them.)
 use this_3d_people::{
     design::Design,
+    dressing,
     glb::Form,
     inspect::{Fault, Someone},
-    wardrobe,
 };
 
 type Bad = Box<dyn std::error::Error>;
@@ -52,7 +52,7 @@ fn main() -> Result<(), Bad> {
         let [_, who, clothes, to] = &a[..] else {
             return Err("dress <person.glb> <clothes.glb> <out.glb>".into());
         };
-        let f = wardrobe::dress(&std::fs::read(who)?, &std::fs::read(clothes)?)?;
+        let f = dressing::dress(&std::fs::read(who)?, &std::fs::read(clothes)?)?;
         if !even_so {
             sound(&f)?;
         }
@@ -113,7 +113,7 @@ fn main() -> Result<(), Bad> {
         d.file()?
     };
     if only_clothes {
-        f = wardrobe::clothes(&f)?;
+        f = dressing::clothes(&f)?;
     }
     println!("{} KB in {:?}", f.len() / 1024, t.elapsed());
     std::fs::write(to, f)?;

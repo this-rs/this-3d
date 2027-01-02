@@ -12,6 +12,14 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **[Measured generation](docs/nadir-measured-generation.md)** connects bounded choices,
+  source receipts and native terrain to the existing solver. Places can resolve a measured
+  parcel, fitted room, explicit vault bays and door partitions. The native world accepts
+  bounded convex cells for fixed and kinematic bodies.
+- **[Static ground replay](docs/nadir-native-ground-material-witness.md)** compares the
+  original Nadir district and terrain to native CLUS and PICS. The independent GI ledger,
+  optical boundary records and metric chart planner are available in `this-3d-clusters`.
+
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.
@@ -22,11 +30,14 @@ This file starts on 24 December 2026. What came before is told by the
   Breasts are solved, not drawn (a membrane that holds a weight), and set where they were measured on 156 women; the breadth of shoulders, waist and hips can be asked, and `beauty` says how
   near to what people find beautiful a face and a body are drawn. People stand as they do when nobody measures them. A sports top, a tank top, leggings and cycling shorts are cut to a pattern
   and drawn tight, with their band, their seams and their creases.
-  Hair is as much as people have (a hundred thousand of them), and long hair settles under its weight, lock against lock. Clothes can be made apart, put on and taken off (`wardrobe`), and nobody
+  Hair is as much as people have (a hundred thousand of them), and long hair settles under its weight, lock against lock. Clothes can be made apart, put on and taken off (`dressing`), and nobody
   with a fault is written: `inspect` looks at each from all around, standing, walking, with their arms up, and with every face they make.
   A joint is layers — bones, muscles that keep their volume, fat, and a skin that slides, is drawn or presses on itself — and what is worn changes nothing of the body under it. Veins, pores and the hair of
   a body are where anatomy has them, and its relief is that of bones and muscles that were measured on a man (BodyParts3D), not drawn.
   What each point of a mouth or of a shoe is made of is an attribute of its own (`_KIND`), never a part of its colour, and no triangle is of two matters.
+- **[Surface](docs/surface.md)** (`this-3d-surface`, experimental): where any surface made of layers folds when it is pressed, or tears when it is pulled, by one law and one solver
+  asked again at every thickness. The lines of a face are its first use: they come from what this person's face does and from their age, no longer from twenty-four lines that everyone
+  shared, so a sheet gives another skin than before. Pores have their own places on everyone.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the
@@ -49,6 +60,14 @@ This file starts on 24 December 2026. What came before is told by the
 - **Direct light from emissive surfaces** on the native CPU. The Rust optics renderer
   can sample the hemisphere or individual rectangular panels within a caller-supplied
   ray budget. Existing calls keep their lighting. See the [limits and examples](docs/same-picture.md#direct-light-from-emissive-surfaces).
+- **Measured static assets** (`./assets`) can opt into `MEASURED_STATIC_PROFILE` when calling
+  `inspectLocalGlb` and `createAssetCatalog`. It admits up to 512 materials and unused declarations
+  of `KHR_lights_punctual` and `KHR_materials_emissive_strength`. Extensions with payloads, required
+  extensions, skins, morph targets and clips remain outside this profile. `assetCatalogProfile`
+  reports the chosen profile. Existing catalogs retain their limits.
+- **Native actor hosts** can use `ActorWalker`, `actor_is_supported` and `advance_actor` in
+  `this_3d_native_world` to query support and obtain an `ActorMotion` for one 1/60 s tick.
+  The host refreshes collision queries and steps the world once after scheduling the motion.
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.
@@ -104,6 +123,11 @@ This file starts on 24 December 2026. What came before is told by the
 - **The matrix of capabilities** and this file, both held to the tree by CI.
 
 ### Changed
+
+- **Rust source compatibility in Places.** When constructing `shapes::Mesh` by literal,
+  add `material_chart: None` for uncharted meshes. Exhaustive matches on `dress::Surface`
+  must handle `Plaster`, `Paper`, `BookCloth`, `BookLeather` and `BookBoard`.
+  Halls validates explicit `vault_bays` when supplied. Omission retains automatic layout.
 
 - **A view of virtual geometry that says nothing of its `environment` is a photograph.** It used to be light as it is: that is now `environment: {}`, and natively
   `Environment::AS_IT_IS`. What a scene says of its environment is shown as before.

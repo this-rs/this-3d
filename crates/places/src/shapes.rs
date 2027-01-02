@@ -7,6 +7,15 @@ use std::f32::consts::{PI, TAU};
 /// The numbers of a vertex.
 pub const STRIDE: usize = 10;
 
+/// Per-triangle authored surface chart in metres. A wrap is a real
+/// circumferential period of the swept chart. Vertex IDs remain geometric.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialChart {
+    pub uv_m: [[f32; 2]; 3],
+    pub grain: this_3d_mesh_edit::poly::metric_uv::Grain,
+    pub wrap_m: Option<f32>,
+}
+
 /// Triangles whose vertices hold ten numbers: place, normal, tint, weight. The tint multiplies the colour of the matter: shadow
 /// of a hollow, tone of a stone, dirt. The weight says how much of the second surface covers this point (0 to 1); negative, it
 /// is the same all over one stone and picks the piece of the surface that this stone shows, so that two neighbours never go on
@@ -15,6 +24,8 @@ pub const STRIDE: usize = 10;
 pub struct Mesh {
     pub vertices: Vec<f32>,
     pub indices: Vec<u32>,
+    /// Legacy primitives use `None`. Authored charts must cover all triangles.
+    pub material_chart: Option<Vec<MaterialChart>>,
     /// What time has laid over each vertex, water, soot or dirt (see [`crate::age`]): how much is left of the three parts of its colour, tint and all, then of its
     /// roughness. Of none, where time has not been worked out.
     pub over: Vec<[f32; 4]>,

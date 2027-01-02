@@ -15,7 +15,7 @@ use crate::halls::{
 };
 use crate::mason::{Cutting, Line, Mason, Ring, beds};
 use crate::noise::{Dice, hash, unit, value3};
-use crate::shapes::{Mesh, tube};
+use crate::shapes::{Mesh, STRIDE, tube};
 use glam::Vec3;
 use std::f32::consts::TAU;
 
@@ -150,15 +150,26 @@ const SHAFT: (f32, f32) = (0.99, 1.5);
 struct Curve {
     p: Vec<([f32; 2], [f32; 2])>,
     l: f32,
+    rise: f32,
 }
 impl Curve {
     fn new(a: Arch) -> Self {
         Curve {
             p: a.evenly(48),
             l: a.length(),
+            rise: a.rise,
         }
     }
     fn at(&self, l: f32) -> ([f32; 2], [f32; 2]) {
+        // Both half webs (and their actual recessed mortar edges) meet
+        // at one canonical crown. Pointed arches have different limiting
+        // face normals on the two halves; offsetting their joint outlines
+        // along those normals pulls them apart by millimetres. Use the
+        // common crown point and bisector only at the shared edge, not
+        // on the sculpted stone faces, and keep the physical shaft cut.
+        if l >= self.l {
+            return ([0.0, self.rise], [0.0, -1.0]);
+        }
         let t = (l / self.l).clamp(0.0, 1.0) * (self.p.len() - 1) as f32;
         let i = (t as usize).min(self.p.len() - 2);
         let (f, a, b) = (t - i as f32, self.p[i], self.p[i + 1]);
@@ -183,6 +194,69 @@ fn spot_at(axis: usize, long: f32, y: f32, across: f32) -> Vec3 {
         Vec3::new(long, y, across)
     } else {
         Vec3::new(across, y, long)
+    }
+}
+
+/// Conform the actual mortar border at a shared crown to the union of
+/// both webs' existing edge vertices, before weathering moves them. Along
+/// a straight crown two different sets of collinear vertices would meet
+/// before ageing; afterwards a nonlinear wear field bends their chords
+/// differently. Split only actual edges of these webs, at the exact
+/// opposing vertices; nothing spans an aperture or a missing stone.
+fn conform_crown(mesh: &mut Mesh, since: (u32, usize), axis: usize, on: impl Fn(Vec3) -> bool) {
+    let mut shared: Vec<_> = (since.0..mesh.count())
+        .map(|i| mesh.place(i))
+        .filter(|&p| on(p))
+        .collect();
+    shared.sort_by(|a, b| a[axis].total_cmp(&b[axis]));
+    shared.dedup_by(|a, b| a[axis] == b[axis]);
+    if shared.len() < 3 {
+        return;
+    }
+    let old = mesh.indices.split_off(since.1);
+    for &tri in old.as_chunks::<3>().0 {
+        let edge = (0..3).find_map(|k| {
+            let a = mesh.place(tri[k]);
+            let b = mesh.place(tri[(k + 1) % 3]);
+            (on(a) && on(b) && a[axis] != b[axis]).then_some((k, a, b))
+        });
+        let Some((k, a, b)) = edge else {
+            mesh.indices.extend(tri);
+            continue;
+        };
+        let (lo, hi) = (a[axis].min(b[axis]), a[axis].max(b[axis]));
+        let start = shared.partition_point(|p| p[axis] <= lo);
+        let end = shared.partition_point(|p| p[axis] < hi);
+        if start >= end {
+            mesh.indices.extend(tri);
+            continue;
+        }
+        let u = tri[k];
+        let v = tri[(k + 1) % 3];
+        let opposite = tri[(k + 2) % 3];
+        let (u0, v0) = (u as usize * STRIDE, v as usize * STRIDE);
+        let mut previous = u;
+        for i in 0..end - start {
+            let p = shared[if a[axis] < b[axis] {
+                start + i
+            } else {
+                end - i - 1
+            }];
+            let t = (p[axis] - a[axis]) / (b[axis] - a[axis]);
+            let mut attributes: [f32; STRIDE] = std::array::from_fn(|j| {
+                let a = mesh.vertices[u0 + j];
+                let b = mesh.vertices[v0 + j];
+                a + (b - a) * t
+            });
+            attributes[..3].copy_from_slice(&p.to_array());
+            let n = Vec3::from_slice(&attributes[3..6]).normalize_or(Vec3::NEG_Y);
+            attributes[3..6].copy_from_slice(&n.to_array());
+            let next = mesh.count();
+            mesh.vertices.extend(attributes);
+            mesh.indices.extend([previous, next, opposite]);
+            previous = next;
+        }
+        mesh.indices.extend([previous, v, opposite]);
     }
 }
 
@@ -362,6 +436,12 @@ impl Site<'_> {
                     s.min(1) + (j as f32 + 0.5) * b[1],
                 ];
                 let pierced = oculus && 2 * i + 1 == s.bays[0] && 2 * j + 1 == s.bays[1];
+                let marks = [
+                    m.low.mark(),
+                    m.high.mark(),
+                    m.far[0].mark(),
+                    m.far[1].mark(),
+                ];
                 for k in 0..2usize {
                     let (o, curve) = (1 - k, &curves[k]);
                     for way in [-1.0f32, 1.0] {
@@ -395,6 +475,24 @@ impl Site<'_> {
                             }
                             m.lay(&face, &self.w.vault);
                         }
+                    }
+                }
+                // Every web uses the same canonical crown offset. Its
+                // independently bonded border subdivisions must agree too,
+                // otherwise physical ageing reopens their common line.
+                for k in 0..2usize {
+                    let o = 1 - k;
+                    let (axis, along) = (2 * k, 2 * o);
+                    let [far_low, far_high] = &mut m.far;
+                    for (n, mesh) in [&mut m.low, &mut m.high, far_low, far_high]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let depth = if n < 2 { self.w.vault.joint } else { 0.0 };
+                        let crown = high + s.rise + depth;
+                        conform_crown(mesh, marks[n], along, |p| {
+                            p[axis] == c[k] && p.y == crown && (p[along] - c[o]).abs() <= b[o] / 2.0
+                        });
                     }
                 }
                 m.up_high = true;
@@ -693,15 +791,7 @@ impl Site<'_> {
 
     /// Does daylight fall through the vault of this room? Always on a dais, often in a large room, seldom elsewhere.
     fn oculus(&self, i: usize) -> bool {
-        let s = &self.b.rooms[i];
-        let chance = unit(hash(i as i32, 11, self.b.seed));
-        !s.crossing()
-            && match s.middle {
-                Middle::Dais => true,
-                Middle::Pedestal => false,
-                _ if s.bays[0].min(s.bays[1]) > 1 => chance < 0.55 || s.bays[0].max(s.bays[1]) > 3,
-                _ => chance < 0.12,
-            }
+        self.b.has_oculus(i)
     }
     /// Where the chandeliers of a large room hang: every other bay, never under the oculus.
     fn chandeliers(&self, i: usize) -> Vec<Vec3> {
@@ -1340,12 +1430,43 @@ fn cap_of(b: &Halls) -> Mesh {
 pub fn dress(sets: &[Halls], avoid: &[[f32; 2]]) -> Dressing {
     let mut h = Dressing::default();
     for b in sets {
-        one(b, avoid, &mut h);
+        one(
+            b,
+            avoid,
+            &mut h,
+            false,
+            crate::age::CurrentMoisture::LegacyEquilibrium,
+        );
     }
     h
 }
 
-fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
+/// Architecture with explicit furniture ownership supplied by its caller.
+/// Real masonry, ageing, and roof apertures are retained; legacy historical
+/// decoration and sky card are not part of this fit-out.
+pub fn authored_architecture(b: &Halls) -> Dressing {
+    authored_architecture_with_moisture(b, crate::age::CurrentMoisture::LegacyEquilibrium)
+}
+/// Authored fit-outs may declare a current moisture state while retaining the
+/// same historical source geometry and deposits.
+pub fn authored_architecture_with_moisture(
+    b: &Halls,
+    current: crate::age::CurrentMoisture,
+) -> Dressing {
+    let mut b = b.clone();
+    b.furnishings.clear();
+    b.light = 1;
+    let mut h = Dressing::default();
+    one(&b, &[], &mut h, true, current);
+    h
+}
+fn one(
+    b: &Halls,
+    avoid: &[[f32; 2]],
+    h: &mut Dressing,
+    authored: bool,
+    current: crate::age::CurrentMoisture,
+) {
     let t = &TINTS[b.stone];
     let w = Cuttings {
         wall: Cutting {
@@ -1429,7 +1550,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             let c = &b.corridors[i - n];
             past.doors.extend([c.start, c.end].map(|l| c.point(l, 0.0)));
         }
-        let aged = Aged::new(&[&m.low, &m.high], &past, PITCH);
+        let aged = Aged::new_with_current_moisture(&[&m.low, &m.high], &past, PITCH, current);
         aged.lay_on(&mut m.low, true);
         aged.lay_on(&mut m.high, true);
         m.far.iter_mut().for_each(|far| aged.lay_on(far, false));
@@ -1511,7 +1632,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
         200.0,
     );
     light_up(b, &fires, h);
-    furnish(&ch, &fires, avoid, h, stone, under);
+    furnish(&ch, &fires, avoid, h, stone, under, authored);
     h.floors.push(Levels::of(b.frame(), |x, z| b.level(x, z)));
 }
 
@@ -1628,6 +1749,7 @@ fn furnish(
     h: &mut Dressing,
     stone: Matter,
     under: Seen,
+    authored: bool,
 ) {
     let b = ch.b;
     let mut a = Dice::new(u64::from(b.seed) * 4099 + 71);
@@ -1671,6 +1793,11 @@ fn furnish(
             edge: 0.78,
             radius: 0.9 * SHAFT.0,
         });
+    }
+    // Actual pierced vault looks through to renderer environment; geometry
+    // and the source daylight beam stay, without a decorative sky disk.
+    if authored {
+        return;
     }
     // (Said to be a sky, so that whoever bakes the light leaves it out: the beam of the shaft already counts it.)
     h.seen(under, |h| {
@@ -2074,6 +2201,93 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn pointed_and_flat_crowns_share_exact_recessed_mortar() {
+        for arch in [
+            Arch {
+                half: 2.5,
+                rise: 3.7,
+            },
+            Arch {
+                half: 5.25,
+                rise: 3.7,
+            },
+            Arch {
+                half: 3.0,
+                rise: 3.3,
+            },
+        ] {
+            let curve = Curve::new(arch);
+            let ([x, h], [nx, nh]) = curve.at(curve.l);
+            assert_eq!(([x, h], [nx, nh]), ([0.0, arch.rise], [0.0, -1.0]));
+            for axis in [0, 1] {
+                let mortar = |way: f32, depth: f32| {
+                    let p = spot_at(axis, 3.25 + way * x, 4.0 + h, 1.15);
+                    let n = spot_at(axis, way * nx, nh, 0.0);
+                    (p - n * depth).to_array()
+                };
+                for depth in [0.0, 0.004] {
+                    assert_eq!(mortar(-1.0, depth), mortar(1.0, depth));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn crown_conformity_subdivides_existing_edges_without_spanning_apertures() {
+        // Two real surface patches meet along identical straight mortar,
+        // but the masonry joints cut the two sides at different positions.
+        let mut mesh = Mesh::default();
+        for [lo, hi] in [[0.0, 2.0], [4.0, 5.0]] {
+            let vertex = |mesh: &mut Mesh, x, z| {
+                mesh.vertex(Vec3::new(x, 4.0 - x.abs(), z), Vec3::NEG_Y, Vec3::ONE, 0.0)
+            };
+            let a = vertex(&mut mesh, 0.0, lo);
+            let b = vertex(&mut mesh, 0.0, hi);
+            let p = vertex(&mut mesh, -1.0, (lo + hi) / 2.0);
+            mesh.indices.extend([a, b, p]);
+            let (a, m, b) = (
+                vertex(&mut mesh, 0.0, lo),
+                vertex(&mut mesh, 0.0, (lo + hi) / 2.0),
+                vertex(&mut mesh, 0.0, hi),
+            );
+            let p = vertex(&mut mesh, 1.0, (lo + hi) / 2.0);
+            mesh.indices.extend([m, a, p, b, m, p]);
+        }
+        let area = |m: &Mesh| {
+            m.indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| m.place(i));
+                    (b - a).cross(c - a).length() as f64 / 2.0
+                })
+                .sum::<f64>()
+        };
+        let total_before = area(&mesh);
+        let old_vertices = mesh.vertices.clone();
+        let on = |p: Vec3| p.x == 0.0 && p.y == 4.0;
+        conform_crown(&mut mesh, (0, 0), 2, on);
+        assert_eq!(&mesh.vertices[..old_vertices.len()], old_vertices);
+        assert_eq!(mesh.triangles(), 8);
+        assert!((area(&mesh) - total_before).abs() < 1e-8);
+        let mut edges = std::collections::BTreeMap::new();
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let p = t.map(|i| mesh.place(i));
+            assert!((p[1] - p[0]).cross(p[2] - p[0]).length() > 0.0);
+            for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
+                if on(a) && on(b) {
+                    let (lo, hi) = (a.z.min(b.z), a.z.max(b.z));
+                    assert!(hi <= 2.0 || lo >= 4.0, "bridged empty aperture");
+                    *edges.entry((lo.to_bits(), hi.to_bits())).or_insert(0u32) += 1;
+                }
+            }
+        }
+        assert_eq!(edges.len(), 4);
+        assert!(edges.values().all(|n| *n == 2), "{edges:?}");
     }
 
     /// Halls are dressed from one end to the other: finite stones, lights in the open, room to go everywhere.

@@ -1,0 +1,68 @@
+name: Native synthetic lacrimal ports witness
+# Tests only: prescribed ports and SI exchanges, not a medical model or anatomical geometry.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/lacrimal-ports-witness.yml'
+      - 'crates/liquid/tests/lacrimal_ports.rs'
+      - 'crates/liquid/src/**'
+      - 'crates/liquid/Cargo.toml'
+      - 'crates/lattice/**'
+      - 'crates/json/**'
+      - 'crates/optics/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-lacrimal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Record exact source and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lacrimal-receipts"
+          {
+            git rev-parse HEAD
+            git rev-parse 'HEAD^{tree}'
+            sha256sum Cargo.lock crates/liquid/tests/lacrimal_ports.rs .github/workflows/lacrimal-ports-witness.yml
+            rustc -Vv
+            cargo --version
+            rustfmt --version
+            cargo clippy --version
+          } | tee "$RUNNER_TEMP/lacrimal-receipts/source.txt"
+      - name: Format and Clippy gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt -p this-3d-liquid -- --check 2>&1 | tee "$RUNNER_TEMP/lacrimal-receipts/fmt.txt"
+          cargo clippy --locked -p this-3d-liquid --test lacrimal_ports -- -D warnings 2>&1 | tee "$RUNNER_TEMP/lacrimal-receipts/clippy.txt"
+      - name: Four actual native tests and SI receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipts="$RUNNER_TEMP/lacrimal-receipts"
+          cargo test --locked -p this-3d-liquid --test lacrimal_ports -- --list 2>&1 | tee "$receipts/test-list.txt"
+          for test in native_film_routes_overflow_once_and_preserves_a_blocked_branch refuses_missing_wrong_owner_stale_disjoint_and_aliased_cells no_destination_and_native_overdraw_are_atomic rejects_mutated_native_receipts_against_prescribed_si_stimulus; do
+            grep -Fx "$test: test" "$receipts/test-list.txt"
+          done
+          cargo test --locked -p this-3d-liquid --test lacrimal_ports -- --nocapture --test-threads=1 2>&1 | tee "$receipts/test.txt"
+          grep -E '^test result: ok[.] 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$receipts/test.txt"
+          grep -F 'first: overflow_m3=' "$receipts/test.txt"
+          grep -F 'second: overflow_m3=' "$receipts/test.txt"
+          grep -F 'final: held_m3=' "$receipts/test.txt"
+          grep -F 'receipt: expected_inflow_m3=' "$receipts/test.txt"
+          git diff --exit-code -- Cargo.lock
+      - name: Retain exact source and test receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lacrimal-witness
+          path: ${{ runner.temp }}/lacrimal-receipts
+          if-no-files-found: warn

@@ -24,6 +24,10 @@ pub mod breast;
 #[cfg(feature = "make")]
 pub mod close;
 #[cfg(feature = "make")]
+pub mod close_fit;
+#[cfg(feature = "make")]
+pub mod cloth_state;
+#[cfg(feature = "make")]
 pub mod cut;
 #[cfg(feature = "make")]
 pub mod design;
@@ -31,6 +35,8 @@ pub mod design;
 pub mod down;
 #[cfg(feature = "make")]
 pub mod drape;
+#[cfg(feature = "make")]
+pub mod dressing;
 #[cfg(feature = "make")]
 pub mod ear;
 #[cfg(feature = "make")]
@@ -53,6 +59,8 @@ pub mod glb;
 pub mod gpu;
 #[cfg(feature = "make")]
 pub mod hair;
+#[cfg(feature = "make")]
+pub mod hair_anchor;
 #[cfg(feature = "make")]
 pub mod inspect;
 #[cfg(feature = "make")]
@@ -84,13 +92,19 @@ pub mod person;
 #[cfg(feature = "make")]
 pub mod rays;
 #[cfg(feature = "make")]
+pub mod realization;
+#[cfg(feature = "make")]
 pub mod relief;
+#[cfg(feature = "make")]
+pub mod render_topology;
 #[cfg(feature = "make")]
 pub mod sheet;
 #[cfg(feature = "make")]
 pub mod shoe;
 #[cfg(feature = "make")]
 pub mod skin;
+#[cfg(feature = "make")]
+pub mod source_support;
 #[cfg(feature = "make")]
 pub mod speech;
 #[cfg(feature = "make")]
@@ -102,6 +116,8 @@ pub mod survey;
 #[cfg(feature = "make")]
 pub mod tailor;
 #[cfg(feature = "make")]
+pub mod timed_speech;
+#[cfg(feature = "make")]
 pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
@@ -109,5 +125,7 @@ pub mod tongue;
 pub mod veins;
 #[cfg(feature = "make")]
 pub mod wardrobe;
+#[cfg(feature = "make")]
+pub mod wear;
 #[cfg(feature = "make")]
 pub mod zones;

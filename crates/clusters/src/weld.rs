@@ -124,7 +124,7 @@ pub struct Welded {
 }
 
 /// The grid: fine enough for the edges that the source has, and no finer than numbers of 24 bits can tell.
-fn grid(source: &Source<'_>, asked: f32) -> Result<f32, Refused> {
+pub(crate) fn grid(source: &Source<'_>, asked: f32) -> Result<f32, Refused> {
     if !asked.is_finite() || asked < 0. {
         return Err(Refused::Step);
     }

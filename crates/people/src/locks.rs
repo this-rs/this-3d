@@ -3,6 +3,7 @@
 
 use crate::genes::{Dice, Genes, lisse};
 use crate::hair::{Ground, dye};
+use crate::hair_anchor::RootAnchor;
 use crate::noise::{cloud, draw};
 use crate::rays::each;
 use crate::zones;
@@ -26,6 +27,25 @@ pub struct Long {
     pub colour: Vec3,
     pub wide: f32,
     pub on: u32,
+}
+
+/// Opt-in source-root record, separate from the source-compatible render guide.
+#[derive(Debug, Clone)]
+pub struct AnchoredLong {
+    pub(crate) long: Long,
+    pub anchor: RootAnchor,
+    pub(crate) admission_applied: bool,
+}
+impl std::ops::Deref for AnchoredLong {
+    type Target = Long;
+    fn deref(&self) -> &Long {
+        &self.long
+    }
+}
+impl AnchoredLong {
+    pub fn into_long(self) -> Long {
+        self.long
+    }
 }
 
 impl Long {
@@ -524,6 +544,74 @@ fn level(nodes: &[Vec3]) -> f32 {
 
 /// All the long hair of a head, on its face and on its scalp.
 pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
+    grow_core(g, grounds, kept, |_| (), |long, ()| long)
+}
+/// Same native generation, with source-root metadata kept separately.
+pub fn grow_anchored(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<AnchoredLong>; 2] {
+    grow_core(
+        g,
+        grounds,
+        kept,
+        |sample| {
+            let RootSample {
+                ground,
+                rank,
+                ordinal,
+                u,
+                w,
+                q,
+                normal,
+                thick,
+            } = sample;
+            let uv = ground.uv[rank];
+            RootAnchor {
+                part: match ground.part {
+                    crate::model::Part::Face => 0,
+                    crate::model::Part::Scalp => 1,
+                    _ => u32::MAX,
+                },
+                triangle: rank as u32,
+                vertices: ground.triangles[rank],
+                seed: g.seed,
+                ordinal: ordinal as u32,
+                bary: [1.0 - u - w, u, w],
+                normal: normal.to_array(),
+                scalp_mask: thick,
+                root_mask: zones::root_scalp(
+                    ground.part,
+                    (uv[0] * (1.0 - u - w) + uv[1] * u + uv[2] * w) * zones::SIDE,
+                    q,
+                    g.hair.gone,
+                ),
+            }
+        },
+        |long, anchor| AnchoredLong {
+            long,
+            anchor,
+            admission_applied: false,
+        },
+    )
+}
+
+// With A=(), the legacy path retains no root metadata in either vector and
+// never evaluates the local barycentric scalp mask. Only the opt-in callback does.
+struct RootSample<'a> {
+    ground: &'a Ground<'a>,
+    rank: usize,
+    ordinal: usize,
+    u: f32,
+    w: f32,
+    q: Vec3,
+    normal: Vec3,
+    thick: f32,
+}
+fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
+    g: &Genes,
+    grounds: &[Ground; 2],
+    kept: &[bool],
+    capture: impl Fn(RootSample) -> A,
+    finish: impl Fn(Long, A) -> O + Sync,
+) -> [Vec<O>; 2] {
     let around = Around::new(grounds[0].places, grounds[0].normals, kept);
     let mut d = Dice(g.seed ^ 0x10C5);
     let style = Style {
@@ -541,9 +629,10 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
     let mut d = Dice(g.seed ^ 0x4A18);
     let tone = dye(g.hair.brown, g.hair.red);
     // The roots, one by one, each with the lock it belongs to.
-    struct Root {
+    struct Root<A> {
         part: usize,
         place: Vec3,
+        anchor: A,
         normal: Vec3,
         q: Vec3,
         on: u32,
@@ -594,6 +683,7 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
         })
         .fold(f32::MIN, f32::max);
     let mut roots = Vec::new();
+    let mut many_of = [0usize; 2];
     for (part, ground, rank, (t, uv)) in grounds.iter().enumerate().flat_map(|(part, ground)| {
         ground
             .triangles
@@ -646,6 +736,16 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
             roots.push(Root {
                 part,
                 place,
+                anchor: capture(RootSample {
+                    ground,
+                    rank,
+                    ordinal: many_of[part],
+                    u,
+                    w,
+                    q,
+                    normal,
+                    thick,
+                }),
                 normal,
                 q,
                 on: rank as u32,
@@ -660,6 +760,7 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
                     1.0
                 },
             });
+            many_of[part] += 1;
         }
     }
     // Each lock's way: from the middle of its roots.
@@ -775,7 +876,7 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
         *w = (w.0 + r.place, w.1 + 1.0);
     }
     let salts: Vec<u64> = roots.iter().map(|_| d.bits()).collect();
-    let all: Vec<Option<Long>> = each(roots.len(), |i| {
+    let all: Vec<Option<O>> = each(roots.len(), |i| {
         let r = &roots[i];
         let k = rank[&r.lock];
         let (way, middle) = (&ways[k], keys[k].1.0 / keys[k].1.4);
@@ -880,13 +981,16 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
         let grey = (0..5).filter(|_| d.one() < g.hair.grey).count() as f32 / 5.0;
         let colour = (tone * shade * d.within(0.78, 1.24))
             .lerp(Vec3::new(0.40, 0.39, 0.37) * d.within(0.7, 1.1), grey);
-        Some(Long {
-            nodes,
-            colour,
-            // (At the edge of the hair it is down that became hair: finer.)
-            wide: own_wide * d.within(0.82, 1.18) * r.fine,
-            on: r.on,
-        })
+        Some(finish(
+            Long {
+                nodes,
+                colour,
+                // (At the edge of the hair it is down that became hair: finer.)
+                wide: own_wide * d.within(0.82, 1.18) * r.fine,
+                on: r.on,
+            },
+            r.anchor,
+        ))
     });
     let mut out = [Vec::new(), Vec::new()];
     for (r, l) in roots.iter().zip(all) {
@@ -987,4 +1091,77 @@ mod tests {
         println!("{much:.4} m thick, and {little:.4} with a twentieth of it");
         assert!(much > little + 0.002 && much < 0.03, "{much} {little}");
     }
+}
+
+// A root's stable source identity never depends on which other roots are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootRejection {
+    InvalidAnchor,
+    OutsideMask,
+    DensityTransition,
+}
+#[derive(Clone, Debug)]
+pub struct AdmissionReceipt {
+    /// Number of real long guides after the original finish thinning.
+    pub source_count: usize,
+    pub kept_count: usize,
+    pub rejected: Vec<(RootAnchor, RootRejection)>,
+    pub width_adjusted: usize,
+}
+fn root_density(mask: f32) -> f32 {
+    mask.max(0.9 * lisse(0.03, 0.18, mask))
+}
+fn diameter_fraction(mask: f32) -> f32 {
+    0.40 + 0.60 * lisse(0.0, 0.7, mask)
+}
+fn acceptance(a: &RootAnchor) -> f32 {
+    (root_density(a.root_mask) / root_density(a.scalp_mask)).min(1.0)
+}
+fn independent_draw(a: &RootAnchor) -> f32 {
+    // Separate deterministic draw from the original generation/thinning RNG.
+    let mut d = Dice(
+        a.seed
+            ^ (a.part as u64).wrapping_mul(0x9E3779B97F4A7C15)
+            ^ (a.ordinal as u64).wrapping_mul(0xBF58476D1CE4E5B9)
+            ^ 0x983BE29A7646CD05,
+    );
+    d.one()
+}
+/// Post-generation admission: preserve all retained guide coordinates,
+/// colours, source IDs, ordering and seed. Never invent missing guides where
+/// the local density exceeds the legacy proposal (undercoverage is explicit).
+/// Call only after original finish.hair thinning; no change to draw sequence.
+pub fn admit_long(roots: &mut Vec<AnchoredLong>) -> AdmissionReceipt {
+    let mut report = AdmissionReceipt {
+        source_count: roots.len(),
+        kept_count: 0,
+        rejected: Vec::new(),
+        width_adjusted: 0,
+    };
+    roots.retain_mut(|r| {
+        let a = &r.anchor;
+        let reject = if !a.valid() || !r.wide.is_finite() || r.wide <= 0.0 {
+            Some(RootRejection::InvalidAnchor)
+        } else if !a.locally_eligible() {
+            Some(RootRejection::OutsideMask)
+        } else if independent_draw(a) >= acceptance(a) {
+            Some(RootRejection::DensityTransition)
+        } else {
+            None
+        };
+        if let Some(reason) = reject {
+            report.rejected.push((*a, reason));
+            return false;
+        }
+        let before = diameter_fraction(a.scalp_mask);
+        let after = diameter_fraction(a.root_mask);
+        if !r.admission_applied && before.to_bits() != after.to_bits() {
+            r.long.wide *= after / before;
+            report.width_adjusted += 1;
+        }
+        r.admission_applied = true;
+        true
+    });
+    report.kept_count = roots.len();
+    report
 }

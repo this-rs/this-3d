@@ -494,7 +494,7 @@ struct Around {
 fn both(a: Around, b: Around) -> Around {
   return Around(a.light + b.light, a.mirrored + b.mirrored, a.share + b.share);
 }
-fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, wide: f32) -> Around {
+fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, surface: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, wide: f32) -> Around {
   let nobody = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
   if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
     return nobody;
@@ -505,14 +505,25 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, m
   }
   let it = opened_out(told.x);
   let off = abs(dot(it, place - view.eye) - bitcast<f32>(told.y)) / wide;
-  let agree = max(dot(it, normal), 0.0);
+  // Compare the unperturbed surface normal, as leave.wgsl does when it
+  // records the tile. The material normal affects angular shading below,
+  // not whether the tile lies on this surface.
+  let agree = clamp(dot(it, surface), 0.0, 1.0);
+  // 16-bit octahedral coordinate half-step h: unfold error <=2*sqrt(3)*h;
+  // norm of unfolded vector >=1/sqrt(3), normalize error <=12*h.
+  // Eight f32 unit-scale ulps cover dot/unfold arithmetic. In particular a
+  // perpendicular face or a geometrically out-of-reach plane has zero weight.
+  let normal_error = 6.0 / 32767.0 + 8.0 * 1.1920929e-7;
+  if (share <= 0.0 || off >= 1.0 || agree <= normal_error) {
+    return nobody;
+  }
   let a2 = agree * agree;
   let a4 = a2 * a2;
-  let own = (share + 1e-3) * (max(1.0 - off, 0.0) + 1e-4) * (a4 * a4 + 1e-3);
+  let own = share * (1.0 - off) * a4 * a4;
   let falls = falling_from(told, it, normal, mirror);
   return Around(falls.light * own, falls.mirrored * own, own);
 }
-fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, otherwise: vec3<f32>) -> Around {
+fn from_around(at: vec2<f32>, place: vec3<f32>, surface: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, otherwise: vec3<f32>) -> Around {
   let t = at / f32(view.tile) - 0.5;
   let wide = 0.5 * tile_wide(distance(place, view.eye));
   var sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
@@ -520,17 +531,17 @@ fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<
     // One tile by chance, as often as it is near: from many frames that comes to the same.
     let c = at + 5.588238 * f32(view.count % 64u);
     let u = fract(52.9829189 * fract(vec2<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)))));
-    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, normal, mirror, wide);
+    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, surface, normal, mirror, wide);
   }
   if (sum.share <= 0.25) {
     // It lies elsewhere, or a single frame has to do: all four around.
     sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     let first = vec2<i32>(floor(t));
     let part = t - floor(t);
-    sum = told_by_tile(first, (1.0 - part.x) * (1.0 - part.y), place, normal, mirror, wide);
-    sum = both(sum, told_by_tile(first + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, normal, mirror, wide));
-    sum = both(sum, told_by_tile(first + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, normal, mirror, wide));
-    sum = both(sum, told_by_tile(first + vec2<i32>(1, 1), part.x * part.y, place, normal, mirror, wide));
+    sum = told_by_tile(first, (1.0 - part.x) * (1.0 - part.y), place, surface, normal, mirror, wide);
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, surface, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, surface, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 1), part.x * part.y, place, surface, normal, mirror, wide));
   }
   if (sum.share == 0.0) {
     return Around(otherwise, otherwise, 0.0);
@@ -706,7 +717,10 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
   var mirrored = vec3<f32>(0.0);
   if ((view.flags & BOUNCED) != 0u) {
-    let around = from_around(at.xy, point, normal, reflect(-eye, normal), sky);
+    // In a bounced view the traced tiles already account for sky visibility.
+    // At a seam all four can belong to another surface. With no valid sample,
+    // injecting the unoccluded sky here would light even a sealed room.
+    let around = from_around(at.xy, point, round_, normal, reflect(-eye, normal), vec3<f32>(0.0));
     sky = around.light;
     mirrored = around.mirrored;
   }

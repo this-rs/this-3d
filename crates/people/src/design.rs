@@ -7,19 +7,18 @@
 //! ```
 
 use crate::attire::{self, Attire};
-use crate::fit::{TRAITS, Wish};
+use crate::fit::TRAITS;
 use crate::genes::{Comb, Dice, Genes};
 use crate::glb;
 use crate::inspect::{Fault, Someone};
-use crate::model::Model;
 use crate::mood;
-use crate::person::{Finish, Person, make};
+use crate::person::{Finish, Person};
 use crate::speech::{self, Play, Reads};
 use glam::Vec3;
 use serde_json::{Map, Value};
 
 /// A person as it is asked for.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Design {
     pub genes: Genes,
     pub wears: Attire,
@@ -476,23 +475,23 @@ impl Design {
         })
     }
 
-    /// The person. When no face is all that is asked, says which traits pull against one another, and by how much.
+    /// Keep the native geometry and the independently measured source together.
+    pub fn admitted_person(
+        &self,
+    ) -> Result<crate::realization::AdmittedPerson, crate::realization::PersonRefusal> {
+        crate::realization::admit(self)
+    }
+
+    /// The person. An unresolved fitting or invalid source returns a diagnostic.
     pub fn person(&self) -> Result<Person, String> {
-        let m = Model::shipped();
-        let wishes: Vec<Wish> = self
-            .face
-            .iter()
-            .filter_map(|(k, v)| Wish::of(m, k, v - 0.15, v + 0.15))
-            .collect();
-        Ok(make(
-            &self
-                .genes
-                .clone()
-                .settled(m, &wishes)
-                .map_err(|e| e.to_string())?,
-            &self.wears,
-            self.finish,
-        ))
+        // Preserve the public producer's historical subdivision cap for
+        // direct Rust callers. Strict admission still checks the original brief.
+        let mut effective = self.clone();
+        effective.finish.rounds = effective.finish.rounds.min(2);
+        effective
+            .admitted_person()
+            .map(|admitted| admitted.into_parts().1)
+            .map_err(|e| e.to_string())
     }
 
     /// What it plays: `rest`, a face that lives; `speak`, what it says; and each feeling, held.

@@ -741,13 +741,32 @@ fn blink_contact(m: &mut Mesh, names: &[String], centre: Vec3, name: &str) -> Re
 
 /// The same person, of few triangles.
 pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mesh), String> {
+    lighter_impl(p, form, false)
+}
+
+/// Diagnostic Lead export only: complete the original hair and material
+/// prepass on its native source support, without reducing either head skin.
+/// A paired exporter can then consume a separate conforming render mesh.
+pub(crate) fn lighter_full_head(p: &Person) -> Result<(Person, Mesh), String> {
+    lighter_impl(p, crate::glb::Form::Lead, true)
+}
+
+fn lighter_impl(
+    p: &Person,
+    form: crate::glb::Form,
+    full_head: bool,
+) -> Result<(Person, Mesh), String> {
     let small = form == crate::glb::Form::Scene;
     let aims = if small { SCENE } else { LEAD };
     let mut p = p.clone();
     let names = p.names.clone();
     // (The hair first, while each still knows the triangle it grows on.)
     let lashes = lashes(&p, small);
-    let sets = if small { Sets::new() } else { standing(&p) };
+    let sets = if small {
+        Sets::new()
+    } else {
+        standing(&p, None)
+    };
     let shade = (!sets.is_empty()).then(|| (thickness(&sets), skull(&p)));
     for (k, (mesh, maps, strands)) in p.skins.iter_mut().enumerate() {
         // (Brows that are there hair by hair leave but their shade on the skin.)
@@ -784,12 +803,14 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> Result<(Person, Mes
     if small {
         scene_material_budget(&mut p);
     }
-    less(&mut p.skins[0].0, &names, &[], None, aims.face);
-    if small {
-        blink_contact(&mut p.skins[0].0, &names, p.eyes[0].0, "eyeBlink_L")?;
-        blink_contact(&mut p.skins[0].0, &names, p.eyes[1].0, "eyeBlink_R")?;
+    if !full_head {
+        less(&mut p.skins[0].0, &names, &[], None, aims.face);
+        if small {
+            blink_contact(&mut p.skins[0].0, &names, p.eyes[0].0, "eyeBlink_L")?;
+            blink_contact(&mut p.skins[0].0, &names, p.eyes[1].0, "eyeBlink_R")?;
+        }
+        less(&mut p.skins[1].0, &names, &[], None, aims.scalp);
     }
-    less(&mut p.skins[1].0, &names, &[], None, aims.scalp);
     less(&mut p.mouth, &names, &[], None, aims.mouth);
     for (centre, b) in &mut p.eyes {
         *b = eye(*centre, b);
@@ -980,6 +1001,7 @@ pub(crate) struct Hairs {
     pub low: Vec3,
     pub size: f32,
     pub stands_for: f32,
+    pub root_anchors: Option<Vec<crate::hair_anchor::RootAnchor>>,
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(24_000, 20), (60_000, 6)];
@@ -1050,13 +1072,19 @@ impl Thick {
 }
 
 /// Some hairs of one length: how many points each has, how many each stands for, their colour and width, and all their points.
-type Sets = Vec<(usize, f32, Vec<(Vec3, f32)>, Vec<Vec3>)>;
+type Sets = Vec<(
+    usize,
+    f32,
+    Vec<(Vec3, f32)>,
+    Vec<Vec3>,
+    Option<Vec<crate::hair_anchor::RootAnchor>>,
+)>;
 
 fn skull(p: &Person) -> Vec3 {
     (p.eyes[0].0 + p.eyes[1].0) * 0.5 + Vec3::new(0.0, 0.015, -0.07)
 }
 /// Those that stand off the skin.
-fn standing(p: &Person) -> Sets {
+fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>) -> Sets {
     let long: Vec<_> = p.locks.iter().flatten().collect();
     let short: Vec<_> = p
         .skins
@@ -1116,7 +1144,22 @@ fn standing(p: &Person) -> Sets {
             .filter(|(_, t)| !**t)
             .flat_map(|(l, _)| l.to_vec())
             .collect();
-        sets.push((points, long.len() as f32 / of.len().max(1) as f32, of, at));
+        let anchors = roots.map(|roots| {
+            // The owner validates counts before any export transforms.
+            let source: Vec<_> = roots.iter().flatten().copied().collect();
+            kept.iter()
+                .zip(&through)
+                .filter(|(_, t)| !**t)
+                .map(|(&i, _)| source[i])
+                .collect()
+        });
+        sets.push((
+            points,
+            long.len() as f32 / of.len().max(1) as f32,
+            of,
+            at,
+            anchors,
+        ));
     }
     if !short.is_empty() {
         let (most, points) = HAIRS[1];
@@ -1145,7 +1188,7 @@ fn standing(p: &Person) -> Sets {
             .iter()
             .map(|i| (short[*i].colour, short[*i].wide))
             .collect();
-        sets.push((points, short.len() as f32 / kept.len() as f32, of, at));
+        sets.push((points, short.len() as f32 / kept.len() as f32, of, at, None));
     }
     sets
 }
@@ -1166,7 +1209,7 @@ fn thickness(sets: &Sets) -> Thick {
         side,
         much: vec![0.0; (side.x * side.y * side.z) as usize],
     };
-    for (points, stands, of, at) in sets {
+    for (points, stands, of, at, _) in sets {
         for ((_, wide), line) in of.iter().zip(at.chunks_exact(*points)) {
             for w in line.windows(2) {
                 let long = w[0].distance(w[1]);
@@ -1300,15 +1343,18 @@ fn beside(at: &[Vec3], points: usize) -> Vec<[u16; 2]> {
     })
 }
 /// Everything that is hair and stands off the skin, one by one.
-pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
-    let sets = standing(p);
+pub(crate) fn hairs(
+    p: &Person,
+    roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>,
+) -> Vec<Hairs> {
+    let sets = standing(p, roots);
     if sets.is_empty() {
         return Vec::new();
     }
     let (thick, skull) = (thickness(&sets), skull(p));
     let (low, size) = (thick.low, thick.side.max_element() as f32 * thick.cell);
     sets.iter()
-        .map(|(points, stands_for, of, at)| Hairs {
+        .map(|(points, stands_for, of, at, anchors)| Hairs {
             points: *points,
             nodes: crate::rays::each(at.len(), |i| {
                 let q = at[i];
@@ -1332,6 +1378,7 @@ pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
             low,
             size,
             stands_for: *stands_for,
+            root_anchors: anchors.clone(),
         })
         .collect()
 }

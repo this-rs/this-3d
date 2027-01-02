@@ -1,0 +1,60 @@
+name: Faceted object boutures witness
+on:
+  pull_request:
+    paths:
+      - "experiments/faceted-object-boutures-witness/**"
+      - ".github/workflows/faceted-object-boutures-witness.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Faceted object detail and native Obrain replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/faceted-object-boutures-witness
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record exact source and environment
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          git rev-parse HEAD | tee receipts/checkout.txt
+          git rev-parse 'HEAD^{tree}' | tee receipts/tree.txt
+          rustc -Vv | tee receipts/rustc.txt
+          cargo -V | tee receipts/cargo.txt
+          cargo generate-lockfile
+          cp Cargo.lock receipts/Cargo.lock
+          sha256sum Cargo.toml src/main.rs src/catalogue.rs Cargo.lock | tee receipts/inputs.sha256
+      - name: Native tests
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo test --release --locked -- --nocapture |& tee receipts/tests.log
+          sed -n 's/^FACET_WITNESS_TEST=//p' receipts/tests.log > receipts/test-facets.json
+          test -s receipts/test-facets.json
+      - name: Independent fresh demonstration
+        run: |
+          set -euo pipefail
+          cargo run --release --locked | tee receipts/facets.json
+          jq -e '(.nodes==25) and (.edges==43) and .reopened_exact and .history_preserved and (.measured_levels==5) and (.avoided_levels==15) and ([.initial[].representation.triangles]==[224,960,3968]) and ([.initial[].identity]|unique|length==1) and ([.initial[].source_digest]|unique|length==1) and (.refused.state=="refused") and (.revised.identity==.initial[0].identity) and (.revised.source_digest!=.initial[0].source_digest) and (.invalidated|length==5)' receipts/facets.json
+          jq -Sc . receipts/test-facets.json > receipts/test-canonical.json
+          jq -Sc . receipts/facets.json > receipts/run-canonical.json
+          diff -u receipts/test-canonical.json receipts/run-canonical.json
+      - name: Retain evidence including failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: faceted-object-boutures-${{ github.sha }}
+          path: experiments/faceted-object-boutures-witness/receipts/
+          if-no-files-found: warn

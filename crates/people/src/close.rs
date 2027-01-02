@@ -260,6 +260,7 @@ pub struct Put {
     pub hides: Vec<bool>,
     /// How far inside its edge each point of the skin is.
     pub far: Vec<f32>,
+    pub fitted: crate::close_fit::Record,
 }
 
 /// The middle of a leg of the ordinary body, at a height: how far aside, and how far forward. (It goes out as it goes down, and back from the knee.)
@@ -290,6 +291,142 @@ fn laid(piece: Piece, of: usize, q: Vec3) -> Vec2 {
     Vec2::new(x.atan2(fore * z) * r, q.y)
 }
 
+pub(crate) fn smooth_up(normals: &[Vec3], around: &[Vec<u32>]) -> Vec<Vec3> {
+    let mut up = normals.to_vec();
+    for _ in 0..24 {
+        up = each(up.len(), |i| {
+            around[i]
+                .iter()
+                .fold(up[i], |n, j| n + up[*j as usize])
+                .normalize_or(up[i])
+        });
+    }
+    up
+}
+
+/// The exact native static height constraint, used by close::put and its retained replay.
+pub(crate) fn heights(
+    on: &[Vec3],
+    up: &[Vec3],
+    edge: &[f32],
+    least: &[f32],
+    most: &[f32],
+    around: &[Vec<u32>],
+) -> Vec<f32> {
+    let mut high = least.to_vec();
+    for _ in 0..160 {
+        let was: Vec<Vec3> = each(on.len(), |i| on[i] + up[i] * high[i]);
+        high = each(on.len(), |i| {
+            if edge[i] <= 0.0 {
+                return least[i];
+            }
+            let mean = around[i].iter().map(|j| was[*j as usize]).sum::<Vec3>()
+                / around[i].len().max(1) as f32;
+            (mean - on[i]).dot(up[i]).clamp(least[i], most[i])
+        });
+    }
+    high
+}
+
+/// The exact close::put edge projection. Keep the final native query/ranks, not an invented skin anchor.
+pub(crate) fn project_skin(
+    q: Vec3,
+    skins: &[usize],
+    positions: &[Vec3],
+    normals: &[Vec3],
+) -> (Vec3, Vec3, [(f32, usize); 3]) {
+    let mut best = [(f32::MAX, 0usize); 3];
+    for i in skins {
+        let d = positions[*i].distance_squared(q);
+        if d < best[2].0 {
+            best[2] = (d, *i);
+            best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+    }
+    let (mut sum, mut off, mut n) = (0.0, 0.0, Vec3::ZERO);
+    for (d, i) in best {
+        let much = 1.0 / (d + 1e-7);
+        sum += much;
+        off += (q - positions[i]).dot(normals[i]) * much;
+        n += normals[i] * much;
+    }
+    let n = n.normalize_or(Vec3::Y);
+    (q - n * (off / sum), n, best)
+}
+
+/// Same candidate selection on the given skin, in native source-rank order.
+pub(crate) fn skin_candidates(
+    near: &[usize],
+    pos: &[Vec3],
+    support: &[Vec3],
+    one: &[u32],
+    far: &[f32],
+) -> Vec<usize> {
+    let (low, high) = near.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), i| {
+        (a.min(pos[*i]), b.max(pos[*i]))
+    });
+    (0..support.len())
+        .filter(|i| {
+            one[*i] as usize == *i
+                && far[*i] > -0.03
+                && far[*i] < 0.05
+                && support[*i].cmpge(low - 0.02).all()
+                && support[*i].cmple(high + 0.02).all()
+        })
+        .collect()
+}
+/// Same native 90-step edge relaxation and every-tenth skin projection.
+pub(crate) fn slide(
+    pos: &mut [Vec3],
+    normals: &mut [Vec3],
+    near: &[usize],
+    skins: &[usize],
+    around: &[Vec<u32>],
+    support: &[Vec3],
+    support_normals: &[Vec3],
+) -> Vec<crate::close_fit::Projection> {
+    let mut last_projection = Vec::new();
+    for turn in 1..=90 {
+        let was = pos.to_vec();
+        for i in near {
+            let a = &around[*i];
+            let mean = a.iter().map(|j| was[*j as usize]).sum::<Vec3>() / a.len().max(1) as f32;
+            let d = mean - was[*i];
+            pos[*i] = was[*i] + (d - normals[*i] * d.dot(normals[*i])) * 0.5;
+        }
+        if turn % 10 == 0 {
+            let on = each(near.len(), |k| {
+                let q = pos[near[k]];
+                let (p, n, best) = project_skin(q, skins, support, support_normals);
+                (p, n, best, q)
+            });
+            for (i, (q, n, best, query)) in near.iter().zip(on) {
+                if turn == 90 {
+                    last_projection.push(crate::close_fit::Projection {
+                        physical: *i,
+                        query,
+                        best,
+                    });
+                }
+                (pos[*i], normals[*i]) = (q, n);
+            }
+        }
+    }
+
+    last_projection
+}
+
+/// Native geometric normals, preserving physical triangle order.
+pub(crate) fn surface_normals(positions: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
+    let mut n = vec![Vec3::ZERO; positions.len()];
+    for t in indices.as_chunks::<3>().0.iter() {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| positions[i as usize]);
+        for i in t {
+            n[*i as usize] += (b - a).cross(c - a);
+        }
+    }
+    n.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect()
+}
 /// Puts it on a skin. `seen`: how much of the sky a point of it sees.
 pub fn put(
     piece: Piece,
@@ -315,6 +452,7 @@ pub fn put(
     let (mut who, mut edge, mut most, mut places) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut says: Vec<[f32; 3]> = Vec::new();
+    let mut cut_sources = Vec::new();
     let mut ranks: HashMap<(u32, u32), u32> = HashMap::new();
     let mut point = |a: u32, b: u32, out: &mut Mesh| {
         // (`a` is inside; the same point when `b` is.)
@@ -326,6 +464,7 @@ pub fn put(
             } else {
                 far[i] / (far[i] - far[j])
             };
+            cut_sources.push((a, b, t));
             out.places.push(skin.places[i].lerp(skin.places[j], t));
             out.normals
                 .push(skin.normals[i].lerp(skin.normals[j], t).normalize());
@@ -374,16 +513,6 @@ pub fn put(
     }
 
     // Drawn tight over the skin.
-    let mut around: Vec<Vec<u32>> = vec![Vec::new(); out.places.len()];
-    for t in out.indices.as_chunks::<3>().0.iter() {
-        for k in 0..3 {
-            around[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
-        }
-    }
-    for a in &mut around {
-        a.sort_unstable();
-        a.dedup();
-    }
     // (Its edge is one line, not the steps of the triangles that it was cut through.)
     let mut sides: HashMap<(u32, u32), i32> = HashMap::new();
     for t in out.indices.as_chunks::<3>().0.iter() {
@@ -410,67 +539,26 @@ pub fn put(
         a.dedup();
     }
     for i in &near {
-        if let Some(n) = next.get(&(*i as u32)) {
-            around[*i] = n.clone();
+        if let Some(mut n) = next.remove(&(*i as u32)) {
+            // HashMap iteration can reverse boundary neighbours. Their order
+            // affects smooth_up's floating-point sum and the retained record.
+            n.sort_unstable();
+            around[*i] = n;
         }
     }
-    let (low, high) = near.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), i| {
-        (a.min(out.places[*i]), b.max(out.places[*i]))
-    });
-    let skins: Vec<usize> = (0..skin.places.len())
-        .filter(|i| {
-            one[*i] as usize == *i
-                && far[*i] > -0.03
-                && far[*i] < 0.05
-                && skin.places[*i].cmpge(low - 0.02).all()
-                && skin.places[*i].cmple(high + 0.02).all()
-        })
-        .collect();
-    for turn in 1..=90 {
-        let was = out.places.clone();
-        for i in &near {
-            let a = &around[*i];
-            let mean = a.iter().map(|j| was[*j as usize]).sum::<Vec3>() / a.len().max(1) as f32;
-            let d = mean - was[*i];
-            out.places[*i] = was[*i] + (d - out.normals[*i] * d.dot(out.normals[*i])) * 0.5;
-        }
-        if turn % 10 == 0 {
-            let on = each(near.len(), |k| {
-                let q = out.places[near[k]];
-                let mut best = [(f32::MAX, 0usize); 3];
-                for i in &skins {
-                    let d = skin.places[*i].distance_squared(q);
-                    if d < best[2].0 {
-                        best[2] = (d, *i);
-                        best.sort_by(|a, b| a.0.total_cmp(&b.0));
-                    }
-                }
-                let (mut sum, mut off, mut n) = (0.0, 0.0, Vec3::ZERO);
-                for (d, i) in best {
-                    let much = 1.0 / (d + 1e-7);
-                    sum += much;
-                    off += (q - skin.places[i]).dot(skin.normals[i]) * much;
-                    n += skin.normals[i] * much;
-                }
-                let n = n.normalize_or(Vec3::Y);
-                (q - n * (off / sum), n)
-            });
-            for (i, (q, n)) in near.iter().zip(on) {
-                (out.places[*i], out.normals[*i]) = (q, n);
-            }
-        }
-    }
+    let skins = skin_candidates(&near, &out.places, &skin.places, &one, &far);
+    let last_projection = slide(
+        &mut out.places,
+        &mut out.normals,
+        &near,
+        &skins,
+        &around,
+        &skin.places,
+        &skin.normals,
+    );
     let on = out.places.clone();
     // (Over a pit — a navel — it has one way to go, not one for each side of it.)
-    let mut up = out.normals.clone();
-    for _ in 0..24 {
-        up = each(up.len(), |i| {
-            around[i]
-                .iter()
-                .fold(up[i], |n, j| n + up[*j as usize])
-                .normalize_or(up[i])
-        });
-    }
+    let up = smooth_up(&out.normals, &around);
     // (Its hem is folded and sewn: twice as thick, and drawn tighter.)
     let (band, trim) = (piece.band(), piece.trim());
     let least: Vec<f32> = edge
@@ -488,27 +576,9 @@ pub fn put(
             under + THICK * lisse(-0.0005, 0.0012, *d) + HEM * lisse(0.0, 0.002, *d) * twice
         })
         .collect();
-    let mut high = least.clone();
-    for _ in 0..160 {
-        let was: Vec<Vec3> = each(on.len(), |i| on[i] + up[i] * high[i]);
-        high = each(on.len(), |i| {
-            if edge[i] <= 0.0 {
-                return least[i];
-            }
-            let mean = around[i].iter().map(|j| was[*j as usize]).sum::<Vec3>()
-                / around[i].len().max(1) as f32;
-            (mean - on[i]).dot(up[i]).clamp(least[i], most[i])
-        });
-    }
+    let high = heights(&on, &up, &edge, &least, &most, &around);
     out.places = each(on.len(), |i| on[i] + up[i] * high[i]);
-    let mut n = vec![Vec3::ZERO; on.len()];
-    for t in out.indices.as_chunks::<3>().0.iter() {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|i| out.places[i as usize]);
-        for i in t {
-            n[*i as usize] += (b - a).cross(c - a);
-        }
-    }
-    out.normals = n.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect();
+    out.normals = surface_normals(&out.places, &out.indices);
     let light: Vec<f32> = each(on.len(), |i| {
         seen(
             &who[i],
@@ -551,6 +621,7 @@ pub fn put(
             mesh.indices.push(r);
         }
     }
+    let fit_height = high;
     let (gap, high) = (
         0.006,
         boxes.iter().map(|b| b.1.y - b.0.y).fold(0.0f32, f32::max),
@@ -574,12 +645,58 @@ pub fn put(
         })
         .collect();
     let maps = painted(piece, colour, &mesh, &laid_out, side, on_);
+    let mut render_rank = vec![(0u32, 0usize); mesh.places.len()];
+    for ((physical, panel), render) in ranks {
+        render_rank[render as usize] = (physical, panel);
+    }
+    let fitted = crate::close_fit::Record {
+        piece,
+        over: on_.over,
+        fat: on_.fat,
+        seed: on_.seed,
+        texture_side: on_.side,
+        colour,
+        thickness: THICK,
+        hem: HEM,
+        candidates: skins,
+        last_projection,
+        support_positions: skin.places.clone(),
+        support_normals: skin.normals.clone(),
+        support_indices: skin.indices.clone(),
+        support_follows: follows.to_vec(),
+        support_mean: mean.to_vec(),
+        canonical: one,
+        cut_sources,
+        physical_indices: out.indices,
+        positions: out.places,
+        normals: out.normals,
+        follows: who,
+        on,
+        up,
+        edge,
+        least,
+        most,
+        height: fit_height,
+        around,
+        ordinary: places,
+        sewn: says,
+        light,
+        render_rank,
+        render_uv: mesh.uv.clone(),
+        flat: flat.into_iter().map(|(_, p)| p).collect(),
+        render_indices: mesh.indices.clone(),
+        // (What is worn changes nothing of a body: nothing of it is pressed.)
+        pressure: vec![0.0; mean.len()],
+        coverage: far.clone(),
+        hides: hides.clone(),
+    };
     Put {
         mesh,
         follows: whose,
         maps,
         hides,
         far,
+        fitted,
     }
 }
 

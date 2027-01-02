@@ -95,6 +95,16 @@ pub struct Marks {
     pub feet: f32,
     pub dirt: f32,
 }
+/// Current optical moisture, distinct from historical erosion and deposits.
+/// The legacy variant retains the simulated equilibrium of ground, rain and leaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CurrentMoisture {
+    #[default]
+    LegacyEquilibrium,
+    /// A maintained dry surface: retain historical wear, without implying a
+    /// current film or standing water from the historical climate.
+    Dry,
+}
 impl Marks {
     /// How much of the stone is gone, in metres. Salt grows in its pores where damp ends, and breaks it grain by grain; feet hollow a floor; and where water runs
     /// it takes a little of the lime away.
@@ -103,20 +113,26 @@ impl Marks {
     }
     /// What is left of the colour of the stone, then of its roughness.
     pub fn tint(&self, clean: Vec3) -> Vec4 {
+        self.tint_with_moisture(clean, CurrentMoisture::LegacyEquilibrium)
+    }
+    pub fn tint_with_moisture(&self, clean: Vec3, current: CurrentMoisture) -> Vec4 {
+        let (damp, film, pool) = match current {
+            CurrentMoisture::LegacyEquilibrium => (self.damp, self.runs, self.pool),
+            CurrentMoisture::Dry => (0.0, 0.0, 0.0),
+        };
         let one = Vec3::ONE;
         // (Lime and salt are as white as stone that has just been cut.)
         let mut c = clean * one.lerp(Vec3::new(0.50, 0.45, 0.38), self.dirt);
-        c *= one.lerp(Vec3::new(0.52, 0.49, 0.44), self.damp);
+        c *= one.lerp(Vec3::new(0.52, 0.49, 0.44), damp);
         c = c.lerp(Vec3::new(0.9, 0.88, 0.83), 0.6 * self.salt);
         // (Where water runs for years, something lives on it, dark and a little green.)
         c *= one.lerp(Vec3::new(0.27, 0.275, 0.225), self.runs);
         c = c.lerp(Vec3::new(1.0, 0.99, 0.95), 0.75 * self.lime);
-        c *= one.lerp(Vec3::new(0.55, 0.54, 0.52), self.pool);
+        c *= one.lerp(Vec3::new(0.55, 0.54, 0.52), pool);
         c *= (self.soot * Vec3::new(-1.0, -1.03, -1.1)).exp();
-        let left = (1.0 - 0.2 * self.damp)
-            * (1.0 - 0.55 * self.runs)
-            * (1.0 - 0.42 * self.feet * (1.0 - self.dirt));
-        c.extend(left + (0.13 - left) * self.pool)
+        let left =
+            (1.0 - 0.2 * damp) * (1.0 - 0.55 * film) * (1.0 - 0.42 * self.feet * (1.0 - self.dirt));
+        c.extend(left + (0.13 - left) * pool)
     }
 }
 
@@ -883,6 +899,8 @@ impl Past<'_> {
 pub struct Aged {
     skin: Skin,
     tints: Vec<Vec4>,
+    /// Optional optical state, leaving historical refinement topology unchanged.
+    current_tints: Option<Vec<Vec4>>,
     /// How much of each cell is gone, in metres.
     gone: Vec<f32>,
     /// Whether the surface is round between its vertices.
@@ -890,9 +908,23 @@ pub struct Aged {
 }
 impl Aged {
     pub fn new(meshes: &[&Mesh], past: &Past, pitch: f32) -> Self {
+        Self::new_with_current_moisture(meshes, past, pitch, CurrentMoisture::LegacyEquilibrium)
+    }
+    pub fn new_with_current_moisture(
+        meshes: &[&Mesh],
+        past: &Past,
+        pitch: f32,
+        current: CurrentMoisture,
+    ) -> Self {
         let skin = Skin::new(meshes, pitch);
         let marks = past.marks(&skin);
         let tints = marks.iter().map(|m| m.tint(past.clean)).collect();
+        let current_tints = (current != CurrentMoisture::LegacyEquilibrium).then(|| {
+            marks
+                .iter()
+                .map(|m| m.tint_with_moisture(past.clean, current))
+                .collect()
+        });
         // (Next to one another they wear as one: what a grain loses its neighbour lacks.)
         let own: Vec<f32> = marks.iter().map(Marks::gone).collect();
         let gone = (0..skin.count())
@@ -905,12 +937,16 @@ impl Aged {
         Aged {
             skin,
             tints,
+            current_tints,
             gone,
             round: past.rock,
         }
     }
     /// What is left there of the colour, then of the roughness; `n`: only by cells that are turned as it is.
     pub fn at(&self, p: Vec3, n: Option<Vec3>) -> Vec4 {
+        self.at_from(p, n, self.current_tints.as_deref().unwrap_or(&self.tints))
+    }
+    fn at_from(&self, p: Vec3, n: Option<Vec3>, tints: &[Vec4]) -> Vec4 {
         let (mut sum, mut all) = (Vec4::ZERO, 0.0);
         self.skin.around(p, |j, c| {
             let mut by = (-c.p.distance_squared(p) / (0.55 * self.skin.pitch * self.skin.pitch))
@@ -919,14 +955,14 @@ impl Aged {
             if let Some(n) = n {
                 by *= (0.15 + c.n.dot(n)).max(0.0).powi(2);
             }
-            sum += self.tints[j as usize] * by;
+            sum += tints[j as usize] * by;
             all += by;
         });
         if all > 1e-12 {
             return sum / all;
         }
         match n {
-            Some(_) => self.at(p, None),
+            Some(_) => self.at_from(p, None, tints),
             None => Vec4::ONE,
         }
     }
@@ -977,12 +1013,16 @@ impl Aged {
     /// Whether what lies on a side changes along it otherwise than from one end to the other.
     fn changes(&self, a: Vec3, b: Vec3) -> bool {
         let n = (a.distance(b) / self.skin.pitch).ceil() as u32;
-        let (from, to) = (self.at(a, None), self.at(b, None));
+        // Historical refinement is independent of the current optical state.
+        let (from, to) = (
+            self.at_from(a, None, &self.tints),
+            self.at_from(b, None, &self.tints),
+        );
         let gone = (self.worn(a), self.worn(b));
         (1..n).any(|k| {
             let t = k as f32 / n as f32;
             let p = a.lerp(b, t);
-            let d = (self.at(p, None) - from.lerp(to, t)).abs();
+            let d = (self.at_from(p, None, &self.tints) - from.lerp(to, t)).abs();
             d.x.max(d.y).max(0.6 * d.w) > 0.045
                 || self.worn(p).distance(gone.0.lerp(gone.1, t)) > 0.0015
         })
@@ -1065,6 +1105,66 @@ mod tests {
     use super::*;
 
     /// A sheet of squares of this many metres, from a corner along two ways: its stones as wide as `wide` squares, each with a weight of its own.
+    #[test]
+    fn current_moisture_removes_only_current_optical_water() {
+        let history = Marks {
+            runs: 0.6,
+            lime: 0.2,
+            damp: 0.7,
+            salt: 0.3,
+            pool: 1.0,
+            soot: 0.4,
+            feet: 0.8,
+            dirt: 0.1,
+        };
+        let clean = Vec3::new(0.56, 0.545, 0.52);
+        let legacy = history.tint(clean);
+        assert_eq!(
+            legacy,
+            history.tint_with_moisture(clean, CurrentMoisture::LegacyEquilibrium)
+        );
+        assert!((legacy.w - 0.13).abs() < 1e-6);
+        let dry = history.tint_with_moisture(clean, CurrentMoisture::Dry);
+        assert!((dry.w - (1.0 - 0.42 * history.feet * (1.0 - history.dirt))).abs() < 1e-6);
+        assert!(dry.w > 0.58 && dry.truncate().cmpgt(legacy.truncate()).all());
+        // Dry is not a single matte clamp: different historical foot polish
+        // and deposits remain visible, independent of the current film.
+        let untouched = Marks {
+            feet: 0.0,
+            ..history
+        }
+        .tint_with_moisture(clean, CurrentMoisture::Dry);
+        let washed = Marks {
+            runs: 0.0,
+            ..history
+        }
+        .tint_with_moisture(clean, CurrentMoisture::Dry);
+        assert!(untouched.w > dry.w && untouched.w == 1.0);
+        assert_ne!(washed.truncate(), dry.truncate());
+    }
+
+    #[test]
+    fn current_moisture_keeps_actual_historical_mesh() {
+        let mut wet = Mesh::default();
+        sheet(&mut wet, Vec3::ZERO, [Vec3::X, Vec3::Y], [4, 3], 1);
+        let mut dry = wet.clone();
+        let original = wet.clone();
+        let wet_at = |p: Vec3, _| f32::from(u8::from(p.distance(Vec3::new(1.4, 0.5, 0.0)) < 0.25));
+        let historical = Past {
+            rock: false,
+            ..past(&wet_at)
+        };
+        Aged::new(&[&original], &historical, PITCH).lay_on(&mut wet, true);
+        Aged::new_with_current_moisture(&[&original], &historical, PITCH, CurrentMoisture::Dry)
+            .lay_on(&mut dry, true);
+        assert_eq!(wet.vertices, dry.vertices);
+        assert_eq!(wet.indices, dry.indices);
+        assert!(wet.triangles() > original.triangles());
+        assert_eq!(wet.over.len(), dry.over.len());
+        assert_ne!(wet.over, dry.over);
+        assert!(dry.over.iter().all(|t| t[3] >= 0.58 - 1e-6));
+    }
+
     fn sheet(m: &mut Mesh, corner: Vec3, ways: [Vec3; 2], many: [u32; 2], wide: u32) {
         let n = ways[0].cross(ways[1]).normalize();
         for j in 0..many[1] {

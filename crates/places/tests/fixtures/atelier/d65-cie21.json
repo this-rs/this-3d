@@ -1,0 +1,197 @@
+{
+  "schema": "source-projection-grid/1",
+  "sourceSHA256": "94aa390438a09038430bdd950db17fd1512b079db6dc1a38f88c0b44ab19f240",
+  "sourceFields": "bands[*][7,3,4,5,6]",
+  "meaning": "D65-normalized spectral weights with CIE 1931 observer; exact numeric subset",
+  "rows": [
+    {
+      "wavelengthNm": 380,
+      "weight": 0.04718030421969569,
+      "observerXYZ": [
+        0.001368,
+        0.000039,
+        0.006450001
+      ]
+    },
+    {
+      "wavelengthNm": 400,
+      "weight": 0.15625261808968377,
+      "observerXYZ": [
+        0.01431,
+        0.000396,
+        0.06785001
+      ]
+    },
+    {
+      "wavelengthNm": 420,
+      "weight": 0.17641207182694577,
+      "observerXYZ": [
+        0.13438,
+        0.004,
+        0.6456
+      ]
+    },
+    {
+      "wavelengthNm": 440,
+      "weight": 0.19799952384662037,
+      "observerXYZ": [
+        0.34828,
+        0.023,
+        1.74706
+      ]
+    },
+    {
+      "wavelengthNm": 460,
+      "weight": 0.22244523819594755,
+      "observerXYZ": [
+        0.2908,
+        0.06,
+        1.6692
+      ]
+    },
+    {
+      "wavelengthNm": 480,
+      "weight": 0.2188785467302892,
+      "observerXYZ": [
+        0.09564,
+        0.13902,
+        0.8129501
+      ]
+    },
+    {
+      "wavelengthNm": 500,
+      "weight": 0.20647537243811878,
+      "observerXYZ": [
+        0.0049,
+        0.323,
+        0.272
+      ]
+    },
+    {
+      "wavelengthNm": 520,
+      "weight": 0.19785791354491347,
+      "observerXYZ": [
+        0.06327,
+        0.71,
+        0.07824999
+      ]
+    },
+    {
+      "wavelengthNm": 540,
+      "weight": 0.19713098066281792,
+      "observerXYZ": [
+        0.2904,
+        0.954,
+        0.0203
+      ]
+    },
+    {
+      "wavelengthNm": 560,
+      "weight": 0.1888137356092313,
+      "observerXYZ": [
+        0.5945,
+        0.995,
+        0.0039
+      ]
+    },
+    {
+      "wavelengthNm": 580,
+      "weight": 0.18086090106537048,
+      "observerXYZ": [
+        0.9163,
+        0.87,
+        0.001650001
+      ]
+    },
+    {
+      "wavelengthNm": 600,
+      "weight": 0.16994406849991595,
+      "observerXYZ": [
+        1.0622,
+        0.631,
+        0.0008
+      ]
+    },
+    {
+      "wavelengthNm": 620,
+      "weight": 0.16558719155073293,
+      "observerXYZ": [
+        0.8544499,
+        0.381,
+        0.00019
+      ]
+    },
+    {
+      "wavelengthNm": 640,
+      "weight": 0.15803558619504174,
+      "observerXYZ": [
+        0.4479,
+        0.175,
+        0.00002
+      ]
+    },
+    {
+      "wavelengthNm": 660,
+      "weight": 0.15145618276400247,
+      "observerXYZ": [
+        0.1649,
+        0.061,
+        0
+      ]
+    },
+    {
+      "wavelengthNm": 680,
+      "weight": 0.14781132241180184,
+      "observerXYZ": [
+        0.04677,
+        0.017,
+        0
+      ]
+    },
+    {
+      "wavelengthNm": 700,
+      "weight": 0.13520781674615004,
+      "observerXYZ": [
+        0.01135916,
+        0.004102,
+        0
+      ]
+    },
+    {
+      "wavelengthNm": 720,
+      "weight": 0.11631681368471083,
+      "observerXYZ": [
+        0.002899327,
+        0.001047,
+        0
+      ]
+    },
+    {
+      "wavelengthNm": 740,
+      "weight": 0.1417745696569035,
+      "observerXYZ": [
+        0.0006900786,
+        0.0002492,
+        0
+      ]
+    },
+    {
+      "wavelengthNm": 760,
+      "weight": 0.0876439374225642,
+      "observerXYZ": [
+        0.0001661505,
+        0.00006,
+        0
+      ]
+    },
+    {
+      "wavelengthNm": 780,
+      "weight": 0.05983771620686392,
+      "observerXYZ": [
+        0.00004150994,
+        0.00001499,
+        0
+      ]
+    }
+  ]
+}

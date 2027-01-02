@@ -1,0 +1,1614 @@
+{
+  "dataset": "USGS Digital Spectral Library splib05a (Clark et al. 2003 OFR 03-395)",
+  "index_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/datatable.html",
+  "index_sha256": "cc6de7fe985e5bef884d250dbdd4a9eb6e6c442e9cf13250a290c92d6c909c78",
+  "wavelength_unit": "nm (exact 1000x conversion from source micrometres)",
+  "rho_unit": "dimensionless reflectance as supplied (no normalization, no RGB inference)",
+  "interpolation": "linear only within adjacent nondeleted source rows, exact measured row if present; never extrapolate or bridge deleted neighbors",
+  "uncertainty": "standard deviation endpoints retained; source zero means not measured (null), no inferred interpolated uncertainty",
+  "grid_nm": [
+    380,
+    400,
+    420,
+    440,
+    460,
+    480,
+    500,
+    520,
+    540,
+    560,
+    580,
+    600,
+    620,
+    640,
+    660,
+    680,
+    700,
+    720,
+    740,
+    760,
+    780
+  ],
+  "samples": [
+    {
+      "id": "limestone_CU02_11A_weathered",
+      "title": "Limestone CU02-11A           W1R1Fa AREF",
+      "caveat": "Weathered surface of Cambrian Mule Springs limestone, calcite major quartz trace. Actual named rock specimen, NOT polished beige limestone.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/S/limestone_cu02-11a.8575.asc",
+      "data_sha256": "fe7819982008f441bfb26f3c11f07025eda70f3dc18662f5c93bf17822e623b1",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/S/limestone_cu02-11a.html",
+      "metadata_sha256": "bed721a84837f2684e7052cc3d3e728aded40038ce6df45a56731779807a70cf",
+      "source_range_nm": [
+        350.0,
+        2500.0
+      ],
+      "rho": [
+        0.125822,
+        0.135954,
+        0.144468,
+        0.153529,
+        0.160895,
+        0.16609,
+        0.172561,
+        0.179957,
+        0.187371,
+        0.194294,
+        0.200218,
+        0.204728,
+        0.208342,
+        0.211794,
+        0.215255,
+        0.218693,
+        0.222265,
+        0.22597,
+        0.229554,
+        0.232977,
+        0.236162
+      ],
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.125822,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 47,
+            "wavelength_nm": 380.0,
+            "rho": 0.125822,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 47,
+            "wavelength_nm": 380.0,
+            "rho": 0.125822,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.135954,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 67,
+            "wavelength_nm": 400.0,
+            "rho": 0.135954,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 67,
+            "wavelength_nm": 400.0,
+            "rho": 0.135954,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.144468,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 87,
+            "wavelength_nm": 420.0,
+            "rho": 0.144468,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 87,
+            "wavelength_nm": 420.0,
+            "rho": 0.144468,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.153529,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 107,
+            "wavelength_nm": 440.0,
+            "rho": 0.153529,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 107,
+            "wavelength_nm": 440.0,
+            "rho": 0.153529,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.160895,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 127,
+            "wavelength_nm": 460.0,
+            "rho": 0.160895,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 127,
+            "wavelength_nm": 460.0,
+            "rho": 0.160895,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.16609,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 147,
+            "wavelength_nm": 480.0,
+            "rho": 0.16609,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 147,
+            "wavelength_nm": 480.0,
+            "rho": 0.16609,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.172561,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 167,
+            "wavelength_nm": 500.0,
+            "rho": 0.172561,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 167,
+            "wavelength_nm": 500.0,
+            "rho": 0.172561,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.179957,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 187,
+            "wavelength_nm": 520.0,
+            "rho": 0.179957,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 187,
+            "wavelength_nm": 520.0,
+            "rho": 0.179957,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.187371,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 207,
+            "wavelength_nm": 540.0,
+            "rho": 0.187371,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 207,
+            "wavelength_nm": 540.0,
+            "rho": 0.187371,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.194294,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 227,
+            "wavelength_nm": 560.0,
+            "rho": 0.194294,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 227,
+            "wavelength_nm": 560.0,
+            "rho": 0.194294,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.200218,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 247,
+            "wavelength_nm": 580.0,
+            "rho": 0.200218,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 247,
+            "wavelength_nm": 580.0,
+            "rho": 0.200218,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.204728,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 267,
+            "wavelength_nm": 600.0,
+            "rho": 0.204728,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 267,
+            "wavelength_nm": 600.0,
+            "rho": 0.204728,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.208342,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 287,
+            "wavelength_nm": 620.0,
+            "rho": 0.208342,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 287,
+            "wavelength_nm": 620.0,
+            "rho": 0.208342,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.211794,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 307,
+            "wavelength_nm": 640.0,
+            "rho": 0.211794,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 307,
+            "wavelength_nm": 640.0,
+            "rho": 0.211794,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.215255,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 327,
+            "wavelength_nm": 660.0,
+            "rho": 0.215255,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 327,
+            "wavelength_nm": 660.0,
+            "rho": 0.215255,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.218693,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 347,
+            "wavelength_nm": 680.0,
+            "rho": 0.218693,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 347,
+            "wavelength_nm": 680.0,
+            "rho": 0.218693,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.222265,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 367,
+            "wavelength_nm": 700.0,
+            "rho": 0.222265,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 367,
+            "wavelength_nm": 700.0,
+            "rho": 0.222265,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.22597,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 387,
+            "wavelength_nm": 720.0,
+            "rho": 0.22597,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 387,
+            "wavelength_nm": 720.0,
+            "rho": 0.22597,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.229554,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 407,
+            "wavelength_nm": 740.0,
+            "rho": 0.229554,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 407,
+            "wavelength_nm": 740.0,
+            "rho": 0.229554,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.232977,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 427,
+            "wavelength_nm": 760.0,
+            "rho": 0.232977,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 427,
+            "wavelength_nm": 760.0,
+            "rho": 0.232977,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.236162,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 447,
+            "wavelength_nm": 780.0,
+            "rho": 0.236162,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 447,
+            "wavelength_nm": 780.0,
+            "rho": 0.236162,
+            "standard_deviation": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "marble_HS102_dolomitic",
+      "title": "Dolomite HS102.3B            W1R1Bb AREF",
+      "caveat": "Recrystallized dolomitic marble, approx 285um grain metadata; not proof of polished or calcitic marble finish.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/dolomite_hs102.2464.asc",
+      "data_sha256": "bbb7d14c1fe081f7e31806e5f66cb9a99b6cd2fafc134270272ac18f2357140f",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/dolomite_hs102.html",
+      "metadata_sha256": "cf92211dcd1ea8d483d8b7396e674fb833ed0ed1b9a68bf0d1901ea33a9106f1",
+      "source_range_nm": [
+        205.1,
+        2976.0
+      ],
+      "rho": [
+        0.6804108,
+        0.6882298,
+        0.6927944,
+        0.6947492,
+        0.69715675,
+        0.6992603,
+        0.70169025,
+        0.7046459,
+        0.7064659,
+        0.7058354,
+        0.7072866,
+        0.7079204444444445,
+        0.7076394375,
+        0.70864695,
+        0.70923015,
+        0.7105374,
+        0.71249,
+        0.713724,
+        0.711688,
+        0.7145858333333334,
+        0.7163915714285715
+      ],
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.6804108,
+          "interpolation_weight_hi": 0.56,
+          "lo": {
+            "source_line": 56,
+            "wavelength_nm": 378.6,
+            "rho": 0.679204,
+            "standard_deviation": 0.00035
+          },
+          "hi": {
+            "source_line": 57,
+            "wavelength_nm": 381.1,
+            "rho": 0.681359,
+            "standard_deviation": 0.000611
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.6882298,
+          "interpolation_weight_hi": 0.45,
+          "lo": {
+            "source_line": 66,
+            "wavelength_nm": 399.1,
+            "rho": 0.688741,
+            "standard_deviation": 0.000511
+          },
+          "hi": {
+            "source_line": 67,
+            "wavelength_nm": 401.1,
+            "rho": 0.687605,
+            "standard_deviation": 0.001074
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.6927944,
+          "interpolation_weight_hi": 0.4,
+          "lo": {
+            "source_line": 75,
+            "wavelength_nm": 418.8,
+            "rho": 0.693094,
+            "standard_deviation": 0.000475
+          },
+          "hi": {
+            "source_line": 76,
+            "wavelength_nm": 421.8,
+            "rho": 0.692345,
+            "standard_deviation": 0.001735
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.6947492,
+          "interpolation_weight_hi": 0.06666666666666667,
+          "lo": {
+            "source_line": 82,
+            "wavelength_nm": 439.8,
+            "rho": 0.69462,
+            "standard_deviation": 0.001679
+          },
+          "hi": {
+            "source_line": 83,
+            "wavelength_nm": 442.8,
+            "rho": 0.696558,
+            "standard_deviation": 0.000464
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.69715675,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 90,
+            "wavelength_nm": 459.3,
+            "rho": 0.696728,
+            "standard_deviation": 0.001782
+          },
+          "hi": {
+            "source_line": 91,
+            "wavelength_nm": 461.3,
+            "rho": 0.697953,
+            "standard_deviation": 0.001759
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.6992603,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 100,
+            "wavelength_nm": 479.3,
+            "rho": 0.699345,
+            "standard_deviation": 0.000551
+          },
+          "hi": {
+            "source_line": 101,
+            "wavelength_nm": 481.3,
+            "rho": 0.699103,
+            "standard_deviation": 0.00035
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.70169025,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 110,
+            "wavelength_nm": 499.3,
+            "rho": 0.700922,
+            "standard_deviation": 0.000492
+          },
+          "hi": {
+            "source_line": 111,
+            "wavelength_nm": 501.3,
+            "rho": 0.703117,
+            "standard_deviation": 0.001779
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.7046459,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 120,
+            "wavelength_nm": 519.3,
+            "rho": 0.704704,
+            "standard_deviation": 0.000563
+          },
+          "hi": {
+            "source_line": 121,
+            "wavelength_nm": 521.3,
+            "rho": 0.704538,
+            "standard_deviation": 0.000827
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.7064659,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 130,
+            "wavelength_nm": 539.3,
+            "rho": 0.706881,
+            "standard_deviation": 0.000582
+          },
+          "hi": {
+            "source_line": 131,
+            "wavelength_nm": 541.3,
+            "rho": 0.705695,
+            "standard_deviation": 0.001718
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.7058354,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 140,
+            "wavelength_nm": 559.3,
+            "rho": 0.705743,
+            "standard_deviation": 0.000648
+          },
+          "hi": {
+            "source_line": 141,
+            "wavelength_nm": 561.3,
+            "rho": 0.706007,
+            "standard_deviation": 0.001743
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.7072866,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 150,
+            "wavelength_nm": 579.3,
+            "rho": 0.70747,
+            "standard_deviation": 0.00078
+          },
+          "hi": {
+            "source_line": 151,
+            "wavelength_nm": 581.3,
+            "rho": 0.706946,
+            "standard_deviation": 0.000538
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.7079204444444445,
+          "interpolation_weight_hi": 0.3888888888888889,
+          "lo": {
+            "source_line": 160,
+            "wavelength_nm": 599.3,
+            "rho": 0.707432,
+            "standard_deviation": 0.000538
+          },
+          "hi": {
+            "source_line": 161,
+            "wavelength_nm": 601.1,
+            "rho": 0.708688,
+            "standard_deviation": 0.001747
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.7076394375,
+          "interpolation_weight_hi": 0.8125,
+          "lo": {
+            "source_line": 172,
+            "wavelength_nm": 618.7,
+            "rho": 0.708755,
+            "standard_deviation": 0.000496
+          },
+          "hi": {
+            "source_line": 173,
+            "wavelength_nm": 620.3,
+            "rho": 0.707382,
+            "standard_deviation": 0.00044
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.70864695,
+          "interpolation_weight_hi": 0.15,
+          "lo": {
+            "source_line": 184,
+            "wavelength_nm": 639.7,
+            "rho": 0.708606,
+            "standard_deviation": 0.000432
+          },
+          "hi": {
+            "source_line": 185,
+            "wavelength_nm": 641.7,
+            "rho": 0.708879,
+            "standard_deviation": 0.000594
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.70923015,
+          "interpolation_weight_hi": 0.15,
+          "lo": {
+            "source_line": 194,
+            "wavelength_nm": 659.7,
+            "rho": 0.709233,
+            "standard_deviation": 0.000659
+          },
+          "hi": {
+            "source_line": 195,
+            "wavelength_nm": 661.7,
+            "rho": 0.709214,
+            "standard_deviation": 0.000593
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.7105374,
+          "interpolation_weight_hi": 0.26666666666666666,
+          "lo": {
+            "source_line": 202,
+            "wavelength_nm": 679.2,
+            "rho": 0.709115,
+            "standard_deviation": 0.001617
+          },
+          "hi": {
+            "source_line": 203,
+            "wavelength_nm": 682.2,
+            "rho": 0.714449,
+            "standard_deviation": 0.000755
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.71249,
+          "interpolation_weight_hi": 0.9333333333333333,
+          "lo": {
+            "source_line": 208,
+            "wavelength_nm": 697.2,
+            "rho": 0.71326,
+            "standard_deviation": 0.001749
+          },
+          "hi": {
+            "source_line": 209,
+            "wavelength_nm": 700.2,
+            "rho": 0.712435,
+            "standard_deviation": 0.001489
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.713724,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 219,
+            "wavelength_nm": 720.0,
+            "rho": 0.713724,
+            "standard_deviation": 0.001762
+          },
+          "hi": {
+            "source_line": 219,
+            "wavelength_nm": 720.0,
+            "rho": 0.713724,
+            "standard_deviation": 0.001762
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.711688,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 229,
+            "wavelength_nm": 740.0,
+            "rho": 0.711688,
+            "standard_deviation": 0.000887
+          },
+          "hi": {
+            "source_line": 229,
+            "wavelength_nm": 740.0,
+            "rho": 0.711688,
+            "standard_deviation": 0.000887
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.7145858333333334,
+          "interpolation_weight_hi": 0.16666666666666666,
+          "lo": {
+            "source_line": 237,
+            "wavelength_nm": 759.5,
+            "rho": 0.71453,
+            "standard_deviation": 0.001772
+          },
+          "hi": {
+            "source_line": 238,
+            "wavelength_nm": 762.5,
+            "rho": 0.714865,
+            "standard_deviation": 0.001806
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.7163915714285715,
+          "interpolation_weight_hi": 0.7142857142857143,
+          "lo": {
+            "source_line": 243,
+            "wavelength_nm": 777.5,
+            "rho": 0.715983,
+            "standard_deviation": 0.00071
+          },
+          "hi": {
+            "source_line": 244,
+            "wavelength_nm": 781.0,
+            "rho": 0.716555,
+            "standard_deviation": 0.000562
+          }
+        }
+      ]
+    },
+    {
+      "id": "chert_ANP90_6D_white",
+      "title": "Chert ANP90-6D (White)       W1R1B? AREF",
+      "caveat": "White chert actual rock specimen, explicitly NOT dark flint and not a material equivalence.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/chert_anp90-6d.1635.asc",
+      "data_sha256": "ae8ea6c3aa136a39bf5e0071dc0e3f4da18f8df693906f14654fa1e14d28e643",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/chert_anp90-6d.html",
+      "metadata_sha256": "c1b9d96c8f939c1a897e7ffc9ece13de577d2222d88e3149ca54d837e1e52c25",
+      "source_range_nm": [
+        205.1,
+        2976.0
+      ],
+      "rho": [
+        0.53422588,
+        0.5525666,
+        0.56433,
+        0.5738254,
+        0.5805398,
+        0.58368355,
+        0.58497405,
+        0.5865998,
+        0.5872032,
+        0.59348505,
+        0.5971889,
+        0.5972545,
+        0.596411875,
+        0.5913149,
+        0.58570065,
+        0.5792012,
+        0.5781147333333333,
+        0.57132,
+        0.565768,
+        0.5591496666666667,
+        0.5526404285714286
+      ],
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.53422588,
+          "interpolation_weight_hi": 0.56,
+          "lo": {
+            "source_line": 56,
+            "wavelength_nm": 378.6,
+            "rho": 0.531161,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 57,
+            "wavelength_nm": 381.1,
+            "rho": 0.536634,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.5525666,
+          "interpolation_weight_hi": 0.45,
+          "lo": {
+            "source_line": 66,
+            "wavelength_nm": 399.1,
+            "rho": 0.551312,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 67,
+            "wavelength_nm": 401.1,
+            "rho": 0.5541,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.56433,
+          "interpolation_weight_hi": 0.4,
+          "lo": {
+            "source_line": 75,
+            "wavelength_nm": 418.8,
+            "rho": 0.56378,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 76,
+            "wavelength_nm": 421.8,
+            "rho": 0.565155,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.5738254,
+          "interpolation_weight_hi": 0.06666666666666667,
+          "lo": {
+            "source_line": 82,
+            "wavelength_nm": 439.8,
+            "rho": 0.573746,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 83,
+            "wavelength_nm": 442.8,
+            "rho": 0.574937,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.5805398,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 90,
+            "wavelength_nm": 459.3,
+            "rho": 0.580488,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 91,
+            "wavelength_nm": 461.3,
+            "rho": 0.580636,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.58368355,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 100,
+            "wavelength_nm": 479.3,
+            "rho": 0.583644,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 101,
+            "wavelength_nm": 481.3,
+            "rho": 0.583757,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.58497405,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 110,
+            "wavelength_nm": 499.3,
+            "rho": 0.584903,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 111,
+            "wavelength_nm": 501.3,
+            "rho": 0.585106,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.5865998,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 120,
+            "wavelength_nm": 519.3,
+            "rho": 0.586534,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 121,
+            "wavelength_nm": 521.3,
+            "rho": 0.586722,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.5872032,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 130,
+            "wavelength_nm": 539.3,
+            "rho": 0.586877,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 131,
+            "wavelength_nm": 541.3,
+            "rho": 0.587809,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.59348505,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 140,
+            "wavelength_nm": 559.3,
+            "rho": 0.593757,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 141,
+            "wavelength_nm": 561.3,
+            "rho": 0.59298,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.5971889,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 150,
+            "wavelength_nm": 579.3,
+            "rho": 0.596701,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 151,
+            "wavelength_nm": 581.3,
+            "rho": 0.598095,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.5972545,
+          "interpolation_weight_hi": 0.3888888888888889,
+          "lo": {
+            "source_line": 160,
+            "wavelength_nm": 599.3,
+            "rho": 0.59688,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 161,
+            "wavelength_nm": 601.1,
+            "rho": 0.597843,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.596411875,
+          "interpolation_weight_hi": 0.8125,
+          "lo": {
+            "source_line": 172,
+            "wavelength_nm": 618.7,
+            "rho": 0.596433,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 173,
+            "wavelength_nm": 620.3,
+            "rho": 0.596407,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.5913149,
+          "interpolation_weight_hi": 0.15,
+          "lo": {
+            "source_line": 184,
+            "wavelength_nm": 639.7,
+            "rho": 0.591479,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 185,
+            "wavelength_nm": 641.7,
+            "rho": 0.590385,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.58570065,
+          "interpolation_weight_hi": 0.15,
+          "lo": {
+            "source_line": 194,
+            "wavelength_nm": 659.7,
+            "rho": 0.585777,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 195,
+            "wavelength_nm": 661.7,
+            "rho": 0.585268,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.5792012,
+          "interpolation_weight_hi": 0.26666666666666666,
+          "lo": {
+            "source_line": 202,
+            "wavelength_nm": 679.2,
+            "rho": 0.579198,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 203,
+            "wavelength_nm": 682.2,
+            "rho": 0.57921,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.5781147333333333,
+          "interpolation_weight_hi": 0.9333333333333333,
+          "lo": {
+            "source_line": 208,
+            "wavelength_nm": 697.2,
+            "rho": 0.575073,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 209,
+            "wavelength_nm": 700.2,
+            "rho": 0.578332,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.57132,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 219,
+            "wavelength_nm": 720.0,
+            "rho": 0.57132,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 219,
+            "wavelength_nm": 720.0,
+            "rho": 0.57132,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.565768,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 229,
+            "wavelength_nm": 740.0,
+            "rho": 0.565768,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 229,
+            "wavelength_nm": 740.0,
+            "rho": 0.565768,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.5591496666666667,
+          "interpolation_weight_hi": 0.16666666666666666,
+          "lo": {
+            "source_line": 237,
+            "wavelength_nm": 759.5,
+            "rho": 0.559275,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 238,
+            "wavelength_nm": 762.5,
+            "rho": 0.558523,
+            "standard_deviation": null
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.5526404285714286,
+          "interpolation_weight_hi": 0.7142857142857143,
+          "lo": {
+            "source_line": 243,
+            "wavelength_nm": 777.5,
+            "rho": 0.553574,
+            "standard_deviation": null
+          },
+          "hi": {
+            "source_line": 244,
+            "wavelength_nm": 781.0,
+            "rho": 0.552267,
+            "standard_deviation": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "calcite_HS48_mineral",
+      "title": "Calcite HS48.3B              W1R1Ba AREF",
+      "caveat": "Actual mineral calcite specimen, not measured chalk as a porous rock; no automatic transfer.",
+      "data_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/calcite_hs48.1508.asc",
+      "data_sha256": "94913a48e11b5a83cf7b66c5fd401e07a81659a80694bccf20fa80b4fa20f8b9",
+      "metadata_url": "https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/calcite_hs48.html",
+      "metadata_sha256": "4819c9375ac0885f18a8c38279b387704cf6cd0ab891992ac3adaea223970141",
+      "source_range_nm": [
+        205.1,
+        2976.0
+      ],
+      "rho": [
+        0.72300288,
+        0.76097275,
+        0.7809486,
+        0.7897632,
+        0.79580755,
+        0.80647555,
+        0.8216219,
+        0.8256792,
+        0.83531145,
+        0.84583025,
+        0.8537519,
+        0.8593881111111111,
+        0.86647475,
+        0.87452535,
+        0.87368685,
+        0.8771624,
+        0.8764416,
+        0.882597,
+        0.885786,
+        0.8855116666666667,
+        0.8904804285714286
+      ],
+      "bands": [
+        {
+          "wavelength_nm": 380,
+          "rho": 0.72300288,
+          "interpolation_weight_hi": 0.56,
+          "lo": {
+            "source_line": 56,
+            "wavelength_nm": 378.6,
+            "rho": 0.718776,
+            "standard_deviation": 0.001885
+          },
+          "hi": {
+            "source_line": 57,
+            "wavelength_nm": 381.1,
+            "rho": 0.726324,
+            "standard_deviation": 0.00195
+          }
+        },
+        {
+          "wavelength_nm": 400,
+          "rho": 0.76097275,
+          "interpolation_weight_hi": 0.45,
+          "lo": {
+            "source_line": 66,
+            "wavelength_nm": 399.1,
+            "rho": 0.759211,
+            "standard_deviation": 0.001865
+          },
+          "hi": {
+            "source_line": 67,
+            "wavelength_nm": 401.1,
+            "rho": 0.763126,
+            "standard_deviation": 0.001579
+          }
+        },
+        {
+          "wavelength_nm": 420,
+          "rho": 0.7809486,
+          "interpolation_weight_hi": 0.4,
+          "lo": {
+            "source_line": 75,
+            "wavelength_nm": 418.8,
+            "rho": 0.779205,
+            "standard_deviation": 0.001807
+          },
+          "hi": {
+            "source_line": 76,
+            "wavelength_nm": 421.8,
+            "rho": 0.783564,
+            "standard_deviation": 0.000896
+          }
+        },
+        {
+          "wavelength_nm": 440,
+          "rho": 0.7897632,
+          "interpolation_weight_hi": 0.06666666666666667,
+          "lo": {
+            "source_line": 82,
+            "wavelength_nm": 439.8,
+            "rho": 0.789848,
+            "standard_deviation": 0.000976
+          },
+          "hi": {
+            "source_line": 83,
+            "wavelength_nm": 442.8,
+            "rho": 0.788576,
+            "standard_deviation": 0.001807
+          }
+        },
+        {
+          "wavelength_nm": 460,
+          "rho": 0.79580755,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 90,
+            "wavelength_nm": 459.3,
+            "rho": 0.797588,
+            "standard_deviation": 0.001963
+          },
+          "hi": {
+            "source_line": 91,
+            "wavelength_nm": 461.3,
+            "rho": 0.792501,
+            "standard_deviation": 0.001849
+          }
+        },
+        {
+          "wavelength_nm": 480,
+          "rho": 0.80647555,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 100,
+            "wavelength_nm": 479.3,
+            "rho": 0.806184,
+            "standard_deviation": 0.001977
+          },
+          "hi": {
+            "source_line": 101,
+            "wavelength_nm": 481.3,
+            "rho": 0.807017,
+            "standard_deviation": 0.001831
+          }
+        },
+        {
+          "wavelength_nm": 500,
+          "rho": 0.8216219,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 110,
+            "wavelength_nm": 499.3,
+            "rho": 0.822576,
+            "standard_deviation": 0.001282
+          },
+          "hi": {
+            "source_line": 111,
+            "wavelength_nm": 501.3,
+            "rho": 0.81985,
+            "standard_deviation": 0.001025
+          }
+        },
+        {
+          "wavelength_nm": 520,
+          "rho": 0.8256792,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 120,
+            "wavelength_nm": 519.3,
+            "rho": 0.825066,
+            "standard_deviation": 0.001954
+          },
+          "hi": {
+            "source_line": 121,
+            "wavelength_nm": 521.3,
+            "rho": 0.826818,
+            "standard_deviation": 0.001929
+          }
+        },
+        {
+          "wavelength_nm": 540,
+          "rho": 0.83531145,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 130,
+            "wavelength_nm": 539.3,
+            "rho": 0.834252,
+            "standard_deviation": 0.001982
+          },
+          "hi": {
+            "source_line": 131,
+            "wavelength_nm": 541.3,
+            "rho": 0.837279,
+            "standard_deviation": 0.001949
+          }
+        },
+        {
+          "wavelength_nm": 560,
+          "rho": 0.84583025,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 140,
+            "wavelength_nm": 559.3,
+            "rho": 0.844635,
+            "standard_deviation": 0.001872
+          },
+          "hi": {
+            "source_line": 141,
+            "wavelength_nm": 561.3,
+            "rho": 0.84805,
+            "standard_deviation": 0.001706
+          }
+        },
+        {
+          "wavelength_nm": 580,
+          "rho": 0.8537519,
+          "interpolation_weight_hi": 0.35,
+          "lo": {
+            "source_line": 150,
+            "wavelength_nm": 579.3,
+            "rho": 0.854776,
+            "standard_deviation": 0.001678
+          },
+          "hi": {
+            "source_line": 151,
+            "wavelength_nm": 581.3,
+            "rho": 0.85185,
+            "standard_deviation": 0.001846
+          }
+        },
+        {
+          "wavelength_nm": 600,
+          "rho": 0.8593881111111111,
+          "interpolation_weight_hi": 0.3888888888888889,
+          "lo": {
+            "source_line": 160,
+            "wavelength_nm": 599.3,
+            "rho": 0.859721,
+            "standard_deviation": 0.00116
+          },
+          "hi": {
+            "source_line": 161,
+            "wavelength_nm": 601.1,
+            "rho": 0.858865,
+            "standard_deviation": 0.001191
+          }
+        },
+        {
+          "wavelength_nm": 620,
+          "rho": 0.86647475,
+          "interpolation_weight_hi": 0.8125,
+          "lo": {
+            "source_line": 172,
+            "wavelength_nm": 618.7,
+            "rho": 0.863579,
+            "standard_deviation": 0.001323
+          },
+          "hi": {
+            "source_line": 173,
+            "wavelength_nm": 620.3,
+            "rho": 0.867143,
+            "standard_deviation": 0.001485
+          }
+        },
+        {
+          "wavelength_nm": 640,
+          "rho": 0.87452535,
+          "interpolation_weight_hi": 0.15,
+          "lo": {
+            "source_line": 184,
+            "wavelength_nm": 639.7,
+            "rho": 0.875133,
+            "standard_deviation": 0.001194
+          },
+          "hi": {
+            "source_line": 185,
+            "wavelength_nm": 641.7,
+            "rho": 0.871082,
+            "standard_deviation": 0.00111
+          }
+        },
+        {
+          "wavelength_nm": 660,
+          "rho": 0.87368685,
+          "interpolation_weight_hi": 0.15,
+          "lo": {
+            "source_line": 194,
+            "wavelength_nm": 659.7,
+            "rho": 0.873048,
+            "standard_deviation": 0.001985
+          },
+          "hi": {
+            "source_line": 195,
+            "wavelength_nm": 661.7,
+            "rho": 0.877307,
+            "standard_deviation": 0.001252
+          }
+        },
+        {
+          "wavelength_nm": 680,
+          "rho": 0.8771624,
+          "interpolation_weight_hi": 0.26666666666666666,
+          "lo": {
+            "source_line": 202,
+            "wavelength_nm": 679.2,
+            "rho": 0.876008,
+            "standard_deviation": 0.001511
+          },
+          "hi": {
+            "source_line": 203,
+            "wavelength_nm": 682.2,
+            "rho": 0.880337,
+            "standard_deviation": 0.001712
+          }
+        },
+        {
+          "wavelength_nm": 700,
+          "rho": 0.8764416,
+          "interpolation_weight_hi": 0.9333333333333333,
+          "lo": {
+            "source_line": 208,
+            "wavelength_nm": 697.2,
+            "rho": 0.88289,
+            "standard_deviation": 0.001315
+          },
+          "hi": {
+            "source_line": 209,
+            "wavelength_nm": 700.2,
+            "rho": 0.875981,
+            "standard_deviation": 0.001707
+          }
+        },
+        {
+          "wavelength_nm": 720,
+          "rho": 0.882597,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 219,
+            "wavelength_nm": 720.0,
+            "rho": 0.882597,
+            "standard_deviation": 0.001923
+          },
+          "hi": {
+            "source_line": 219,
+            "wavelength_nm": 720.0,
+            "rho": 0.882597,
+            "standard_deviation": 0.001923
+          }
+        },
+        {
+          "wavelength_nm": 740,
+          "rho": 0.885786,
+          "interpolation_weight_hi": 0.0,
+          "lo": {
+            "source_line": 229,
+            "wavelength_nm": 740.0,
+            "rho": 0.885786,
+            "standard_deviation": 0.002033
+          },
+          "hi": {
+            "source_line": 229,
+            "wavelength_nm": 740.0,
+            "rho": 0.885786,
+            "standard_deviation": 0.002033
+          }
+        },
+        {
+          "wavelength_nm": 760,
+          "rho": 0.8855116666666667,
+          "interpolation_weight_hi": 0.16666666666666666,
+          "lo": {
+            "source_line": 237,
+            "wavelength_nm": 759.5,
+            "rho": 0.884629,
+            "standard_deviation": 0.00194
+          },
+          "hi": {
+            "source_line": 238,
+            "wavelength_nm": 762.5,
+            "rho": 0.889925,
+            "standard_deviation": 0.001955
+          }
+        },
+        {
+          "wavelength_nm": 780,
+          "rho": 0.8904804285714286,
+          "interpolation_weight_hi": 0.7142857142857143,
+          "lo": {
+            "source_line": 243,
+            "wavelength_nm": 777.5,
+            "rho": 0.892734,
+            "standard_deviation": 0.001328
+          },
+          "hi": {
+            "source_line": 244,
+            "wavelength_nm": 781.0,
+            "rho": 0.889579,
+            "standard_deviation": 0.001677
+          }
+        }
+      ]
+    }
+  ]
+}

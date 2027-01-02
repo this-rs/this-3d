@@ -1,0 +1,86 @@
+//! Prescribed virtual rain deposit -> existing native film + porous transfer.
+//! Contact is an externally supplied fixture event, not collision detection.
+//! Equivalent spherical volume is not a prediction of drop shape or wetting.
+use std::collections::BTreeSet;
+use std::f64::consts::PI;
+use this_3d_liquid::film::{self, Film};
+#[path = "support/rain_patch.rs"]
+mod rain_patch;
+
+fn supplied_volume(radii: &[(u32, f64)], confirmed_contact: bool) -> Option<f64> {
+    if !confirmed_contact || radii.is_empty() {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    let mut volume = 0.0;
+    for &(id, radius_m) in radii {
+        if !ids.insert(id)
+            || !radius_m.is_finite()
+            || !(0.0..=0.01).contains(&radius_m)
+            || radius_m == 0.0
+        {
+            return None;
+        }
+        volume += 4.0 * PI / 3.0 * radius_m.powi(3);
+    }
+    volume.is_finite().then_some(volume)
+}
+
+#[test]
+fn prescribed_merge_and_native_deposit_conserve_volume() {
+    // Analytic independent equivalent-radius identity, not a contact law.
+    let r1: f64 = 0.0007;
+    let r2: f64 = 0.0009;
+    let volume = supplied_volume(&[(1, r1), (2, r2)], true).unwrap();
+    let equivalent = (volume * 3.0 / (4.0 * PI)).cbrt();
+    assert!((equivalent.powi(3) - r1.powi(3) - r2.powi(3)).abs() < 1e-23);
+    assert!(equivalent > r1.max(r2));
+    assert!(supplied_volume(&[(1, r1), (1, r2)], true).is_none());
+    assert!(supplied_volume(&[(1, r1), (2, r2)], false).is_none());
+    assert!(supplied_volume(&[(1, f64::NAN)], true).is_none());
+
+    let mut spec = film::Spec::new(4, 4, 0.04, 0.04, 1e-6);
+    spec.gravity = 0.0;
+    let mut film = Film::new(spec).unwrap();
+    let old = film.state().clone();
+    assert!(
+        film.advance(0.001, &[(5, volume), (5, volume)], None)
+            .is_err()
+    );
+    assert_eq!(film.state(), &old);
+    assert!(film.advance(0.001, &[(5, -volume)], None).is_err());
+    assert_eq!(film.state(), &old);
+    let receipt = film.advance(0.001, &[(5, volume)], None).unwrap();
+    assert!((receipt.ledger.volume - volume).abs() < 1e-18);
+    assert!((receipt.ledger.exchanged - volume).abs() < 1e-18);
+    assert!(receipt.ledger.residual.abs() < 1e-18);
+}
+
+fn coupled(captured: f64, permeability: f64) -> (f64, f64, f64) {
+    let m = rain_patch::native_patch(captured, permeability, 12, 4, 50).unwrap();
+    let total = m.accounted();
+    assert!(
+        (total - captured).abs() < 1e-13,
+        "captured {captured:e}, total {total:e}"
+    );
+    assert!(m.film_m3 >= 0.0 && m.held_m3 >= 0.0 && m.held_m3 <= m.capacity_m3);
+    assert_eq!(m.entered_m3, 0.0);
+    assert_eq!(m.left_m3, 0.0);
+    assert_eq!(m.dried_m3, 0.0);
+    assert_eq!((m.cells, m.ticks), (288, 50));
+    assert!(m.film_residual_m3.is_finite() && m.pore_residual_m3.is_finite());
+    (m.film_m3, m.held_m3, total)
+}
+
+#[test]
+fn captured_rain_is_not_created_or_destroyed_by_native_soaking() {
+    // Externally stipulated contacts, equal radii. Not a raindrop sampler.
+    let droplets = (0..800).map(|id| (id, 0.0008)).collect::<Vec<_>>();
+    let volume = supplied_volume(&droplets, true).unwrap();
+    let sealed = coupled(volume, 0.0);
+    let absorbent = coupled(volume, 1e-12);
+    assert_eq!(sealed.1, 0.0);
+    assert!(absorbent.1 > 0.0 && absorbent.1 < volume);
+    assert!(absorbent.0 < sealed.0);
+    println!("prescribed captured m³={volume:e}, impermeable={sealed:?}, porous={absorbent:?}");
+}

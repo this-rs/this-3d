@@ -907,7 +907,13 @@ pub fn dress(
 
     let mut worn: Vec<Worn> = Vec::new();
     for (k, (c, weave, colour)) in garments.iter().enumerate() {
-        let (mut mesh, follows, sewn, own) = fabric::finish(
+        let fabric::Finished {
+            mut mesh,
+            follows,
+            sewn,
+            own,
+            render,
+        } = fabric::finish_retained(
             c,
             s,
             &m,
@@ -916,6 +922,7 @@ pub fn dress(
                 .filter(|_| c.name == "top")
                 .map(|w| (&w.mesh.places[..], &w.follows[..])),
         );
+        let native_cloth = crate::cloth_state::Record::from_garment(c, render);
         let own = mesh.indices[..own].to_vec();
         // (A hem that lies on a shoe goes with it.)
         let mut follows = follows;
@@ -1042,6 +1049,8 @@ pub fn dress(
             links: Vec::new(),
             holds: Vec::new(),
             weave: *weave,
+            native_cloth,
+            fitted_cloth: None,
         });
     }
     if !barefoot {
@@ -1411,6 +1420,8 @@ pub fn dress(
             links: Vec::new(),
             holds: Vec::new(),
             weave: Weave::Jersey,
+            native_cloth: None,
+            fitted_cloth: Some(put.fitted),
         });
     }
     // What is loose lies over the skin that is left under its ends; the further in, the deeper that is: no one sees it there, and it would come out when a limb moves.
@@ -2199,6 +2210,8 @@ fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
         links: Vec::new(),
         holds: Vec::new(),
         weave: Weave::Leather,
+        native_cloth: None,
+        fitted_cloth: None,
     }
 }
 

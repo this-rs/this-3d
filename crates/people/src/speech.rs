@@ -515,7 +515,8 @@ pub struct Play {
     pub head: Vec<[f32; 3]>,
 }
 
-const RATE: f32 = 30.0;
+pub(crate) const KEY_RATE: u32 = 30;
+const RATE: f32 = KEY_RATE as f32;
 /// How long before the middle of a p the lips begin to close, and how long before it they have met (seconds).
 const LEAVES: f32 = 0.1;
 const MEETS: f32 = 0.02;
@@ -533,6 +534,21 @@ pub fn speak(
 
 /// A face that says these sounds, each at its time.
 pub fn say(said: &[Said], names: &[String], spirit: &[(&str, f32)], seed: u64) -> Play {
+    articulate(said, names, spirit, seed, LipContact::Original)
+}
+
+pub(crate) enum LipContact {
+    Original,
+    BilabialPriority,
+}
+
+pub(crate) fn articulate(
+    said: &[Said],
+    names: &[String],
+    spirit: &[(&str, f32)],
+    seed: u64,
+    contact: LipContact,
+) -> Play {
     let mut d = Dice(seed ^ 0x5A1E);
     let find = |n: &str| names.iter().position(|x| x == n);
     // The lips and the jaw on one side, the tongue on the other: each leans towards the next sound that asks something of it. (While lips close on a p, the tongue is
@@ -602,7 +618,26 @@ pub fn say(said: &[Said], names: &[String], spirit: &[(&str, f32)], seed: u64) -
         sides(&["mouthSmile", "mouthStretch", "mouthDimple"]),
         [find("mouthPucker"), find("mouthFunnel")],
     );
+    // A held expression can press the lips through each other or keep the
+    // jaw open against a bilabial. Yield only its competing motor commands
+    // before applying speech, with the same approach and release as closure.
+    let competing: Vec<_> = match contact {
+        LipContact::Original => Vec::new(),
+        LipContact::BilabialPriority => spirit
+            .iter()
+            .filter(|(name, _)| name.starts_with("mouth") || *name == "jawOpen")
+            .filter_map(|(name, amount)| Some((find(name)?, *amount)))
+            .collect(),
+    };
     for (t, w) in p.times.iter().zip(&mut p.weights) {
+        let shut = lips
+            .iter()
+            .filter(|g| g.shuts)
+            .map(|g| lisse(LEAVES, MEETS, (t - g.middle).abs()))
+            .fold(0.0f32, f32::max);
+        for &(i, amount) in &competing {
+            w[i] -= amount * shut;
+        }
         for (group, floor) in [(&lips, 0.35f32), (&tongue, 0.12)] {
             let (mut sum, mut shape) = (floor, vec![0.0f32; names.len()]);
             for g in group {
@@ -620,11 +655,6 @@ pub fn say(said: &[Said], names: &[String], spirit: &[(&str, f32)], seed: u64) -
             }
         }
         // (On a p, lips meet, whatever the face feels; and a mouth that rounds lets go of its smile.)
-        let shut = lips
-            .iter()
-            .filter(|g| g.shuts)
-            .map(|g| lisse(LEAVES, MEETS, (t - g.middle).abs()))
-            .fold(0.0f32, f32::max);
         for k in &parts {
             w[*k] *= 1.0 - shut;
         }

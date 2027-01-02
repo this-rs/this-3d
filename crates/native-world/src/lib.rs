@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod actors;
+#[cfg(test)]
+mod contact_impulse_experiment;
 mod convex;
 mod fast;
 mod fields;
@@ -19,6 +21,8 @@ mod surfaces;
 mod tiles;
 mod wrenches;
 use actors::Walker;
+/// The upright capsule owned by a host. Existing actor implementation, not a second solver.
+pub use actors::{Motion as ActorMotion, Walker as ActorWalker};
 use convex::{Form, V};
 use fields::Fields;
 use hold::{Hold, settle};
@@ -48,6 +52,95 @@ impl std::error::Error for Error {}
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error(msg.into())
+}
+
+// Host collision queries must already be fresh. Reject inconsistent public handles
+// and dimensions before entering the internal mover.
+fn admit_actor_walkers(
+    physics: &PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+) -> Result<(), Error> {
+    if index >= walkers.len() || walkers.len() > 128 {
+        return Err(invalid("Invalid actor index or count"));
+    }
+    let (mut bodies, mut colliders) = (BTreeSet::new(), BTreeSet::new());
+    for w in walkers {
+        let body = physics
+            .bodies
+            .get(w.body)
+            .ok_or_else(|| invalid("Stale actor body"))?;
+        let collider = physics
+            .colliders
+            .get(w.collider)
+            .ok_or_else(|| invalid("Stale actor collider"))?;
+        let TypedShape::Capsule(capsule) = collider.shape().as_typed_shape() else {
+            return Err(invalid("Actor must be an upright capsule"));
+        };
+        let local = collider
+            .position_wrt_parent()
+            .ok_or_else(|| invalid("Actor needs a body"))?;
+        let half = capsule.half_height();
+        let a = capsule.segment.a;
+        let b = capsule.segment.b;
+        if !bodies.insert(w.body.into_raw_parts())
+            || !colliders.insert(w.collider.into_raw_parts())
+            || collider.parent() != Some(w.body)
+            || collider.is_sensor()
+            || !collider.is_enabled()
+            || body.body_type() != RigidBodyType::KinematicPositionBased
+            || !body.is_enabled()
+            || body.position().rotation != Rotation::IDENTITY
+            || local.translation != Vector::ZERO
+            || local.rotation != Rotation::IDENTITY
+            || !body.translation().is_finite()
+            || !w.radius.is_finite()
+            || !w.height.is_finite()
+            || !half.is_finite()
+            || !capsule.radius.is_finite()
+            || half < 0.
+            || !(a == Vector::new(0., -half, 0.) && b == Vector::new(0., half, 0.)
+                || b == Vector::new(0., -half, 0.) && a == Vector::new(0., half, 0.))
+            || w.radius <= 0.
+            || (w.radius - f64::from(capsule.radius)).abs() > 1e-6
+            || (w.height - (0.02 + f64::from(half) + w.radius)).abs() > 1e-6
+        {
+            return Err(invalid("Inconsistent actor handles, shape or pose"));
+        }
+    }
+    Ok(())
+}
+
+/// Resolve one actor's displacement for one 1/60s tick using the native conformance
+/// controller. The host refreshes queries and subsequently steps physics. Other
+/// listed walkers are actors, not platforms. Do not add platform displacement twice.
+pub fn advance_actor(
+    physics: &mut PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+    asked: [f64; 3],
+) -> Result<ActorMotion, Error> {
+    admit_actor_walkers(physics, walkers, index)?;
+    let dt = f64::from(physics.integration_parameters.dt);
+    if !dt.is_finite()
+        || (dt - 1. / 60.).abs() > 1e-8
+        || !asked.iter().all(|v| v.is_finite())
+        || convex::hypot(&asked) > LINEAR_VELOCITY_LIMIT / 60. + 1e-6
+    {
+        return Err(invalid("Invalid actor displacement for one tick"));
+    }
+    Ok(actors::advance(physics, walkers, index, asked))
+}
+
+/// Query current committed support without moving the actor or stepping time.
+/// The host must have refreshed its collision queries.
+pub fn actor_is_supported(
+    physics: &PhysicsWorld,
+    walkers: &[ActorWalker],
+    index: usize,
+) -> Result<bool, Error> {
+    admit_actor_walkers(physics, walkers, index)?;
+    Ok(actors::is_supported(physics, walkers, index))
 }
 
 #[derive(Deserialize)]
@@ -309,6 +402,24 @@ enum Shape {
     Compound {
         parts: Vec<ColliderPart>,
     },
+    /// Experimental exact union of owner-local convex cells; legacy readers refuse this tag.
+    #[serde(rename = "convexCellsV1")]
+    ConvexCellsV1 {
+        parts: Vec<ColliderPart>,
+    },
+    /// One BVH compound per stable owner, with exact source child cells.
+    /// The logical-cell and broad-phase budgets are independently bounded.
+    /// This version is opt-in; V1's per-child proxy semantics are unchanged.
+    #[serde(rename = "convexHierarchyV1")]
+    ConvexHierarchyV1 {
+        parts: Vec<ColliderPart>,
+    },
+    /// One explicitly triangulated convex cell, admitted only inside a versioned exact-cell owner.
+    #[serde(rename = "convexCellV1")]
+    ConvexCellV1 {
+        points: Vec<V>,
+        triangles: Vec<[u32; 3]>,
+    },
     #[serde(rename = "convexHull")]
     ConvexHull {
         points: Vec<V>,
@@ -385,6 +496,87 @@ fn hull(points: &[V]) -> Option<Vec<V>> {
     .then_some(points)
 }
 
+/// A closed, oriented and convex triangle boundary in physics precision.
+/// Unlike hull construction, Rapier's convex_mesh preserves all source vertices.
+/// Faces are independently admitted here, never trusted simply because a caller
+/// calls them convex. The 1e-10 m plane tolerance matches opening::partition.
+fn exact_cell(points: &[V], triangles: &[[u32; 3]]) -> Option<ColliderBuilder> {
+    hull(points)?; // retain the established f32 conditioning gate
+    if triangles.len() != 2 * points.len() - 4 {
+        return None;
+    }
+    let p: Vec<V> = points
+        .iter()
+        .map(|p| p.map(|v| f64::from(v as f32)))
+        .collect();
+    let mut edges = BTreeMap::<(u32, u32), (u8, i8)>::new();
+    let mut used = BTreeSet::new();
+    let mut unique = BTreeSet::new();
+    let mut volume = 0.0;
+    for &tri in triangles {
+        let mut key = tri;
+        key.sort_unstable();
+        if key[0] == key[1] || key[1] == key[2] || !unique.insert(key) || key[2] as usize >= p.len()
+        {
+            return None;
+        }
+        let [a, b, c] = tri.map(|i| p[i as usize]);
+        let normal = convex::cross(convex::minus(b, a), convex::minus(c, a));
+        let length = convex::hypot(&normal);
+        if length <= 1e-20 {
+            return None;
+        }
+        if p.iter()
+            .any(|q| convex::dot(normal, convex::minus(*q, a)) > 1e-10 * length)
+        {
+            return None;
+        }
+        volume += convex::dot(
+            convex::minus(a, p[0]),
+            convex::cross(convex::minus(b, p[0]), convex::minus(c, p[0])),
+        ) / 6.;
+        for (u, v) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            used.insert(u);
+            let k = (u.min(v), u.max(v));
+            let (count, sign) = edges.entry(k).or_default();
+            *count += 1;
+            if *count > 2 {
+                return None;
+            }
+            *sign += if u < v { 1 } else { -1 };
+        }
+    }
+    if volume.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater)
+        || used.len() != p.len()
+        || edges.values().any(|e| *e != (2, 0))
+        || p.len() + triangles.len() != edges.len() + 2
+    {
+        return None;
+    }
+    let mut seen = BTreeSet::from([0u32]);
+    loop {
+        let before = seen.len();
+        for &(a, b) in edges.keys() {
+            if seen.contains(&a) || seen.contains(&b) {
+                seen.insert(a);
+                seen.insert(b);
+            }
+        }
+        if seen.len() == before {
+            break;
+        }
+    }
+    if seen.len() != p.len() {
+        return None;
+    }
+    let vertices: Vec<_> = p.into_iter().map(vec3).collect();
+    let built = ColliderBuilder::convex_mesh(vertices.clone(), triangles)?;
+    if built.shape.as_convex_polyhedron()?.points() != vertices.as_slice() {
+        return None;
+    }
+    Some(built)
+}
+
 /// Above this the web world builds a box that is not dynamic as a closed mesh
 /// with its internal edges repaired, not as a cuboid. Same rule as `LARGE_HALF_EXTENT`
 /// in `web/src/physics.js`.
@@ -428,7 +620,12 @@ impl Shape {
                 half_height,
             } => within([radius, half_height], 0.001, 100.),
             Self::ConvexHull { ref points } => *mode == Mode::Fixed && hull(points).is_some(),
-            Self::Compound { .. } | Self::Surface { .. } | Self::Mesh(_) => false,
+            Self::Compound { .. }
+            | Self::ConvexCellsV1 { .. }
+            | Self::ConvexHierarchyV1 { .. }
+            | Self::ConvexCellV1 { .. }
+            | Self::Surface { .. }
+            | Self::Mesh(_) => false,
         }
     }
 
@@ -452,7 +649,12 @@ impl Shape {
                 half_height: *half_height,
             },
             Self::ConvexHull { points } => Form::Hull(points.clone()),
-            Self::Compound { .. } | Self::Surface { .. } | Self::Mesh(_) => return None,
+            Self::Compound { .. }
+            | Self::ConvexCellsV1 { .. }
+            | Self::ConvexHierarchyV1 { .. }
+            | Self::ConvexCellV1 { .. }
+            | Self::Surface { .. }
+            | Self::Mesh(_) => return None,
         })
     }
 
@@ -479,9 +681,12 @@ impl Shape {
                     ColliderBuilder::convex_hull(&points)
                 })
                 .ok_or_else(|| invalid("Could not construct native convex hull")),
-            Self::Compound { .. } | Self::Surface { .. } | Self::Mesh(_) => {
-                Err(invalid("Nested native collider compound"))
-            }
+            Self::Compound { .. }
+            | Self::ConvexCellsV1 { .. }
+            | Self::ConvexHierarchyV1 { .. }
+            | Self::ConvexCellV1 { .. }
+            | Self::Surface { .. }
+            | Self::Mesh(_) => Err(invalid("Nested native collider compound")),
         }
     }
 }
@@ -708,7 +913,49 @@ impl Document {
             }
         }
         let mut bodies = BTreeMap::new();
-        let mut collider_count = sim.actors.len();
+        // Retain the old document budget, but charge the implicit ground too
+        // whenever an exact-cell owner is present. No host replacement can
+        // change its admitted proxy count. Every native child is charged.
+        let exact_cells = sim.bodies.iter().any(|b| {
+            matches!(
+                b.shape,
+                Shape::ConvexCellsV1 { .. } | Shape::ConvexHierarchyV1 { .. }
+            )
+        });
+        if exact_cells && 1 + sim.bodies.len() + sim.actors.len() > 256 {
+            return Err(invalid(
+                "Native exact-cell rigid body budget exceeded (256)",
+            ));
+        }
+        if exact_cells && sim.bodies.iter().any(|b| b.activation.is_some()) {
+            return Err(invalid(
+                "convexCellsV1 does not support reserved or streamed bodies",
+            ));
+        }
+        // A hierarchy changes only the number of broad-phase proxies. All
+        // actual child cells still count against an explicit logical budget.
+        // Old exact-cell V1 documents remain subject to the same 1024 proxies.
+        let hierarchy = sim
+            .bodies
+            .iter()
+            .any(|b| matches!(b.shape, Shape::ConvexHierarchyV1 { .. }));
+        if hierarchy {
+            let count = sim.bodies.iter().try_fold(0usize, |all, b| {
+                let n = match &b.shape {
+                    Shape::ConvexCellsV1 { parts } | Shape::ConvexHierarchyV1 { parts } => {
+                        parts.len()
+                    }
+                    _ => 0,
+                };
+                all.checked_add(n).filter(|c| *c <= 2048)
+            });
+            if count.is_none() {
+                return Err(invalid(
+                    "Native exact hierarchy logical-cell budget exceeded (2048)",
+                ));
+            }
+        }
+        let mut collider_count = sim.actors.len() + usize::from(exact_cells);
         let mut sensors = BTreeSet::new();
         for b in &sim.bodies {
             if let Some(flag) = b.sensor {
@@ -716,7 +963,11 @@ impl Document {
                     || b.mode != Mode::Fixed
                     || matches!(
                         b.shape,
-                        Shape::Compound { .. } | Shape::ConvexHull { .. } | Shape::Surface { .. }
+                        Shape::Compound { .. }
+                            | Shape::ConvexCellsV1 { .. }
+                            | Shape::ConvexHierarchyV1 { .. }
+                            | Shape::ConvexHull { .. }
+                            | Shape::Surface { .. }
                     )
                 {
                     return Err(invalid(
@@ -774,6 +1025,52 @@ impl Document {
                 )));
             }
             let shape_valid = match &b.shape {
+                Shape::ConvexCellsV1 { parts } => {
+                    if parts.is_empty() || parts.len() > 1024usize.saturating_sub(collider_count) {
+                        return Err(invalid("Native collision proxy budget exceeded (1024)"));
+                    }
+                    if b.mode == Mode::Dynamic || b.velocity.is_some() {
+                        return Err(invalid("convexCellsV1 requires a fixed or kinematic owner"));
+                    }
+                    for (i, part) in parts.iter().enumerate() {
+                        if !matches!(&part.shape, Shape::ConvexCellV1 { points, triangles } if exact_cell(points, triangles).is_some())
+                            || part.position != [0.; 3]
+                            || part.rotation.is_some()
+                        {
+                            return Err(invalid(format!(
+                                "Invalid owner-local convex cell {i}: {}",
+                                b.id
+                            )));
+                        }
+                    }
+                    collider_count += parts.len();
+                    true
+                }
+                Shape::ConvexHierarchyV1 { parts } => {
+                    if parts.is_empty() || parts.len() > 1024 {
+                        return Err(invalid(
+                            "Native hierarchy owner logical-cell budget (1–1024)",
+                        ));
+                    }
+                    if b.mode == Mode::Dynamic || b.velocity.is_some() {
+                        return Err(invalid(
+                            "convexHierarchyV1 requires a fixed or kinematic owner",
+                        ));
+                    }
+                    for (i, part) in parts.iter().enumerate() {
+                        if !matches!(&part.shape,Shape::ConvexCellV1{points,triangles} if exact_cell(points,triangles).is_some())
+                            || part.position != [0.; 3]
+                            || part.rotation.is_some()
+                        {
+                            return Err(invalid(format!(
+                                "Invalid owner-local hierarchy cell {i}: {}",
+                                b.id
+                            )));
+                        }
+                    }
+                    collider_count += 1;
+                    true
+                }
                 Shape::Compound { parts } => {
                     if !(1..=16).contains(&parts.len()) {
                         return Err(invalid("Expected 1–16 native compound parts"));
@@ -839,7 +1136,15 @@ impl Document {
         let sheets: BTreeSet<_> = sim
             .bodies
             .iter()
-            .filter(|b| matches!(b.shape, Shape::ConvexHull { .. } | Shape::Surface { .. }))
+            .filter(|b| {
+                matches!(
+                    b.shape,
+                    Shape::ConvexCellsV1 { .. }
+                        | Shape::ConvexHierarchyV1 { .. }
+                        | Shape::ConvexHull { .. }
+                        | Shape::Surface { .. }
+                )
+            })
             .map(|b| b.id.as_str())
             .collect();
         let reserved: BTreeSet<_> = sim
@@ -1476,13 +1781,37 @@ fn insert(
         }
     };
     let handle = match &b.shape {
-        Shape::Compound { parts } => {
+        Shape::ConvexHierarchyV1 { parts } => {
+            let cells = parts
+                .iter()
+                .map(|part| {
+                    if let Shape::ConvexCellV1 { points, triangles } = &part.shape {
+                        let shape = exact_cell(points, triangles)
+                            .ok_or_else(|| invalid("Could not construct exact hierarchy child"))?
+                            .shape;
+                        Ok((rapier3d::math::Pose::IDENTITY, shape))
+                    } else {
+                        Err(invalid("Invalid hierarchy child"))
+                    }
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            // Rapier's actual Compound BVH; no source point or triangle is replaced.
+            physics
+                .insert(body, material(ColliderBuilder::compound(cells)))
+                .0
+        }
+        Shape::Compound { parts } | Shape::ConvexCellsV1 { parts } => {
             let handle = physics.insert_body(body);
             for part in parts {
                 let local = part
                     .local_pose()
                     .ok_or_else(|| invalid("Missing validated compound part pose"))?;
-                let collider = material(part.shape.primitive_collider()?).position(local);
+                let builder = match &part.shape {
+                    Shape::ConvexCellV1 { points, triangles } => exact_cell(points, triangles)
+                        .ok_or_else(|| invalid("Could not construct exact native convex cell"))?,
+                    shape => shape.primitive_collider()?,
+                };
+                let collider = material(builder).position(local);
                 physics.insert_collider(collider, Some(handle));
             }
             handle
@@ -1599,3 +1928,6 @@ impl Random {
         f64::from(self.0) / 4_294_967_296.
     }
 }
+
+#[cfg(test)]
+mod convex_cells_tests;

@@ -1,0 +1,32 @@
+name: Native fitted state
+on:
+  pull_request:
+    paths:
+      - 'crates/people/**'
+      - 'crates/surface/**'
+      - 'Cargo.lock'
+      - 'scripts/check-fitted-state-parity.mjs'
+      - '.github/workflows/people-fitted-state.yml'
+permissions:
+  contents: read
+jobs:
+  fitted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Native private-to-run synthetic fixture (no asset upload)
+        run: |
+          mkdir -p "${RUNNER_TEMP}/fitted-witness"
+          cat > "${RUNNER_TEMP}/fitted-witness/sheet.json" <<'JSON'
+          {"seed":31,"sex":"woman","age":26,"wears":{"top":"sports top","bottom":"leggings"},"picture":512,"strands":0.1,"for":"portrait"}
+          JSON
+          cargo check --locked -p this-3d-people --no-default-features
+          cargo test --locked -p this-3d-people --lib shared_fit_tests::exact_share_and_forced_collision_refused -- --nocapture
+          cargo run --locked -p this-3d-people --example fitted_witness -- "${RUNNER_TEMP}/fitted-witness/sheet.json" "${RUNNER_TEMP}/fitted-witness/with.glb" "${RUNNER_TEMP}/fitted-witness/without.glb"
+          node scripts/check-fitted-state-parity.mjs "${RUNNER_TEMP}/fitted-witness/without.glb" "${RUNNER_TEMP}/fitted-witness/with.glb"
+          cargo run --locked -p this-3d-people --example fitted_pose -- "${RUNNER_TEMP}/fitted-witness/sheet.json"

@@ -3,7 +3,7 @@ import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {AnimationMixer} from 'three';
 import {cookStaticMeshGlb,cookStaticMeshGlbParts} from '../authoring/mesh-asset.js';
-import {ASSET_LIMITS,createAssetCatalog,inspectLocalGlb} from '../src/asset-catalog.js';
+import {ASSET_LIMITS,MEASURED_STATIC_PROFILE,POSITION_MORPH_PROFILE,assetCatalogProfile,createAssetCatalog,inspectLocalGlb} from '../src/asset-catalog.js';
 import {loadAssetGlb} from '../src/asset-three.js';
 
 // Entirely synthetic: triangle and a named two-key translation clip.
@@ -221,4 +221,57 @@ test('Three decodes approved synthetic bytes and plays the named clip without fe
     equal(mesh.position.x,.5);
     await rejects(loadAssetGlb(catalog,'bad-id'),/Unknown asset/);
   }finally{globalThis.fetch=orig}
+});
+
+// Synthetic fixture only: many separately labelled static geometry parts and
+// their materials. No external files or application-specific archive.
+function measuredSource(edit,n=142){
+  return fixture(doc=>{
+    delete doc.animations;
+    doc.extensionsUsed=['KHR_lights_punctual','KHR_materials_emissive_strength'];
+    doc.materials=Array.from({length:n},()=>({pbrMetallicRoughness:{baseColorFactor:[.6,.5,.4,1]}}));
+    doc.meshes=Array.from({length:n},(_,i)=>({primitives:[{attributes:{POSITION:0},indices:1,material:i}]}));
+    doc.nodes=Array.from({length:n},(_,i)=>({mesh:i,translation:[i,0,0]}));
+    doc.scenes[0].nodes=doc.nodes.map((_,i)=>i);
+    edit?.(doc);
+  });
+}
+test('explicit measured static profile preserves original bytes and all geometry',async()=>{
+  const bytes=measuredSource(),profile=MEASURED_STATIC_PROFILE;
+  throws(()=>inspectLocalGlb(bytes),/extensions are not supported/);
+  throws(()=>inspectLocalGlb(measuredSource(d=>delete d.extensionsUsed)),/materials budget/);
+  const c=await createAssetCatalog([record(bytes)],{},profile);
+  equal(assetCatalogProfile(c),profile);
+  equal(c.metadata('sample').triangles,142);
+  equal(c.metadata('sample').still,true);
+  deepEqual(Buffer.from(c.read('sample')),bytes);
+  const decoded=await loadAssetGlb(c,'sample');
+  let meshes=0;decoded.scene.traverse(n=>{if(n.isMesh)meshes++;});
+  equal(meshes,142);
+  throws(()=>inspectLocalGlb(bytes,{nodes:141},profile),/nodes budget/);
+  throws(()=>inspectLocalGlb(bytes,{vertices:425},profile),/geometry budget/);
+  equal(inspectLocalGlb(measuredSource(d=>d.materials.push(...Array(370).fill({}))),{},profile).triangles,142);
+  throws(()=>inspectLocalGlb(bytes,{},POSITION_MORPH_PROFILE),/extensions are not supported/);
+  throws(()=>inspectLocalGlb(measuredSource(d=>d.materials.push(...Array(371).fill({}))),{},profile),/materials budget/);
+});
+test('explicit measured static profile rejects all extension payloads and references',async()=>{
+  const profile=MEASURED_STATIC_PROFILE;
+  for(const [edit,error] of [
+    [d=>d.meshes[0].primitives[0].targets=[{POSITION:0}],/without morph targets/],
+    [d=>d.extensionsUsed.push('KHR_texture_basisu'),/extension declaration/],
+    [d=>d.extensionsUsed=['KHR_lights_punctual','KHR_lights_punctual'],/extension declaration/],
+    [d=>d.extensionsRequired=['KHR_lights_punctual'],/required extension/],
+    [d=>d.extensionsRequired='KHR_lights_punctual',/required extension/],
+    [d=>d.nodes[0].extensions={KHR_lights_punctual:{light:0}},/extension content/],
+    [d=>d.extensions={KHR_lights_punctual:{lights:[]}},/extension content/],
+    [d=>d.nodes[0].extensionsUsed=['KHR_lights_punctual'],/extension content/],
+    [d=>d.buffers[0].uri='external.bin',/references/],
+    [d=>d.nodes[0].extras={url:'external'},/references/],
+  ]){
+    const bytes=measuredSource(edit);
+    throws(()=>inspectLocalGlb(bytes,{},profile),error);
+    await rejects(createAssetCatalog([record(bytes)],{},profile),error);
+  }
+  throws(()=>inspectLocalGlb(fixture(),{},profile),/measured source must be static/);
+  throws(()=>inspectLocalGlb(skinnedTriangle(),{},profile),/measured source must be static/);
 });

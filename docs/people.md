@@ -24,7 +24,7 @@ refusal says what would do — a model that writes sheets can mend them.
 |---|---|
 | `seed` | a whole number: who is drawn |
 | `sex` | `"woman"`, `"man"`, or a number from −1 to 1 |
-| `age` | 18 to 95 years: folds, spots, grey, lobes that lengthen |
+| `age` | 18 to 95 years: folds, those of what this face does the most; spots, grey, lobes that lengthen |
 | `skin`, `blood`, `freckles` | its pigment (0 to 1), how red it is (0.5 to 1.6), 0 to 1 |
 | `hair` | `top`, `sides`, `beard` in metres; `curl`, `gone`, `grey`, `brown`, `red` from 0 to 1; `brows`; `body`, how much of it a man has below his neck (0 to 1); `combed`, where it is short: `"forward"`, `"back"`, `"left"`, `"right"` |
 | `eyes` | `"black"`, `"brown"`, `"hazel"`, `"green"`, `"blue"`, `"grey"` |
@@ -52,9 +52,58 @@ A text becomes sounds (`speech::sounds`), sounds take time (`speech::paced`), an
 `say` the times of that voice instead. Lips and tongue are led apart, as they are in a mouth: while the lips close on a *p*, the tongue already goes to its vowel. What must
 touch touches:
 
-- on *p*, *b*, *m*, the lips meet — within 1.2 mm, whatever the face feels (`lips_meet_on_a_p_even_in_a_smile`);
+- on *p*, *b*, *m*, the lips aim to meet. The smile fixture reaches 1.2 mm tolerance (`lips_meet_on_a_p_even_in_a_smile`). Other expressions can miss contact, as measured below.
 - on *t*, *d*, *n*, *l*, the tip of the tongue reaches the ridge behind the teeth, however open the jaw (`its_tip_touches_the_ridge_and_never_goes_through`);
 - on everything but the *th* of English, it stays behind the teeth (`whatever_it_says_a_tongue_stays_behind_the_teeth`).
+
+### Driving synthesis and playback from one sample cursor
+
+The `make` feature exposes `timed_speech`. A producer supplies a full partition of the clip into `SampledSound` intervals, each
+covering `[first, end)` in PCM frames. Include the rests. Keep the original phoneme labels separately because several phones
+share a mouth shape. An existing recording can go directly to `SampledPlay::new`.
+
+1. For a new clip, call `Articulation::new(rate, samples, &phones, &feelings, seed)`. It uses the same articulation engine
+   as `speech::say` on the shipped model. During a bilabial, the native closure envelope reduces competing mood commands
+   to the lips and jaw before speech controls are applied. The model's tongue already follows the jaw. `speech::say` and
+   `SampledPlay::new` keep their original response. Use `bind` to retain the synthesis curves.
+2. During synthesis, read `at_sample(s)` for each output frame. The eight dimensionless controls and two distances in metres
+   are interpolated from the native 30 Hz keys. The signed central gap and horizontal width use the inner lips on
+   `Model::shipped()` before skinning. Negative gaps expose overlap. A centre measurement alone cannot establish an airtight seal.
+3. Verify the resulting PCM and annotation bytes on the producer side. Pass their digests, frame count and rate in
+   `ClipClock` to `bind`. The bridge checks matching dimensions and rejects empty identifiers. Authentication of the pair
+   and accuracy of phonetic labels remain producer responsibilities.
+4. At the player's consumed PCM frame, read `sound_at_pcm_sample`, `weights_at_pcm_sample` for the full rig in
+   `Model::shipped().expressions` order, and `at_pcm_sample` for the eight scene groups, gaze and head. Check the rig names
+   before applying weights. Only the full rig carries independent tongue movement. Seeking uses the same absolute key pair.
+   The end cursor has a pose and no phone. The release beyond the clip needs verified silent padding.
+
+`cargo test --locked -p this-3d-people --test timed_speech -- --nocapture` compares the projection with directly displaced
+landmarks, checks sample boundaries and reports lip contact misses. These checks cover geometric consistency. The native
+key rate limits brief gestures, and neither acoustic intelligibility nor device latency is measured here.
+
+### Bilabial contact probe
+
+The original motion adds a held expression to the speech controls. Anger can press the lips through each other
+(−5.497 mm at the centre), while surprise can leave them open (+2.189 mm). At the midpoint of each `Shut`, the tests
+count one miss if any checked vertical separation reaches 1.2 mm in absolute value. They use the full rig at the
+sample cursor. Both conditions use identical input intervals, seeds and feelings. No vertex edits are applied.
+
+| Probe on the shipped model | Original | Bilabial priority |
+|---|---:|---:|
+| Centre, 48 kHz, seed 31, 11 feelings at full intensity, 40/75/120/190 ms, Rest/Open/Shut/Open | 20/44 | 0/44 |
+| Three inner lip pairs, held-out 22,051 Hz, seed 907, two mood mixtures, four sets of neighbours, 33/89/154 ms | 24/24 | 2/24 |
+| Worst absolute separation on the held-out cases | 4.023 mm | 1.565 mm |
+
+Both residuals occur on Round/Shut/Thin at 33 ms per sound. Joy with surprise gives 1.565 mm and anger with tenderness
+gives 1.556 mm. The held-out test limits regression at the observed error level. It does not certify closure.
+
+```sh
+cargo test --locked -p this-3d-people --lib speech
+cargo test --locked -p this-3d-people --test timed_speech -- --nocapture
+cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
+cargo check --locked -p this-3d-people --target wasm32-unknown-unknown
+cargo check --locked -p this-3d-people --no-default-features --target wasm32-unknown-unknown
+```
 
 ## How it is made
 
@@ -68,7 +117,10 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   an iris is a stare. A fold is carved over it, deep on some, hardly there on others;
 - **its two halves** are less than a millimetre apart, as those of people are. The twelve ways of the model that are only of one side against the other (`genes::LOPSIDED`) are
   drawn at less than half of what the scans vary by, and the others at three quarters: what is far from everyone at once in many ways is an odd face, and a sheet can ask for it;
-- **a skin** is painted from what lies under it: melanin, blood, the light that comes through, the fold that forty years of a smile leave, pores where a face has them;
+- **a skin** is painted from what lies under it: melanin, blood, the light that comes through, pores where a face has them, whose places are this person's own;
+- **its lines** are drawn by nobody. Each expression shortens the skin somewhere, which is read off the shapes the face moves by; a person makes some more than others, and more on one
+  side (`wear::Habits`); the years add them up, and a skin made of layers folds as any surface does ([surface](surface.md)). A forehead gets its lines, the corner of an eye its rays, a
+  neck its rings, and no two people the same;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
 - **hair** is as much as people have — a hundred and ten thousand on a brown head, a third more on a fair one, each a twelfth to a sixteenth of a millimetre wide. Short — under six
   centimetres and a half —, a strand each, that turns with the head it lies on, is combed on top, and is cut as a barber cuts it: longer little by little from the ears to the crown, so that
@@ -185,7 +237,7 @@ $someone dress her.glb work.glb her-at-work.glb
 ```
 
 What goes with clothes is more than cloth: the skin that shows out of them, that a sleeve hides and a collar presses, and the hair that lies on them. So a file of clothes (`wardrobe::clothes`)
-has the three, on the joints of the person, and `wardrobe::dress` puts them in place of those of `her.glb`, of which it keeps the head, the eyes and all that they play. Clothes fit the person of
+has the three, on the joints of the person, and `dressing::dress` puts them in place of those of `her.glb`, of which it keeps the head, the eyes and all that they play. Clothes fit the person of
 the same sheet: whoever is made with `"nothing"`, and clothes that are `"apart"`, hold their arms as far from their body as the widest of clothes need, for the shoulders to be the same. What was
 made otherwise is refused. For `"lead"` and `"scene"` only: a portrait is one flesh with its clothes.
 
@@ -313,7 +365,8 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - In a reader that does not know `extras.this`, hair is flat lines one pixel wide, without the down, and an eye is painted: brows and lashes look harder than they should.
 - Nobody under eighteen: the faces of the model are those of adults.
 - Text is read by rules, for lips: a name, an abbreviation or a word that breaks them is read wrong. Two languages.
-- The folds of an expression are those of its shape: the skin does not wrinkle more finely where it moves.
+- The lines of a skin are those of a face at rest: they do not deepen while it smiles. (`living_folds` still draws those of an expression at the same places for everyone.)
+- How thick a skin is from place to place, how much of each expression stays and how much later that shows under a dark skin are orders of size, set by eye beside photographs.
 - On two processor cores: about 40 MB and a minute and a half for a face seen from a hand away (`picture` 4096), 19 to 24 MB and half a minute for a conversation (2048).
 
 | Backend | Level |
@@ -323,3 +376,5 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 | Drawn by a scene of this-3d | tried by hand in Chromium with a software renderer; no browser test in CI |
 | Graphics processor | the three texts are validated by naga; drawn by `this-game` on Vulkan |
 | Making one in a browser or in Node | absent |
+
+See [retained native sewn cloth state](people-cloth-state.md) for the optional Portrait physical record; its runtime consumer is not yet qualified.
