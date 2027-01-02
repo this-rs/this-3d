@@ -150,7 +150,7 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   - *What the years do to it* (`hair::Crown`), root by root: temples turn first, the nape last. A man's hairline goes back and leaves down, not bare skin; a woman's keeps its line and thins
     from the parting; hairs are at their thickest at forty. The outer part of a brow goes, a few of a man's grow long.
 
-![A woman of 80 and a man of 84](people-ages.jpg)
+![A woman of 80, a man of 84, a woman of 74, a man of 68](people-ages.jpg)
 
 ![Ringlets, an afro, locks; hair that the sun bleached; tight coils at 48; an afro at 70](people-hair.jpg)
 
