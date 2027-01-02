@@ -1068,7 +1068,7 @@ fn write_impl(
                         let support_hex=crate::close_fit::digest_hex(&packed.support);
                         let garment_hex=crate::close_fit::digest_hex(&packed.garment);
                         let shared=f.put_shared_fit(&mut fitted_supports,support_sha,packed.support)?;
-                        Ok(json!({"status":"retained","schema":"THISFIT2-PACK1","sha256":raw_hex,"packedSha256":garment_hex,"supportSha256":support_hex,"supportBufferView":shared,"bufferView":f.put(packed.garment),"rawBytes":packed.raw_bytes,"renderVertices":fit.render_rank.len(),"semantics":"static-native-fit-only"}))
+                        Ok(json!({"status":"retained","schema":"THISFIT3-PACK1","sha256":raw_hex,"packedSha256":garment_hex,"supportSha256":support_hex,"supportBufferView":shared,"bufferView":f.put(packed.garment),"rawBytes":packed.raw_bytes,"renderVertices":fit.render_rank.len(),"semantics":"static-native-fit-only"}))
                     }) {
                         Ok(state)=>state,
                         Err(reason)=>json!({"status":"refused","reason":reason}),
@@ -1651,7 +1651,8 @@ mod lead_transition_tests {
             for field in ["points", "teintes"] {
                 same_data(&a, ba, &x[field], &b, bb, &y[field]);
             }
-            if x["noeuds"] != 20 {
+            // (Short ones have fewer points than any long one: those have no root to tell.)
+            if rank(&x["noeuds"]) < 20 {
                 assert!(x.get("rootAnchors").is_none() && y.get("rootAnchors").is_none());
                 continue;
             }

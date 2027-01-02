@@ -143,6 +143,8 @@ pub struct Someone {
     /// Lashes and brows, where they are blades: their triangles; and how high its eyes are.
     blades: Vec<[Vec3; 3]>,
     eyes: f32,
+    /// Two of its triangles (square millimetres), if it is made for a scene: it is looked at from some metres, and what is smaller than they are as it moves is what being light costs.
+    light: f32,
     /// Where its lips meet.
     lips: Vec3,
     names: Vec<String>,
@@ -325,6 +327,7 @@ impl Someone {
             hair: Vec::new(),
             blades: Vec::new(),
             eyes: 0.0,
+            light: 0.0,
             lips: Vec3::MAX,
             names,
             faces: t.text["meshes"][0]["extras"]["targetNames"]
@@ -538,6 +541,25 @@ impl Someone {
                         .collect(),
                 });
             }
+        }
+        // (Only one that has no flesh of its own is made for a scene.)
+        if me.live.is_none() {
+            me.light = me
+                .parts
+                .iter()
+                .filter(|p| (p.body || p.layer > Layer::Skin) && !p.triangles.is_empty())
+                .map(|p| {
+                    let all: f32 = p
+                        .triangles
+                        .iter()
+                        .map(|t| {
+                            let [a, b, c] = t.map(|i| p.places[i as usize]);
+                            (b - a).cross(c - a).length() * 0.5e6
+                        })
+                        .sum();
+                    2.0 * all / p.triangles.len() as f32
+                })
+                .fold(0.0, f32::max);
         }
         Ok(me)
     }
@@ -1350,7 +1372,7 @@ impl Someone {
                 }
                 // (In a stride, what is as small as a nail is behind what moves.)
                 // (And one sees into a shoe, past an ankle.)
-                let least = match (
+                let least: f32 = match (
                     what.1.min(what.2) == Layer::Shoe || what.2 == Layer::Shoe,
                     pose,
                 ) {
@@ -1364,6 +1386,11 @@ impl Someone {
                     // (And a loose cloth that is only carried by bones does not give way to an elbow as it would: a fingertip of it is not looked at.)
                     (false, _) if what.0 == Kind::Through && what.2 == Layer::Top => 130.0,
                     (false, _) => 45.0,
+                };
+                let least = if pose > 0 {
+                    least.max(self.light)
+                } else {
+                    least
                 };
                 if much < least {
                     continue;

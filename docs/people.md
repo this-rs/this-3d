@@ -266,7 +266,7 @@ What must not change is written down: `data/people.json` has some people, and tw
 crates/people/data/people.json` makes them again and says what is more than 2.5 mm off (4 % for what is counted); `inspect write` writes the new measures, once somebody has looked.
 
 It has its limits. What is smaller than a fingernail is let by (12 mm² standing, 30 in a stride or on a face that moves, 250 for a shoe that walks, 220 for a lining, which has the colour of its cloth; with
-its arms up, 45, 200 at the edge of what is worn close, 800 for the lining of a loose sleeve); so is the dark line between two lips that touch.
+its arms up, 45, 200 at the edge of what is worn close, 800 for the lining of a loose sleeve); so is the dark line between two lips that touch. Of someone made for a scene, who is looked at from some metres, what is smaller than two of its own triangles is let by as it moves.
 It does not tell what is ugly, only what cannot be. A jaw that drops as far as it can goes through a high collar, and is let by. It looks at the poses that it is given: it says nothing of the others.
 
 ## In a scene of this-3d
@@ -280,7 +280,7 @@ shows: the same face, body and clothes, made light.
 
 | | close file | for a scene |
 |---|---|---|
-| Triangles | about 280,000 at its lightest | 60,000 to 80,000 |
+| Triangles | about 280,000 at its lightest | 80,000 to 110,000 |
 | Weight | 21 MB at its lightest | 6 to 8 MB |
 | Expressions | sixty, in whole steps (an extension) | eight, in reals; core glTF only |
 | Hair | points that an engine grows into strands | ribbons of triangles, on the head |
@@ -360,7 +360,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
   bent and hard is taken for 7 % less when it hangs, by estimate.
 - Bodies are shown in underwear at the least.
-- A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 6 MB and takes about 45 seconds. Nothing yet makes one light
+- A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 8 MB and takes about two and a half. Nothing yet makes one light
   enough for a crowd.
 - In a reader that does not know `extras.this`, hair is flat lines one pixel wide, without the down, and an eye is painted: brows and lashes look harder than they should.
 - Nobody under eighteen: the faces of the model are those of adults.

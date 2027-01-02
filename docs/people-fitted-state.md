@@ -7,9 +7,17 @@ point projections. The same native calculations are replayed and used for
 a static refit on an independently posed support. Neither a constitutive
 tension law nor persistent dynamic fold state is represented here.
 
+What was fitted is then worn with the rest: under a belt it goes in by up to a
+centimetre, over a limb that works it is let out by less, and what goes into
+trousers is not drawn. `close_fit::Settled` keeps that for each render rank (place,
+normal, what it follows) and for each triangle; the writer refuses a garment that
+is worn more than 18 mm (`SETTLES`) from where it was fitted. What is worn presses
+nothing of a body any more: `pressure` is nought everywhere. (`THISFIT2` bound the
+fit itself to the mesh, and had none of this. It is refused.)
+
 A Portrait with a fitted garment emits an optional `extras.this.fittedCloth`
-receipt, separate from `THISCLT1`. Its status is retained or refused. The
-raw canonical `THISFIT2` bytes are transported as `THISFIT2-PACK1`: one
+receipt, separate from `THISCLT2`. Its status is retained or refused. The
+raw canonical `THISFIT3` bytes are transported as `THISFIT3-PACK1`: one
 `THISFS01` compressed support block per exactly equal support within the GLB,
 and a separate `THISFG01` garment block. Both have a magic and original
 length; the garment also names the raw support digest and insertion byte offset.

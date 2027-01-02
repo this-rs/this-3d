@@ -1627,6 +1627,14 @@ pub fn dress(
     for (d, l) in down.iter_mut().zip(links_of) {
         d.link = l;
     }
+    // (What was fitted keeps how it is worn in the end.)
+    for w in &mut worn {
+        if let Some(fit) = &mut w.fitted_cloth
+            && fit.settle(&w.mesh, &w.follows).is_err()
+        {
+            w.fitted_cloth = None;
+        }
+    }
     let ground = if barefoot {
         s.places.iter().map(|p| p.y).fold(f32::MAX, f32::min)
     } else {

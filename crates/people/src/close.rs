@@ -689,6 +689,7 @@ pub fn put(
         pressure: vec![0.0; mean.len()],
         coverage: far.clone(),
         hides: hides.clone(),
+        settled: Default::default(),
     };
     Put {
         mesh,

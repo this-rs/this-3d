@@ -16,6 +16,6 @@ let garment=[];for(let m of b.j.meshes)for(let p of m.primitives){let st=p.extra
 console.log(JSON.stringify({baselineBytes:a.b.length,candidateBytes:b.b.length,baselineViews:av.length,candidateViews:bv.length,lostBaselineViews:lost,additionalViews:extras,groups,garment},null,2));
 if(lost.length!==0 || extras!==3 || Object.values(groups).some(g=>g.mismatch.length) ||
    garment.length!==2 || new Set(garment.map(g=>g.supportBufferView)).size!==1 ||
-   garment.some(g=>g.status!=='retained'||g.schema!=='THISFIT2-PACK1'||g.digest!==g.packedSha256)){
+   garment.some(g=>g.status!=='retained'||g.schema!=='THISFIT3-PACK1'||g.digest!==g.packedSha256)){
     throw Error('fitted state changed original resources or failed shared transport');
 }

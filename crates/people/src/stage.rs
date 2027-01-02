@@ -121,8 +121,8 @@ const SCENE: Aims = Aims {
     face: 16_000,
     scalp: 7_000,
     mouth: 5_000,
-    skin: 6_000,
-    cloth: 8_000,
+    skin: 14_000,
+    cloth: 10_000,
     shoes: 3_000,
 };
 const LEAD: Aims = Aims {

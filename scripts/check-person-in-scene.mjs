@@ -15,7 +15,7 @@ const record = {id: 'someone', sha256, license: 'MIT AND Apache-2.0', provenance
 const assetCatalog = await createAssetCatalog([record], {}, POSITION_MORPH_PROFILE);
 const person = assetCatalog.metadata('someone');
 for (const clip of ['rest', 'joy', 'anger', 'sorrow']) assert.ok(person.clips.includes(clip), 'no clip ' + clip);
-assert.equal(person.joints, 53, 'the joints of a body');
+assert.equal(person.joints, 87, 'the joints of a body, and those inside its limbs that share out a twist');
 assert.ok(person.bounds.max[1] > 1.4 && person.bounds.min[1] > -0.01, 'it stands on the ground');
 const measured = Object.fromEntries(['bytes', 'vertices', 'triangles', 'decodedBytes', 'texturePixels'].map(field => [field, person[field]]));
 console.log('Measured asset allocation:', JSON.stringify(measured));
