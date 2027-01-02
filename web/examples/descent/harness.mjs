@@ -4,7 +4,7 @@ import {engines} from '../../scripts/support/engines.mjs';
 import assert from 'node:assert/strict';
 import {inlineScans} from './offline.mjs';
 
-export async function inBrowser(run,{lat=0,lon=0,orbitalStart=false,solarHour,solarDay}={}) {
+export async function inBrowser(run,{lat=0,lon=0,orbitalStart=false,solarHour,solarDay,residentReflection=false}={}) {
   assert.ok(Number.isFinite(lat)&&Number.isFinite(lon));
   const bundle=buildSync({stdin:{contents:`
     import {createDescent} from './flight.js';
@@ -13,7 +13,7 @@ export async function inBrowser(run,{lat=0,lon=0,orbitalStart=false,solarHour,so
     import {createCrossing,createWaterExit} from './crossing.js';
     import {snowWalk} from './snow-walk.js';
     const canvas=document.querySelector('canvas');
-    window.ready=createDescent(canvas,worldFrame(${lat},${lon}),{orbitalStart:${!!orbitalStart},solarHour:${JSON.stringify(solarHour)},solarDay:${JSON.stringify(solarDay)}}).then(view=>{
+    window.ready=createDescent(canvas,worldFrame(${lat},${lon}),{orbitalStart:${!!orbitalStart},solarHour:${JSON.stringify(solarHour)},solarDay:${JSON.stringify(solarDay)},residentReflection:${!!residentReflection}}).then(view=>{
       const walk=createWalker(view.walkHeight,view.obstacles,{swim:true});
       const beach=createWalker(view.walkHeight,view.obstacles,{swim:true,inertia:true});
       window.fixture={canvas,view,worldFrame,walk,beach,snowWalk,crossing:createCrossing(view),exit:createWaterExit(view),gl:canvas.getContext('webgl2')};

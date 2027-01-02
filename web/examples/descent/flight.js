@@ -31,7 +31,8 @@ import {grid,radius,route,flightClearance,fov,fieldOfView,eyeHeight,selectTerrai
 import {pixelShare} from './pixel.js';
 import {createRebuild} from './rebuild.js';
 import {flightPreparation} from './flight-preparation.js';
-import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
+import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment,cloudGLSL} from './shaders.js';
+import {createReflectedClouds,prepareSkyPlanner} from './reflected-clouds.js';
 import {reliefMap} from './relief.js';
 import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
@@ -422,7 +423,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,crowdSize=0,onPerformance,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,crowdSize=0,onPerformance,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80,residentReflection=false}={}) {
   const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -492,7 +493,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
       initial:skin?.expression});
     controls.host.hidden=true;
   }
-  const shared={lead,people,crowdSize,controls,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  const shared={skyPlanner:residentReflection?await prepareSkyPlanner():null,lead,people,crowdSize,controls,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,trees.wood);
@@ -720,6 +721,18 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const projectedSky=new THREE.ShaderMaterial({
     uniforms,defines:{PROJECTED_SKY:1},vertexShader:skyVertex,fragmentShader:skyFragment,depthWrite:false,depthTest:true,
   });
+  // Opt-in. The reflected sky then reads cloud radiance kept by direction
+  // instead of integrating the shell again for each texel of each frame.
+  const heldClouds=shared.skyPlanner&&hdr?createReflectedClouds({module:shared.skyPlanner,uniforms,cloudGLSL,changed:()=>invalidate()}):null;
+  const heldSky=heldClouds&&new THREE.ShaderMaterial({
+    uniforms,defines:{RESIDENT_CLOUDS:1},vertexShader:skyVertex,fragmentShader:skyFragment,depthWrite:false,depthTest:true,
+  });
+  // Call with the reflected eye in place. Returns what restores the sky.
+  function holdReflectedClouds(seconds){
+    const direct=sky.material;
+    if(heldClouds?.enabled&&direct===localSky&&heldClouds.update(renderer,camera,mirror.height,seconds))sky.material=heldSky;
+    return ()=>{sky.material=direct;};
+  }
   sky.frustumCulled=false;
   sky.renderOrder=10;
   const clouds=new THREE.Mesh(sky.geometry,new THREE.ShaderMaterial({
@@ -817,6 +830,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   observe(clouds.material,'nuages');
   observe(projectedSky,'ciel en altitude');
   observe(localSky,'ciel local');
+  if(heldClouds){
+    observe(heldSky,'ciel réfléchi résident');
+    observe(heldClouds.mesh.material,'nuages résidents');
+    canvas.addEventListener('webglcontextrestored',heldClouds.invalidate);
+  }
   function gpuState(){
     return {...trace,preparing:preparation?.active??trace.preparing,programs:renderer.info.programs.length,
       textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries};
@@ -997,6 +1015,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     before=950;
     for(const material of planet.reflection)shader('reflet',null,material,mirror);
     shader('ciel réfléchi',sky,localSky,mirror);
+    if(heldClouds){
+      shader('ciel réfléchi résident',sky,heldSky,mirror);
+      shader('nuages résidents',heldClouds.mesh,null,heldClouds.atlas);
+    }
     before=nearVegetation;
     shader('sol',null,planet.foot);
     textures({écorce:library.bark,feuillage:library.foliar,rameaux:library.twigs,granit:scans.slab,fractures:scans.fracture,
@@ -1554,10 +1576,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
           const clear=renderer.autoClear;
           camera.position.y=-y;
           orientEye(true);
+          const restoreSky=holdReflectedClouds(weatherTime);
           renderer.setRenderTarget(mirror);
           renderer.autoClear=false;
           try{renderer.render(sky,camera);}
           finally{
+            restoreSky();
             renderer.autoClear=clear;
             camera.position.y=y;
             orientEye(false);
@@ -1595,9 +1619,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         trace.mirror=true;
         planet.select(reflectionLod,true,cull,false,mirror);
         bank.value=null;
+        const restoreSky=holdReflectedClouds(weatherTime);
         renderer.setRenderTarget(mirror);
         renderer.render(scene,camera);
         renderer.setRenderTarget(null);
+        restoreSky();
         bank.value=mirror.texture;
         splash.mesh.visible=spray;
         froth.mesh.visible=foam;
@@ -1748,6 +1774,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     sky.geometry.dispose();
     localSky.dispose();
     projectedSky.dispose();
+    if(heldClouds){
+      canvas.removeEventListener('webglcontextrestored',heldClouds.invalidate);
+      heldSky.dispose();
+      heldClouds.dispose();
+    }
     planet.dispose();
     canopies.dispose();
     transmission.dispose();
@@ -1767,7 +1798,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     await Promise.all(packs.map(d=>d.request()));
     return packs.length;
   }
-  return {canvas,context,gpuState,waiting,draw,loadPedestrianDetails,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,loadPedestrianDetails,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,reflectedClouds:heldClouds,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     stopCuts?.();

@@ -2212,7 +2212,7 @@ async function initialise(){
   try{if(!measurement&&!diagnostic&&!stepSite(location.hash))trackStorage=localStorage;}catch{/* The session journal still works. */}
   const skin={age:option('age',26,86,undefined),veins:option('veines',0,2,1),
     vesselMap:skyParams.get('reseau')==='1',expression:skyParams.get('expression')};
-  const initial=await createDescent(canvas,origin,{walkerMass,skin,crowdSize,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  const initial=await createDescent(canvas,origin,{walkerMass,skin,crowdSize,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,residentReflection:skyParams.get('reflets')==='residents',onRecovery:recoveryStatus,
     onPerformance:(resume=true)=>{
       if(!view)return;
       if(resume)breeze.ariaPressed='true';

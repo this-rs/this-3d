@@ -83,6 +83,10 @@ import {buildExplorer} from './web/examples/descent/build-player.mjs';
 await buildExplorer({build, outdir: 'dist/nadir', planet: '/tmp/planet.wasm'});
 ```
 
+To offer the resident reflected clouds, also compile their planner with
+`bash wasm/build.sh --sky /tmp/sky.wasm` and pass `sky: '/tmp/sky.wasm'`.
+They stay off until the page is opened with `?reflets=residents`.
+
 Serve the directory intact and pass `url: './nadir/index.html'` to
 `createExplorer`. This build loads the worker and the four local surface
 maps from sibling files. Both scripts carry the same validated Rust kernel.

@@ -23,7 +23,7 @@ if [[ "${1:-}" == --terrain ]]; then
 fi
 module=motion
 asset=this_3d
-if [[ "${1:-}" == --field || "${1:-}" == --fluid3d || "${1:-}" == --planet ]]; then
+if [[ "${1:-}" == --field || "${1:-}" == --fluid3d || "${1:-}" == --planet || "${1:-}" == --sky ]]; then
   module="${1#--}"
   asset="$module"
   shift

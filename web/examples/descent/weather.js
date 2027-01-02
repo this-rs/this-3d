@@ -100,6 +100,11 @@ export function weatherField() {
 }
 
 const tuftPeriod=183;
+// Largest speed at which atmosphere() can carry an eddy, in m/s: both
+// rotation rates, then the moisture and shear offsets below with the
+// largest factors applied to them in the march (1+.8/2+.18 and 1.44).
+export const cloudSpeed=Math.hypot(14+1950/970,3550/810+620/241)
+  +1.58*Math.hypot(920/592,1410/683,535/385)+1.44*Math.hypot(680/370,205/249,414/558);
 // Backtrace a moving pressure system across the date line and poles.
 // Compute this once per simulation tick, in double precision. The camera,
 // the water mirror and the underwater view share the same air mass.

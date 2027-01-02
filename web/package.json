@@ -446,7 +446,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --fluid3d && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && bash ../wasm/build.sh --planet && node --test test/*.test.mjs",
+    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --fluid3d && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && bash ../wasm/build.sh --planet && bash ../wasm/build.sh --sky && node --test test/*.test.mjs",
     "fire:offline": "node examples/fire-studio/offline.mjs",
     "test:fire": "node scripts/fire-studio-browser.mjs",
     "ocean:offline": "node examples/ocean-studio/offline.mjs",
