@@ -19,6 +19,9 @@ This file starts on 24 December 2026. What came before is told by the
 - **[Static ground replay](docs/nadir-native-ground-material-witness.md)** compares the
   original Nadir district and terrain to native CLUS and PICS. The independent GI ledger,
   optical boundary records and metric chart planner are available in `this-3d-clusters`.
+- [Observe a committed porous transfer](crates/monitor/README.md) with
+  `porous::Patch::advance_observed`. The optional `this-3d-monitor` crate exports
+  native readings and selects 3D records from a This monitor view.
 
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
