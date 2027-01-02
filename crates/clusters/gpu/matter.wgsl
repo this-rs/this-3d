@@ -12,4 +12,8 @@ struct Matter {
   leaf: u32,
   sides: u32,
   mean: u32,
+  // Optional mineral detail in addition to the picture. Zero grain disables it.
+  grain: f32,
+  relief: f32,
+  world: f32,
 }

@@ -126,7 +126,7 @@ const SCENE: Aims = Aims {
 const LEAD: Aims = Aims {
     face: 44_000,
     scalp: 12_000,
-    mouth: 8_000,
+    mouth: 10_400,
     skin: 34_000,
     cloth: 22_000,
     shoes: 6_000,
@@ -226,6 +226,7 @@ fn only(m: &Mesh, indices: &[u32]) -> (Mesh, Vec<usize>) {
             uv: pick(&m.uv, &old),
             colours: pick(&m.colours, &old),
             kinds: pick(&m.kinds, &old),
+            dental: pick(&m.dental, &old),
             follows: pick(&m.follows, &old),
             indices,
             shapes,
@@ -240,7 +241,32 @@ fn less(m: &mut Mesh, names: &[String], aim: usize) -> Vec<usize> {
     } else {
         grouped(m, names)
     };
-    let indices = fewer(&m.places, &m.indices, &moves, aim);
+    let indices = if !m.dental.is_empty() && aim == LEAD.mouth {
+        // A broad flat incisor is cheap for a geometric error metric to
+        // collapse, but a moving highlight reveals even tiny facets.
+        // Reserve part of the lead's budget for the 12 anterior teeth.
+        let mut front = Vec::new();
+        let mut rest = Vec::new();
+        for tri in m.indices.as_chunks::<3>().0 {
+            let id = m.dental[tri[0] as usize][0] as u8;
+            let group = if (1..=3).contains(&(id % 10)) {
+                &mut front
+            } else {
+                &mut rest
+            };
+            group.extend_from_slice(tri);
+        }
+        let mut kept = fewer(&m.places, &front, &moves, aim / 3);
+        kept.extend(fewer(
+            &m.places,
+            &rest,
+            &moves,
+            aim.saturating_sub(kept.len() / 3),
+        ));
+        kept
+    } else {
+        fewer(&m.places, &m.indices, &moves, aim)
+    };
     let (kept, old) = only(m, &indices);
     *m = kept;
     old
@@ -344,13 +370,22 @@ fn scene_material_budget(p: &mut Person) {
 
 /// What hides light and how rough a skin is, for a reader that lets no light through it: as smooth as the close file says it, it would shine like plastic.
 fn matter(sheet: &RgbImage) -> RgbImage {
+    // Skin's metallic factor is zero. Keep the averaged vascular field
+    // in the blue channel on the face, scalp and body in both LODs.
     let mut m = halved(sheet);
     for p in m.pixels_mut() {
         p.0[1] = (255.0 * (0.36 + 0.5 * f32::from(p.0[1]) / 255.0)) as u8;
-        // (Nor is it a metal: the factor says so, and the picture too.)
-        p.0[2] = 0;
     }
     m
+}
+
+#[test]
+fn staged_skin_keeps_vessels_separate_from_gloss_and_occlusion() {
+    let sheet = RgbImage::from_fn(2, 2, |x, y| Rgb([92, 48, (x * 100 + y * 60) as u8]));
+    let reduced = matter(&sheet);
+    let [occlusion, roughness, vascular] = reduced.get_pixel(0, 0).0;
+    assert_eq!((occlusion, vascular), (92, 80));
+    assert!(roughness > 48);
 }
 
 /// Where a skin sees little of the outside — a nostril, the corner of an eye, behind an ear — it is darker, even under a lamp whose shadow is too coarse to tell.
@@ -783,6 +818,8 @@ fn lighter_impl(
     if let Some(b) = &mut p.body {
         let old = less(&mut b.skin.0, &names, aims.skin);
         b.skin.1 = old.iter().map(|i| b.skin.1[*i]).collect();
+        // Keep the link of the retained source vertex, including UV twins.
+        b.links = old.iter().map(|i| b.links[*i]).collect();
         for w in &mut b.worn {
             let old = less(
                 &mut w.mesh,

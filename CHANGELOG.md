@@ -12,6 +12,12 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- [Planet geology](docs/planet-geology.md) exposes seeded planetary relief, erosion
+  windows, and the conservative single-storm solver used for Nadir's daylight maps.
+- [Explorer](docs/explorer.md) accepts paused flight destinations. Keep the
+  secondary mouse button held to move the landing column while zooming.
+  Off-axis sky rays and directional light follow the preview camera.
+
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.

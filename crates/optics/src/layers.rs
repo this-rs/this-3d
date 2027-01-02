@@ -29,9 +29,8 @@ pub(crate) enum Mark {
 pub(crate) struct Sea {
     pub size: [f64; 2],
     pub segments: u32,
-    /// For each train of waves: how many radians a metre is along x and z, how high it is, and where it starts.
-    pub waves: Vec<[f64; 4]>,
-    pub speed: f64,
+    /// Wave vector in XZ, amplitude, initial phase and angular frequency.
+    pub waves: Vec<[f64; 5]>,
     pub color: V,
     pub deep: V,
     pub sky: V,
@@ -182,33 +181,38 @@ impl Mark {
 
 impl Sea {
     /// Where a train of waves is at a moment, within a turn.
-    pub fn turned(&self, wave: &[f64; 4], time: f64) -> f64 {
-        (wave[3] + time * self.speed * (9.81 * wave[0].hypot(wave[1])).sqrt()) % TAU
+    pub fn turned(wave: &[f64; 5], time: f64) -> f64 {
+        (wave[3] + time * wave[4]) % TAU
     }
-    fn turn(&self, wave: &[f64; 4], x: f64, z: f64, time: f64) -> f64 {
-        wave[0] * x + wave[1] * z + self.turned(wave, time)
+    fn turn(wave: &[f64; 5], x: f64, z: f64, time: f64) -> f64 {
+        wave[0] * x + wave[1] * z + Self::turned(wave, time)
     }
     fn high(&self, x: f64, z: f64, time: f64) -> f64 {
         self.waves
             .iter()
-            .map(|w| w[2] * self.turn(w, x, z, time).sin())
+            .map(|w| w[2] * Self::turn(w, x, z, time).sin())
             .sum()
     }
     /// Up from the water, in its own frame.
     fn up(&self, x: f64, z: f64, time: f64) -> V {
-        let slope = |k: usize| -> f64 {
-            self.waves
-                .iter()
-                .map(|w| w[2] * w[k] * self.turn(w, x, z, time).cos())
-                .sum()
-        };
-        V::new(-slope(0), 1., -slope(1))
+        let mut up = V::Y;
+        for w in &self.waves {
+            let slope = w[2] * Self::turn(w, x, z, time).cos();
+            up.x -= w[0] * slope;
+            up.z -= w[1] * slope;
+        }
+        up
     }
     // Same diagonal as meets() and Three's PlaneGeometry. The shading
     // normal is a blend of unit vertex normals, not a triangle normal.
     pub fn sample(&self, x: f64, z: f64, time: f64) -> Option<crate::WaterSample> {
         let [width, length] = self.size;
-        if !x.is_finite() || !z.is_finite() || x.abs() > width / 2. || z.abs() > length / 2. {
+        if !time.is_finite()
+            || !x.is_finite()
+            || !z.is_finite()
+            || x.abs() > width / 2.
+            || z.abs() > length / 2.
+        {
             return None;
         }
         let n = f64::from(self.segments);
@@ -221,13 +225,20 @@ impl Sea {
         let mut vertical_velocity = 0.;
         let mut normal = V::ZERO;
         let mut corner = |ix: f64, iz: f64, weight: f64| {
-            let (px, pz) = (ix * dx - width / 2., iz * dz - length / 2.);
-            height += weight * self.high(px, pz, time);
-            normal += weight * self.up(px, pz, time).normalize();
-            for w in &self.waves {
-                let rate = self.speed * (9.81 * w[0].hypot(w[1])).sqrt();
-                vertical_velocity += weight * rate * w[2] * self.turn(w, px, pz, time).cos();
+            if weight == 0. {
+                return;
             }
+            let (px, pz) = (ix * dx - width / 2., iz * dz - length / 2.);
+            let mut up = V::Y;
+            for w in &self.waves {
+                let (s, c) = Self::turn(w, px, pz, time).sin_cos();
+                let slope = w[2] * c;
+                height += weight * w[2] * s;
+                vertical_velocity += weight * w[4] * slope;
+                up.x -= w[0] * slope;
+                up.z -= w[1] * slope;
+            }
+            normal += weight * up.normalize();
         };
         if a + b <= 1. {
             corner(i, j, 1. - a - b);
@@ -236,6 +247,9 @@ impl Sea {
         }
         corner(i + 1., j, a.min(1. - b));
         corner(i, j + 1., b.min(1. - a));
+        if !height.is_finite() {
+            return None;
+        }
         Some(crate::WaterSample {
             height,
             vertical_velocity,

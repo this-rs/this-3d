@@ -1,0 +1,869 @@
+// Adapted from crates/people/gpu/surface.wgsl, living_folds. The atlas
+// is in parts of 1024, distances normal to the skin are millimetres.
+const facialControls=/* glsl */`
+uniform vec4 facialLift,facialPull,facialSmile;
+uniform ivec4 facialTargets;
+uniform vec2 facialLidPress;
+uniform float facialScale;
+float spot2(vec2 d,vec2 size){d/=size;return exp(-dot(d,d));}
+`;
+
+// Shared by the skin and its attached brows. Re-weight the actor's
+// original displacement vectors so a raised eyebrow carries its hairs.
+const browFunction=/* glsl */`
+vec3 browOffset(vec3 p){
+  vec3 d=vec3(0.);
+  #ifdef USE_MORPHTARGETS
+    float x=p.x/max(.75,facialScale);
+    float side=smoothstep(-.012,.012,x);
+    float outer=smoothstep(.018,.041,abs(x));
+    vec2 up=mix(facialLift.xy,facialLift.zw,outer);
+    float frontalis=mix(up.x,up.y,side);
+    float corrugator=mix(facialPull.x,facialPull.y,side);
+    if(facialLidPress.x!=0.&&facialTargets.w>=0)
+      d-=facialLidPress.x*getMorph(gl_VertexID,facialTargets.w,0).xyz;
+    if(frontalis!=0.&&facialTargets.x>=0)
+      d+=frontalis*getMorph(gl_VertexID,facialTargets.x,0).xyz;
+    if(corrugator!=0.&&facialTargets.y>=0)
+      d+=corrugator*getMorph(gl_VertexID,facialTargets.y,0).xyz;
+  #endif
+  return d;
+}
+// The nasolabial and malar pads travel up and out with the corner
+// of the mouth. The infraorbital rim is their superior attachment.
+vec3 cheekMotion(vec2 q,float side,float cheek){
+  vec3 d=vec3(0.);
+  #ifdef USE_MORPHTARGETS
+    if(facialTargets.z>=0&&(facialSmile.x!=0.||facialSmile.y!=0.)){
+      vec3 smile=getMorph(gl_VertexID,facialTargets.z,0).xyz;
+      // Risorius draws horizontally. A stretch must not carry the
+      // vertical smile of the zygomaticus into fear or effort.
+      d+=smile*(side*facialSmile.x-facialSmile.y*vec3(.08,.94,.67));
+    }
+  #endif
+  float pad=spot2(q-vec2(335.,403.),vec2(74.,66.));
+  float canthus=spot2(q-vec2(318.,343.),vec2(62.,26.));
+  float corner=spot2(q-vec2(391.,568.),vec2(46.,50.));
+  d+=.001*cheek*(pad*vec3(1.48*side,3.8,1.56)
+      +canthus*vec3(.25*side,1.14,.28)+corner*vec3(.43*side,.52,-.37));
+  d.x+=.006*facialSmile.z*spot2(q-vec2(494.,577.),vec2(102.,71.));
+  float levator=spot2(q-vec2(446.,469.),vec2(37.,52.));
+  d+=.001*facialSmile.w*levator*vec3(.42*side,2.1+.44*side,.65);
+  return d;
+}
+`;
+export const browMotion=facialControls+browFunction;
+const pose=facialControls+/* glsl */`
+uniform vec4 skinBrow,skinMouth;
+uniform vec2 skinState;
+uniform float lipOpening;
+float bell(float t){return exp(-t*t);}
+float smilePath(float y){
+  float t=clamp((y-450.)/155.,0.,1.);
+  return 432.-t*(103.-39.*t);
+}
+`;
+
+// Only material-coordinate operations belong here. The macro vertex,
+// depth and fragment stages must agree even at the cuts of the loop.
+const commonNoise=/* glsl */`
+vec3 skinHash(vec2 xy){
+  vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
+  h+=dot(h,h.yzx+19.19);
+  return fract((h.xxy+h.yzz)*h.zyx);
+}
+float livingNoise(vec2 p){
+  vec2 i=floor(p),d=fract(p);
+  d=d*d*(3.-2.*d);
+  return mix(mix(skinHash(i).x,skinHash(i+vec2(1,0)).x,d.x),
+             mix(skinHash(i+vec2(0,1)).x,skinHash(i+1.).x,d.x),d.y)-.5;
+}
+// Narrow compressed furrow with a raised shoulder on each side.
+float furrow(float d){
+  return .28*bell(d*.43)-1.12*bell(d);
+}
+float pleat(float t,float width){
+  return furrow((fract(t+.5)-.5)/width);
+}
+`;
+const printFunctions=/* glsl */`
+#ifdef PEOPLE_BODY
+// An elliptic chart with foci at the core and the triradius. For
+// w = acosh(1 + 2*z/span) the imaginary part of span*(sinh(w)+w)/2
+// follows an open loop. A softened derivative spreads the crowded core
+// and keeps the three outgoing branches at the delta. Quantising only
+// the horizontal part of the span to a whole number of half waves makes
+// cos(phase) continuous on both cuts of acosh.
+vec2 printFlow(vec2 z,vec2 span,float pitch){
+  float r=length(z),scale=length(span);
+  z*=1.-.73*exp(-r/(.36*scale));
+  vec2 farEnd=z+span;
+  float t=length(farEnd)/scale;
+  z+=farEnd*(.38*exp(-3.8*t)*pow(t+.008,-.36));
+  vec2 v=vec2(dot(z,span),dot(z,vec2(-span.y,span.x)))*2./dot(span,span);
+  v.x+=1.;
+  // Recover sinh(u) and sin(v) using their product near the real axis.
+  // Subtracting nearly equal focal distances produces visible seams.
+  float diff=dot(v,v)-1.;
+  float major=sqrt(max(1.e-10,.5*(abs(diff)+length(vec2(diff,2.*v.y)))));
+  float sh=diff>=0.?major:abs(v.y)/major;
+  float sn=diff>=0.?v.y/major:(v.y<0.?-major:major);
+  float ch=sqrt(1.+sh*sh),cs=clamp(v.x/ch,-1.,1.);
+  float u=log(ch+sh),angle=atan(sn,cs);
+  float taper=.40*exp(-.21*u*u);
+  vec2 imaginary=vec2(sn*(ch-taper)+.60*angle,
+                      cs*(sh-taper*u)+.60*u);
+  return vec2(3.14159265*dot(span,imaginary)/pitch,.5*scale*v.y);
+}
+
+// A pair of opposite phase defects starts or forks a ridge and rejoins
+// it further along the pad. Work with unit complex numbers so neither
+// endpoint leaves an atan seam. Fade out before either chart boundary.
+float ridgeWave(vec2 flow,vec2 q,float resolved){
+  vec2 wave=vec2(cos(flow.x),sin(flow.x));
+  vec3 h=skinHash(floor(q));
+  vec2 d=fract(q)-.5-.22*(h.xy-.5);
+  float weight=(1.-smoothstep(.24,.38,length(d)))*
+               smoothstep(.08,.51,abs(flow.y))*smoothstep(.11,.38,h.z)*resolved;
+  float a=6.283185*h.x;
+  vec2 split=vec2(cos(a),sin(a))*(.09+.13*h.y);
+  vec2 pair=vec2(dot(d,d)-dot(split,split),2.*dot(d,vec2(-split.y,split.x)));
+  pair*=inversesqrt(dot(pair,pair)+.000025);
+  return mix(wave.x,dot(wave,pair),weight);
+}
+
+// A sweat duct punctures the crown. The across-ridge coordinate comes
+// from the wave itself, so the ellipse turns with the local fingerprint.
+// Sparse jittered candidates are clipped inside their 0.21 mm cells.
+float sweatDuct(vec2 p,float wave,float footprint){
+  vec2 uv=p/.21;
+  vec3 h=skinHash(floor(uv));
+  vec2 d=(fract(uv)-.5-.28*(h.xy-.5))/(.25+.108*h.z);
+  float r2=dot(d,d)+2.42*max(0.,1.-wave);
+  float hole=exp(-2.31*r2)*(1.-smoothstep(.68,1.,r2));
+  return hole*(.56+.44*h.z)*(1.-smoothstep(.022,.069,footprint));
+}
+
+// Material coordinates on the hand. x = height in mm, y = pigment,
+// z = change in roughness, w = unresolved micro-slope variance.
+vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
+                 float palmar,float joint,float pressure,float compression){
+  float radius=metrics.x,pitch=metrics.y;
+  float fine=1.-smoothstep(.085,.245,footprint);
+  float broad=1.-smoothstep(.22,.62,footprint);
+  float bend=bell(joint/.22);
+  float tight=clamp(.65+.9*compression+.47*softMaturity,.31,1.42);
+  vec2 offset=vec2(91.7,51.3)*phase+skinOrigin*.17;
+  float shift=livingNoise(.33*p+offset);
+  float tint=livingNoise(.82*p+offset.yx+.67*shift);
+  float small=livingNoise(2.94*p+offset+.52*tint)*fine;
+  float lateral=abs(p.x)/radius;
+  float skinHue=(.093*shift+.126*tint+.172*small)*broad;
+  float exposed=(1.-palmar)*broad;
+  float tissue=0.,fold=0.;
+  if(exposed>.001){
+    // Broken transverse striae follow the knuckle. Elongated noise
+    // modulates their spacing and interrupts them before the nail wall.
+    float sweep=p.y+.013*p.x*p.x+.17*shift+.059*tint;
+    vec2 stria=vec2(.39*p.x,2.38*sweep)+offset;
+    float arc=livingNoise(stria);
+    float branches=livingNoise(stria+vec2(.21*p.x,-.34*p.y)+offset.yx);
+    float width=.095+.04*softMaturity+.26*min(footprint,.24);
+    tissue=(furrow(arc/width)*smoothstep(-.07,.42,branches)+
+            .43*furrow(branches/width)*smoothstep(.06,.39,tint))*
+           (.18+.07*lateral+.26*bend)*fine;
+    float path=p.y+.024*p.x*p.x+.19*shift+.083*tint+.32*sin(p.x*.62+6.28*phase);
+    float jointLine=(1.-smoothstep(.08,.38,abs(joint)));
+    float folds=pleat(path/(1.04+.48*phase),.069)
+               +.48*pleat((path-.36*p.x+.35*tint)/.77,.092);
+    fold=jointLine*tight*folds*(.65+.74*shift)*broad;
+  }
+  // Fine oblique fissures cross the ridges where the pad buckles.
+  // Their incidence and depth vary with maturity and area change.
+  float fissure=0.,crest=0.,sweat=0.,variance=0.;
+  float flakes=0.;
+  if(footprint<.068){
+    vec2 stratum=mat2(.79,.61,-.61,.79)*p;
+    flakes=livingNoise(stratum*vec2(8.9,12.4)+offset+.55*small)*
+           (1.-smoothstep(.019,.068,footprint));
+  }
+  if(palmar>.001){
+    float resolved=1.-smoothstep(.15,.43,footprint/pitch);
+    variance=(1.-resolved)*palmar;
+    if(resolved>.001){
+      float tip=smoothstep(-.05,.41,p.y/extent);
+      vec2 z=vec2(p.x*(phase<.5?-1.:1.),p.y);
+      vec3 code=.5+.5*sin(vec3(31.3,25.9,43.2)*phase);
+      z.x-=(code.x-.5)*.49*radius;
+      z.y-=(.49+.12*code.z)*extent;
+      z.y+=(.014+.025*tip)*z.x*z.x+.071*z.x*(code.y-.5);
+      // Warp the material chart, never the number of cycles: spacing
+      // changes stay local and the print cannot slide as the hand bends.
+      z+=vec2(.24*shift+.051*tint,.143*tint+.027*small+.17*shift);
+      // Compression of wavelengths close to the core calls for an
+      // earlier cutoff. Broad lateral fields keep their resolution.
+      float pixel=(footprint/pitch)*(1.+.67*bell(length(z)/(.33*radius)));
+      resolved=1.-smoothstep(.15,.43,pixel);
+      variance=(1.-resolved)*palmar;
+      vec2 flow=printFlow(z,metrics.zw,pitch);
+      float wave=ridgeWave(flow,p*.32+offset,resolved);
+      sweat=sweatDuct(4.3*offset+p+.033*tint,wave,footprint)*resolved;
+      float across=p.y+.021*p.x*p.x+(.33-.47*code.x)*p.x+.18*shift+.051*tint;
+      vec2 lines=vec2(.31*p.x,1.14*across)+offset.yx;
+      float track=livingNoise(lines);
+      float stop=smoothstep(.02,.38,livingNoise(lines*.74+.48*tint));
+      fissure=furrow(track/(.062+.28*footprint))*stop*(.48+.85*bend)*tight*fine;
+      // The rounded crown broadens under pressure. Attenuate the
+      // second harmonic first, before it reaches its Nyquist limit.
+      float harmonic=1.-smoothstep(.085,.213,pixel);
+      crest=(wave+(.146+.089*pressure)*(1.-2.*wave*wave)*harmonic)*resolved;
+    }
+  }
+  float fineLine=exposed*(tissue+.95*fold)+.79*palmar*fissure;
+  float ridge=palmar*((1.+.37*small+.32*fissure)*crest-.69*sweat)*(1.-.56*pressure);
+  float cornified=flakes*(.63+.52*palmar+.31*softMaturity)*(1.-.46*pressure);
+  float height=(.016+.011*softMaturity)*fineLine+(.026-.004*softMaturity)*ridge+.015*small+.006*cornified;
+  float hue=skinHue+.073*fineLine+.045*ridge-.037*sweat*palmar+.128*cornified;
+  float rough=.093*tint+.088*small-.067*fineLine-.054*ridge+.028*sweat*palmar+.104*cornified;
+  return vec4(height,hue,rough*broad,variance);
+}
+#endif
+
+`;
+
+// The fitted pad supplies a feather weight (zero at its perimeter).
+// Evaluate the same phase in the colour, solar and lamp passes. Only
+// the resolvable part of the wave moves the surface. The fragment
+// pass keeps pore openings, flakes and fissures at full resolution.
+export const papillaryShape=/* glsl */`
+#ifdef PEOPLE_RAISED
+uniform float softMaturity;
+uniform vec4 skinEffort;
+uniform vec2 skinOrigin;
+varying vec3 printShift;
+${printFunctions}
+vec3 raisedPad(){
+  float weight=digitPad.x;
+  float palmar=smoothstep(-.4,.62,digitFold.z);
+  float load=position.x>0.?skinEffort.x:skinEffort.y;
+  float squeeze=.54*load*palmar;
+  float height=0.;
+  if(weight>0. && palmar>0.){
+    vec4 cell=fingerprint(printFrame.xy,.059,printFrame.z,
+      max(7.,printFrame.w),printMetrics,palmar,fract(digitFold.x+.5)-.5,squeeze,0.);
+    height=clamp(cell.x,-.039,.028)*weight;
+  }
+  return normalize(normal)*(.001*height);
+}
+#endif
+`;
+
+const reliefField=/* glsl */`
+#ifdef PEOPLE_FACE
+float expressionHeight(vec2 p,float warp,float varied){
+  vec2 q=vec2(min(p.x,1024.-p.x),p.y);
+  float mid=512.-q.x;
+  float y=q.y;
+  float age=softAge;
+  float h=0.;
+  float hemi=smoothstep(458.,566.,p.x);
+  float cheekLift=mix(facialPull.z,facialPull.w,hemi);
+  float pinch=clamp(skinBrow.y+mix(facialPull.x,facialPull.y,hemi),0.,1.);
+  if(y<211.){
+    float t=y+.00028*mid*mid-5.*cos(mid*.021)+warp*5.+2.*sin(.048*p.x+.019*y);
+    // The medial and lateral bellies raise different spans of the
+    // forehead. Compression ends at the temporal fusion line.
+    vec2 lift=mix(facialLift.xy,facialLift.zw,smoothstep(72.,172.,mid));
+    float contraction=clamp(skinBrow.x+mix(lift.x,lift.y,hemi)+.6*(skinBrow.y-pinch),0.,1.);
+    float stretch=contraction+.62*age+.03;
+    float amplitude=stretch*smoothstep(232.,330.,q.x)*bell((y-116.)/48.);
+    // Different lengths and curvatures keep lines from joining the
+    // opposite brow in a unilateral lift.
+    h+=amplitude*(.188*furrow((t-118.)/3.5)
+      +.15*bell((mid-113.)/102.)*furrow((t-143.+5.*varied-.034*mid)/3.2)
+      +.12*bell((mid-58.)/112.)*furrow((t-91.+.055*mid+4.*varied)/3.7));
+  }
+  if(mid<90.&&y<315.){
+    float k=(pinch+.48*age)*bell((y-219.)/36.);
+    h+=k*(.32*furrow((q.x-490.+.06*(y-215.)+warp*5.)/4.4)
+          +.15*furrow((q.x-468.+.2*(y-215.)+warp*6.)/4.7));
+    h+=.17*(pinch+.32*age)*bell(mid/36.)*furrow((y-268.-4.*warp)/4.);
+  }
+  if(y>187.&&y<411.&&q.x<453.){
+    vec2 d=q-vec2(304.,291.);
+    float r=length(d),a=atan(d.y,-d.x+.0001);
+    float crow=smoothstep(6.,22.,r)*(1.-smoothstep(34.,82.,r))*bell((a-.12)/.77);
+    float t=2.2*a+.43*warp+.22*sin(.092*r+a*1.6)+.5;
+    float activity=skinBrow.z+.56*cheekLift+1.07*age+.045;
+    h+=.137*activity*crow*pleat(t,.173);
+    // Distinct curved lower lid and tear trough, with different
+    // endpoints. Closely repeating parallel lines alias in direct sun.
+    float u=q.x-365.;
+    float below=y-328.+.004*u*u+warp*3.;
+    h+=(.13+activity)*(.074*bell((u+2.)/55.)*furrow(below/3.6)
+       +.066*bell((u+19.)/36.)*furrow((below-12.+.08*u+3.*varied)/3.2));
+    h+=.18*age*bell((u-9.)/56.)*furrow((y-357.+.006*u*u+3.*warp)/6.7);
+  }
+  float nose=spot2(q-vec2(476.,331.),vec2(26.,34.));
+  h+=.12*(skinBrow.w+.82*facialSmile.w+.26*age)*nose*pleat(dot(q,vec2(.42,.91))/13.+.8*warp,.14);
+  if(y>400.&&y<715.){
+    float x=smilePath(y)-q.x+warp*4.;
+    float line=smoothstep(435.,476.,y)*(1.-smoothstep(527.,622.,y));
+    float smile=clamp(skinMouth.x+facialSmile.x*(2.*hemi-1.)+.26*cheekLift,0.,1.);
+    h+=.22*(.14+smile+.94*age+.34*facialSmile.w)*line*furrow(x/4.3);
+    h+=.17*smile*bell((y-573.)/25.)*furrow((q.x-379.+.16*(y-571.)+warp*3.)/5.);
+    float corner=q.x-383.+(y-583.)*.23;
+    h+=.36*(age+skinMouth.w)*bell((y-611.)/56.)*furrow((corner+warp*4.)/5.1);
+    float cheek=spot2(q-vec2(332.,572.),vec2(46.,89.));
+    h+=.093*age*cheek*pleat((corner+6.*warp+8.*varied+13.*sin(.024*y))/19.,.15);
+    vec2 lip=(p-vec2(512.,577.))/vec2(118.,80.);
+    float ring=length(lip);
+    h+=.074*(skinMouth.y+age*.81)*bell((ring-1.11)/.19)*
+      pleat(10.*atan(lip.y,lip.x+.0001)+.52*warp,.14);
+    float mentalis=facialLidPress.y+.46*skinMouth.z;
+    h+=.094*mentalis*spot2(q-vec2(493.,694.),vec2(57.,25.))*warp;
+    h+=.16*(skinMouth.z+mentalis+.36*age)*bell(mid/68.)*furrow((y-672.+.0018*mid*mid+3.*warp)/6.);
+  }
+  return h*clamp(.84+varied*.97,.33,1.3);
+}
+
+// Evaluate in the undeformed atlas so shadows, pores and folds travel
+// together through changes of expression. Protect lash roots and the
+// inner wet line of the lips which are constrained by separate solvers.
+float faceHeightMM(vec2 chart,float warp,float varied){
+  float mid=abs(chart.x-512.);
+  float y=chart.y;
+  float lid=spot2(vec2(mid-147.,y-291.),vec2(71.,24.));
+  float seal=bell((y-583.)/38.)*(1.-smoothstep(85.,124.,mid));
+  float envelope=smoothstep(42.,86.,y)*(1.-smoothstep(679.,716.,y))
+    *(1.-smoothstep(273.,320.,mid))*(1.-smoothstep(.32,.68,lid))*(1.-seal);
+  float crease=expressionHeight(chart,warp,varied);
+  // The convex cheek transitions into the tear trough. The malar pad
+  // rises on the active side. The alar groove turns up around the wing.
+  float cheek=mix(facialPull.z,facialPull.w,smoothstep(458.,566.,chart.x));
+  float u=mid-146.;
+  float t=y-352.-.24*u+.0018*u*u+1.6*warp;
+  float trough=bell((mid-124.)/63.)*(.25+.15*cheek+.38*softAge);
+  float pad=spot2(vec2(mid-176.,y-389.+9.*cheek),vec2(68.,49.));
+  float ala=mid-72.+.006*(y-414.)*(y-414.)+1.1*warp;
+  float wing=(.18+.1*facialSmile.w)*bell((y-419.)/26.)*furrow(ala/6.);
+  return envelope*((1.03+.44*softAge)*crease+wing+trough*furrow(t/10.)
+    +(.34+.36*cheek)*pad+.060*varied);
+}
+float sculptMM(vec2 chart){
+  vec2 coord=chart*.248;
+  float varied=livingNoise(coord*.16);
+  return faceHeightMM(chart,livingNoise(coord*.33+.5*varied),varied);
+}
+#endif
+`;
+
+export const skinShape=pose+commonNoise+reliefField+/* glsl */`
+attribute vec4 skinVessel;
+uniform float lipLift;
+#ifdef PEOPLE_FACE
+#ifdef USE_MORPHTARGETS
+vec4 getMorph(const in int vertexIndex,const in int morphTargetIndex,const in int offset);
+#endif
+${browFunction}
+// The inner loops meet around v=547 and v=621 in the People atlas.
+// Use one vertical displacement in bind-space millimetres on BOTH
+// loops. Their u coordinates differ by up to 15 units at contact.
+vec3 lipShape(float x,float y,float u){
+  float a=abs(x);
+  float seal=smoothstep(495.,538.,y)*(1.-smoothstep(625.,660.,y));
+  float tension=1.-.33*skinMouth.x+.17*skinMouth.y-.28*softAge;
+  float centre=bell((x-.48)/4.3);
+  float side=bell((a-11.8)/4.8);
+  float corner=bell((a-22.6)/4.);
+  float lift=(-.87*centre+.21*side-.28*bell((a-15.8)/3.6))*tension
+      +corner*(.59+.42*skinMouth.x-.51*skinMouth.w+.016*x);
+  // One corner leads a smile. Carry that pull through the adjacent
+  // upper lobe and the lower lip without shearing their line of contact.
+  float pull=bell((x-17.)/8.7)-.64*bell((x+15.)/8.);
+  float smile=skinMouth.x*smoothstep(.04,.19,lipOpening);
+  lift+=(.24+.92*smile)*pull+.15*bell((x+5.)/4.);
+  // Roll the upper lip away from the enamel only once the lips part.
+  // The central pad turns up later than the corners. Expose a
+  // shallow arc of the two incisors rather than a V-shaped slit.
+  lift+=smile*(2.15*bell((x+1.)/11.)+.57*bell((x-9.)/5.))
+    *(1.-smoothstep(556.,604.,y));
+  lift-=smile*(.84*bell((x-1.)/14.)-.61*centre)*smoothstep(559.,611.,y);
+  // The last 2 mm on either side leave a hairline gap at rest.
+  // Relax contact immediately when the jaw opens.
+  lift+=.205*(1.-skinMouth.w)*bell((a-20.)/2.1)*(2.*smoothstep(568.,590.,y)-1.)
+    *(1.-smoothstep(0.,.16,lipOpening));
+  // Upper tubercle and two lateral lobes. Recess the shallow groove
+  // between the columns of the philtrum as they meet Cupid's bow.
+  float upper=bell((y-522.-.064*x*x)/16.)*(1.-smoothstep(13.,20.,a));
+  float bow=bell((y-491.)/17.)*(.36*bell((a-5.8)/2.6)-.32*centre);
+  float z=bow+upper*(1.01*centre+.55*side-.15*bell((a-5.5)/2.3));
+  // The lower pads flatten later in a smile and fade into the chin.
+  float lower=bell((y-638.+.042*x*x)/10.8)*(1.-smoothstep(11.,18.,a));
+  z+=lower*(.54*bell((a-5.3)/4.1)-.25*bell((x+.25)/1.9));
+  z-=.46*bell((y-655.)/12.)*bell(x/11.);
+  // At the commissure, the upper lip overlaps the tapering lower pad.
+  float fold=y-579.-.27*(u-108.);
+  z+=corner*(.36*bell((fold+23.)/15.)-(.43+.32*skinMouth.x)*bell(fold/11.));
+  float extent=(1.-smoothstep(132.,152.,u))*smoothstep(443.,464.,y)*(1.-smoothstep(683.,708.,y));
+  return .001*extent*vec3(0.,lift*seal+.51*pull*bell((y-506.)/22.),z*tension);
+}
+#endif
+vec3 skinOffset(vec3 p, vec3 n, vec2 st){
+  vec3 delta=softOffset(p,n);
+  float relief=0.;
+  #ifdef PEOPLE_FACE
+    vec2 q=vec2(min(st.x,1.-st.x),st.y)*1024.;
+    delta.y+=.001*lipLift*smoothstep(432.,489.,q.x)*smoothstep(466.,523.,q.y)*
+                    (1.-smoothstep(558.,576.,q.y));
+    if(q.x>360.&&q.y>443.&&q.y<708.)delta+=lipShape(p.x*1000.,q.y,512.-q.x);
+    float hemi=2.*smoothstep(-.012,.012,p.x)-1.;
+    float cheek=mix(facialPull.z,facialPull.w,.5+.5*hemi);
+    delta+=browOffset(p)+cheekMotion(q,hemi,cheek);
+    float smile=clamp(skinMouth.x+hemi*facialSmile.x+.23*cheek,0.,1.);
+    float side=smilePath(q.y)-q.x;
+    float envelope=bell((q.y-508.)/62.);
+    // Shift cheek volume either side of the nasolabial sulcus.
+    relief+=envelope*(.1+.9*smile+1.31*softAge)*
+      (.96*bell((side-26.)/21.)-.78*bell(side/10.));
+    relief+=softAge*(1.29*spot2(q-vec2(365.,333.),vec2(45.,15.))
+                     -1.06*spot2(q-vec2(364.,356.),vec2(49.,13.))
+                     -1.32*spot2(q-vec2(257.,217.),vec2(40.,48.)));
+    // An older face loses support under the cheekbone. The lower
+    // cheek settles over the jaw while the corners of the mouth stay put.
+    float chinLine=q.x-383.+(q.y-583.)*.23;
+    relief+=softAge*(1.9*spot2(q-vec2(332.,585.),vec2(45.,63.))
+      -1.45*spot2(q-vec2(316.,464.),vec2(49.,54.))
+      -1.37*bell((q.y-610.)/52.)*bell(chinLine/11.)
+      +1.25*spot2(q-vec2(370.,236.),vec2(72.,21.)));
+    relief+=skinBrow.z*.78*spot2(q-vec2(352.,348.),vec2(57.,17.));
+    // Corrugator draws the medial brow in and down. Its medial
+    // shoulder bulges while the paired adjacent grooves deepen.
+    float pinch=clamp(skinBrow.y+mix(facialPull.x,facialPull.y,.5+.5*hemi),0.,1.);
+    relief+=pinch*(.91*spot2(q-vec2(480.,215.),vec2(23.,33.))
+                  -.42*spot2(q-vec2(495.,212.),vec2(8.,30.)));
+    relief*=smoothstep(190.,230.,q.x)*smoothstep(110.,165.,q.y)*(1.-smoothstep(616.,696.,q.y));
+    float press=facialLidPress.y;
+    relief+=press*(1.12*spot2(q-vec2(493.,681.),vec2(50.,31.))
+                   -.46*spot2(q-vec2(495.,660.),vec2(54.,11.)));
+  #elif defined(PEOPLE_BODY)
+    // The vessel is under the epidermis. Its crown lifts the silhouette
+    // slightly, including in the shadow projection.
+    relief+=.40*skinVessel.x*skinVessel.x*skinState.x*(.72+.35*softAge+.28*skinState.y);
+    // Shallow hollows either side of the clavicular ridge. The medial
+    // end stops before the body and neck charts overlap.
+    vec3 b=vec3(abs(p.x),p.yz)*1000.;
+    float clavicle=1421.-.065*b.x+4.*sin(b.x*.06)-b.y;
+    float chest=spot2(b.xy-vec2(42.,1416.),vec2(34.,19.))*
+                smoothstep(13.,35.,b.z)*(1.-smoothstep(1432.,1445.,b.y));
+    relief+=chest*(.37+softAge*.78)*(.52*bell(clavicle/6.)-bell((clavicle+9.)/8.));
+  #endif
+  return delta+.001*relief*n;
+}
+`;
+
+export const skinFunctions=pose+/* glsl */`
+uniform float softAge,softMaturity,skinMapView;
+uniform vec4 skinTraits,skinEffort;
+uniform vec2 skinOrigin;
+varying vec3 skinRest,skinMoved;
+#ifdef PEOPLE_SKIN_JOIN
+  varying vec3 peerChart;
+  uniform sampler2D neighbourTint,neighbourSheet;
+#endif
+#ifdef PEOPLE_RAISED
+  varying vec3 printShift;
+#endif
+#ifdef PEOPLE_ADAPTED
+  varying vec3 skinBind;
+#else
+  #define skinBind skinRest
+#endif
+#ifdef PEOPLE_LIVE
+  varying vec3 foldCoord;
+#endif
+varying vec4 blood;
+#ifdef PEOPLE_BODY
+  varying vec4 digitFold;
+  varying vec4 printFrame;
+  varying vec4 printMetrics;
+#endif
+${commonNoise}
+${printFunctions}
+// A continuous chart in bind-space millimetres. In the exported People
+// geometry, most of the front of the neck belongs to the face chart,
+// the lateral part to the head and the base to the torso.
+float cervicalHeight(vec3 p,float warp,float varied,float load){
+  float x=p.x,y=p.y;
+  float front=smoothstep(-6.,28.,p.z);
+  float support=front*bell(x/52.)*smoothstep(1425.,1450.,y)*(1.-smoothstep(1525.,1535.,y));
+  float arch=y-.0042*x*x+.48*warp+.34*sin(x*.21+varied)+.38*varied;
+  // Interrupted lines at separate heights, each arcing up towards
+  // the lateral margins. They deepen under compression and with age.
+  float folds=.68*furrow((arch-1455.+.026*x)/1.08)
+            +furrow((arch-1478.+1.04*sin(.113*x))/1.32)
+            +.78*furrow((arch-1501.-.032*x)/1.06);
+  float vertical=abs(x)-12.-.17*(y-1460.)+warp;
+  float bands=bell((y-1498.)/39.)*(.46*bell(vertical/4.)-.34*bell((vertical-6.)/4.5));
+  return support*((.052+.245*softAge+(.23+.09*softMaturity)*load)*folds*(.87+.56*varied)+
+                  .36*softAge*bands+.12*softAge*pleat((vertical+.78*varied)/9.,.16));
+}
+
+${reliefField}
+#ifdef PEOPLE_FACE
+// Approximate the rounded vermilion border in zones.rs. Positive inside.
+// The bottom turns back toward the opening sooner than the top.
+float lipBorder(float u,float y){
+  float t=u*.01,t2=t*t;
+  float top=502.+t2*(21.+13.*t2)+5.2*bell(u/19.)-2.6*bell((u-33.)/18.)
+    +17.*smoothstep(102.,121.,u);
+  float bottom=656.-t2*(10.+20.*t2)-32.*smoothstep(96.,121.,u);
+  return min(118.-u,min(y-top,bottom-y)*mix(1.,.51,smoothstep(70.,118.,u)));
+}
+// Each sulcus tapers at a different depth. Secondary fissures diverge
+// from the parent fold, breaking up reflection over the lower pads.
+float lipGrooves(float x,float depth,float detail){
+  float cell=floor(x),u=fract(x);
+  vec3 seed=skinHash(vec2(cell,32.));
+  float d=u-.28-.44*seed.x;
+  float envelope=bell((depth-.29-.47*seed.y)/(.28+.26*seed.z));
+  float cut=furrow(d/(.112+.06*seed.z));
+  float fork=furrow((d+(depth-.4)*(.73-seed.y*1.46))/.09);
+  return envelope*(cut+.48*detail*fork)*(.54+.66*seed.y)*smoothstep(0.,.16,min(u,1.-u));
+}
+#endif
+`;
+
+// The change of area of the same piece of skin controls the small
+// creases. Taking the ratio cancels perspective and rigid-body motion.
+export const skinDetail=/* glsl */`
+lipFilm=0.;
+pigment=diffuseColor.rgb;
+vec3 sheet=texture2D(aoMap,vAoMapUv).rgb;
+#ifdef PEOPLE_SKIN_JOIN
+  // Only vertices along the weld carry a nonzero weight. Divide out
+  // that weight to reconstruct the corresponding point on the edge.
+  // Explicit gradients let interior pixels skip both neighbour reads.
+  vec2 peerUV=peerChart.xy/max(.01,peerChart.z);
+  vec2 stepX=dFdx(peerUV),stepY=dFdy(peerUV);
+  float joint=smoothstep(.04,1.,peerChart.z);
+  if(joint>0.){
+    vec3 other=diffuse*textureGrad(neighbourTint,peerUV,stepX,stepY).rgb;
+    vec3 packedPeer=textureGrad(neighbourSheet,peerUV,stepX,stepY).rgb;
+    // At heavily occluded roots the clear margin of an island must
+    // not brighten the opposing side of the scalp. At exposed skin
+    // keep the arithmetic mean in linear light.
+    float sheltered=1.-smoothstep(.035,.31,min(sheet.r,packedPeer.r));
+    vec3 sharedPigment=mix(.5*(pigment+other),min(pigment,other),sheltered);
+    vec3 sharedSheet=.5*(sheet+packedPeer);
+    sharedSheet.r=mix(sharedSheet.r,min(sheet.r,packedPeer.r),sheltered);
+    pigment=mix(pigment,sharedPigment,joint);
+    sheet=mix(sheet,sharedSheet,joint);
+    #ifdef USE_ROUGHNESSMAP
+      roughnessFactor=roughness*sheet.g;
+    #endif
+    // Chart-space normal vectors use different tangent bases. Meet on
+    // the common transported normal before adding physical relief.
+    normal=normalize(mix(normal,nonPerturbedNormal,joint));
+  }
+#endif
+openness=sheet.r;
+#ifdef PEOPLE_ARM_AO
+  openness=mix(openness,1.,.95*armFree);
+#endif
+vec3 tangentPlane=-vViewPosition*1000.;
+#ifdef PEOPLE_RAISED
+  // Subtract the interpolated displacement before measuring material
+  // strain. The analytic slope below then shades the full ridge once.
+  tangentPlane-=printShift;
+#endif
+vec3 dx=dFdx(tangentPlane),dy=dFdy(tangentPlane);
+float mm=max(length(dx),length(dy));
+vec3 rx=dFdx(skinBind),ry=dFdy(skinBind);
+float restArea=max(1.e-6,length(cross(rx,ry)));
+float compressed=clamp(1.-length(cross(dx,dy))/restArea,-.45,.42);
+float nearSkin=1.-smoothstep(.85,3.2,mm);
+float fineSkin=1.-smoothstep(.20,.93,mm);
+float ageSkin=softAge;
+float perfusion=blood.y*(1.+.38*skinState.y);
+// Separate the narrow blue core from its faint diffuse shoulders.
+float vein=blood.x*(.18+1.85*blood.x*blood.x)*skinState.x*(1.+.35*ageSkin+.26*skinState.y);
+// Millimetres on this person's original surface. A second projection
+// supplies the detail where the first is nearly parallel to a finger.
+vec2 coord=skinBind.xy+vec2(.61,-.47)*skinBind.z;
+vec2 alternate=skinBind.zy+vec2(-.64,.21)*skinBind.x;
+float projection=abs(dot(cross(rx,ry),vec3(-.61,.47,1.)))/restArea;
+float crossFade=1.-smoothstep(.15,.55,projection);
+float vascularRise=0.,pad=0.,pressure=0.;
+vec4 fingerDetail=vec4(0.);
+vec2 fingerGloss=vec2(0.);
+float visibility=1.-.56*skinTraits.x;
+#ifdef PEOPLE_BODY
+  digitDepth=min(20.,digitFold.w/(1.-clamp(compressed,-.2,.2)*(1.-smoothstep(14.,20.,digitFold.w))));
+  float leftHand=step(0.,skinBind.x);
+  float grip=mix(skinEffort.y,skinEffort.x,leftHand);
+  float flex=mix(skinEffort.w,skinEffort.z,leftHand);
+  float distal=smoothstep(.15,.88,digitFold.y);
+  float volar=smoothstep(-.4,.62,digitFold.z);
+  pad=distal*volar;
+  pressure=distal*grip*mix(.19,1.,volar)*smoothstep(-.04,.34,compressed);
+  perfusion+=distal*grip*(.32-.23*volar)-.46*pressure;
+  #if defined(PEOPLE_VASCULAR) && !defined(PEOPLE_SURFACE_VESSELS)
+    // The rest pigment and normal already contain this vascular bed.
+    // Reuse its exact paths, adding only the live response.
+    float vessel=smoothstep(.035,.65,sheet.b)*nearSkin;
+    float effort=min(1.,.84*grip+.35*flex+.24*skinState.y);
+    float change=skinState.x*(1.+.82*effort)-1.;
+    vein+=.26*vessel*change*visibility;
+    vascularRise=.091*vessel*change;
+  #endif
+  // Derivatives are evaluated outside any non-uniform flow control.
+  // The maximum footprint also fades grazing and mixed-chart triangles.
+  float printPixel=max(mm,max(length(dFdx(printFrame.xy)),length(dFdy(printFrame.xy))));
+  float chartMix=1.-smoothstep(.004,.045,fwidth(printFrame.z));
+  float finger=distal*chartMix*smoothstep(.52,.97,digitFold.x);
+  // AO baked into a narrow nail pocket belongs to the old nail plate.
+  // Expose the new dorsal skin while retaining contact in flexion.
+  float nailWall=distal*(1.-volar)*smoothstep(2.62,3.04,digitFold.x);
+  openness=mix(openness,.89+.11*openness,nailWall*(1.-.65*pressure));
+  float visible=finger*(1.-smoothstep(.27,.64,printPixel));
+  if(visible>.001){
+    vec4 skinCell=fingerprint(printFrame.xy,printPixel,printFrame.z,
+      max(7.,printFrame.w),printMetrics,volar,fract(digitFold.x+.5)-.5,pressure,compressed);
+    fingerDetail=skinCell*visible;
+    // The thicker cornified surface is lighter on the palmar side.
+    perfusion+=visible*(.13*volar+.068*(1.-volar)*bell((digitFold.x-3.)/.38));
+  }
+  fingerGloss=vec2(visible,volar);
+#endif
+#ifdef PEOPLE_SURFACE_VESSELS
+  // The atlas already holds the rest absorption and displacement. The
+  // dynamic layer is a ratio to that reference. Keep effort ipsilateral
+  // and confined to the actual skin weights of the arm and hand.
+  float localEffort=0.;
+  #ifdef PEOPLE_BODY
+    localEffort=dot(blood.zw,vec2(grip,flex));
+  #endif
+  float vessel=sheet.b*smoothstep(.018,.087,sheet.b);
+  float recruited=min(1.,localEffort+.28*skinState.y);
+  float headroom=1.-.44*smoothstep(0.,.39,compressed);
+  float deltaVein=skinState.x*(1.+.83*recruited*headroom+.24*ageSkin)-1.;
+  float fairSkin=1.-smoothstep(.10,.55,skinTraits.x);
+  float density=.62*vessel*(.35+.65*fairSkin);
+  vein+=.53*density*deltaVein;
+  vascularRise=.19*vessel*deltaVein*nearSkin;
+  perfusion+=.13*localEffort*(1.-pad)+.11*vessel*recruited;
+#endif
+float oil=.18;
+float spots=.32;
+#ifdef PEOPLE_FACE
+  // Locally conserve volume across the moving ala, lips and eyelids.
+  // Constrain the estimate around seams, and retain opaque samples
+  // where the export had no reliable opposing interface.
+  float strain=clamp(compressed,-.21,.19)*(1.-smoothstep(11.,19.,skinWall.w));
+  wallLength=min(20.,skinWall.w/(1.-strain));
+  vec2 chart=vNormalMapUv*1024.;
+  vec2 q=vec2(min(chart.x,1024.-chart.x),chart.y);
+  oil+=.71*spot2(q-vec2(512.,346.),vec2(65.,114.))
+      +.41*spot2(q-vec2(512.,147.),vec2(115.,87.));
+  spots=spot2(q-vec2(363.,367.),vec2(118.,76.))+.4*spot2(q-vec2(432.,100.),vec2(146.,105.));
+  // Fade out of the facial atlas beneath the jaw so the pores on
+  // both sides of the neck seam use identical physical coordinates.
+  float portrait=smoothstep(1531.,1548.,skinRest.y);
+  spots=mix(.32,spots,portrait);
+  // Switch charts only after their high-frequency detail has faded.
+  coord=portrait<.5?coord:chart*.248;
+  crossFade*=1.-portrait;
+  nearSkin*=smoothstep(.0,.45,abs(portrait-.5));
+  fineSkin*=smoothstep(.0,.45,abs(portrait-.5));
+#endif
+coord+=skinOrigin;
+alternate+=skinOrigin.yx;
+spots*=clamp(.24+1.65*sqrt(skinTraits.z),.24,1.25)*(1.-pad);
+perfusion*=mix(.78,1.08,clamp(skinTraits.y,0.,1.4))*visibility;
+// Filter all submillimetre relief before it reaches a pixel.
+float warp=0.,grain=0.,relief=0.,fleck=0.,pore=0.;
+if(nearSkin>0.){
+  float varied=livingNoise(coord*.16);
+  warp=livingNoise(coord*.33+.5*varied);
+  grain=livingNoise(coord*.84+warp*.44)*fineSkin;
+  if(crossFade>0.){
+    warp=mix(warp,livingNoise(alternate*.33+.5*varied),crossFade);
+    grain=mix(grain,livingNoise(alternate*.84+warp*.44)*fineSkin,crossFade);
+  }
+  #ifdef PEOPLE_FACE
+    // Full gradient of the displaced field. skinMoved excludes this
+    // component, so the vertex contribution is never counted twice.
+    relief=faceHeightMM(chart,warp,varied)*(1.+compressed*.65);
+  #else
+    vec3 loc=vec3(abs(skinRest.x),skinRest.yz);
+    #ifdef PEOPLE_LIVE
+    // The load and local area loss act together. The broad relief is
+    // in the actual mesh, the small epidermal lines live in this gradient.
+    float foldLoad=foldCoord.y;
+    float along=foldCoord.x/max(.001,foldLoad);
+    float span=foldCoord.z/max(.001,foldLoad);
+    float buckle=foldLoad*bell(along/max(1.,span))*(.45+ageSkin+1.6*max(0.,compressed));
+    relief=.31*buckle*furrow((along+warp*1.6)/2.5)
+          +.118*buckle*pleat((along+warp*.9)/8.1,.14);
+    #else
+      // Legacy leads do not have a live skeleton field.
+      float crease=spot2(loc.xy-vec2(220.,843.),vec2(32.,13.))
+               +.85*spot2(loc.xy-vec2(167.,1071.),vec2(41.,22.));
+    relief=.135*crease*pleat((loc.y+.16*loc.x+warp*1.6)/8.1,.12)*
+      (.28+ageSkin+1.5*max(0.,compressed));
+    #endif
+    #ifdef PEOPLE_BODY
+      // Flexural lines deepen under load. Stretch fades the palmar creases
+      // and broadens the low ridges over a knuckle. Filter by physical size.
+      float support=smoothstep(.18,.88,digitFold.y)*fineSkin*(1.-smoothstep(3.31,3.56,digitFold.x));
+      float palm=smoothstep(-.58,.51,digitFold.z);
+      float joint=fract(digitFold.x+.5)-.5;
+      float path=joint+.019*varied+.011*warp;
+      float pinch=furrow((path+.019)/.056)+.49*furrow((path-.103)/.038);
+      float dorsal=furrow((path+.079)/.043)+.73*furrow((path-.06)/.042);
+      float depth=clamp(.65+.38*softMaturity+1.6*compressed,.16,1.58);
+      relief+=support*depth*mix(.073*dorsal,.126*pinch,palm);
+      oil+=.09*support*(1.-palm);
+    #endif
+    // The crease follows the deltopectoral groove as the arm lifts.
+    float fold=loc.y-1370.-1.19*(loc.x-130.)+.88*warp+.53*varied;
+    float load=max(0.,compressed);
+    float axilla=spot2(loc.xy-vec2(137.,1374.),vec2(33.,49.))*smoothstep(-52.,9.,loc.z);
+    relief+=axilla*(.055+.17*ageSkin+(.54+.18*softMaturity)*load)*
+      (furrow(fold/2.1)+.52*furrow((fold+13.+varied*4.)/1.6));
+  #endif
+  if(skinRest.y>1425.&&skinRest.y<1535.&&abs(skinRest.x)<80.)
+    relief+=cervicalHeight(skinRest,warp,varied,max(0.,compressed));
+  relief*=nearSkin;
+  // Irregular melanin clusters are independent of the vascular bed.
+  vec2 uv=coord*.31+vec2(warp,varied)*.28;
+  vec3 seed=skinHash(floor(uv));
+  vec2 d=(fract(uv)-(.23+.54*seed.xy))*vec2(1.,.84);
+  fleck=(1.-smoothstep(.035,.22,length(d)+.056*grain))*
+    smoothstep(.93-.14*ageSkin,1.,seed.z)*spots*nearSkin;
+  // Irregular, larger, less frequent solar lentigines.
+  vec2 patchUV=coord*.115+vec2(warp,varied)*.21;
+  vec3 patchSeed=skinHash(floor(patchUV)+17.);
+  float patchR=length(fract(patchUV)-.26-.48*patchSeed.xy);
+  fleck+=.62*ageSkin*spots*nearSkin*smoothstep(.78,.97,patchSeed.z)
+    *(1.-smoothstep(.05,.24,patchR+.061*grain));
+  if(fineSkin>0.){
+    // The exported face already has pores. Vary spacing along the
+    // creases and keep the extra microrelief sparse on thin lids.
+    vec2 tissue=coord;
+    #ifdef PEOPLE_FACE
+      // Millimetres on the bind surface, not a constant area per texel.
+      // Use a continuous oblique projection of the two cheeks. Openings
+      // near the nose and the taut lower lid have different grain sizes.
+      float noseWing=spot2(q-vec2(485.,396.),vec2(58.,62.));
+      float malar=spot2(q-vec2(389.,399.),vec2(82.,61.));
+      float lidZone=spot2(q-vec2(355.,300.),vec2(88.,45.));
+      tissue=vec2(skinRest.x-.54*(skinRest.z-96.)*smoothstep(-42.,42.,skinRest.x)+.27*(skinRest.z-96.),
+                  skinRest.y-.19*skinRest.x+.14*skinRest.z);
+    #endif
+    vec2 cell=mat2(.91,.42,-.42,.91)*tissue*1.57+vec2(grain+varied,warp)*.54;
+    vec3 h=skinHash(floor(cell));
+    vec2 axis=fract(cell)-.25-.5*h.xy;
+    #ifdef PEOPLE_FACE
+      axis*=vec2(1.+.21*malar,1.+.25*lidZone)/( .78+.32*noseWing+.24*malar);
+    #endif
+    float r=length(axis);
+    pore=(1.-smoothstep(.02,.24,r))*h.z*fineSkin*smoothstep(.19,.62,h.z);
+    #ifdef PEOPLE_FACE
+      pore*=(.73+.32*noseWing+.22*malar)*(1.-.91*lidZone);
+    #endif
+    #ifdef PEOPLE_BODY
+      // Dorsal distal skin is mostly hairless. Let the fine transverse
+      // furrows of the digit chart take over from follicular pits.
+      pore*=1.-.91*nailWall;
+    #endif
+    pore*=(1.-pad)*(1.-crossFade);
+  }
+}
+#ifdef PEOPLE_FACE
+  float lipU=512.-q.x;
+  #ifdef USE_MAP
+    vec2 colourDx=dFdx(vMapUv),colourDy=dFdy(vMapUv);
+  #endif
+  if(lipU<138.&&chart.y>477.&&chart.y<679.){
+    float lower=smoothstep(572.,593.,chart.y);
+    float border=lipBorder(lipU,chart.y);
+    float uneven=warp*4.7+grain*1.8;
+    float inside=border+uneven;
+    float tissue=smoothstep(-6.,10.,inside);
+    float rim=bell((border+1.5)/8.)*(1.-smoothstep(100.,120.,lipU));
+    #ifdef USE_MAP
+      // Feather the baked transition with the actual neighbouring skin
+      // and lip colours. Keep their inherited tone and UV gradients.
+      if(rim>.006&&nearSkin>0.){
+        vec2 shift=vec2(0.,mix(1.,-1.,lower))/1024.;
+        vec2 uv=vMapUv+shift*uneven;
+        vec3 a=textureGrad(map,uv+shift*4.,colourDx,colourDy).rgb;
+        vec3 b=textureGrad(map,uv-shift*4.,colourDx,colourDy).rgb;
+        pigment=mix(pigment,(a+b)*.5*diffuse,.63*rim*nearSkin);
+      }
+    #endif
+    // Distance from the contact loops in chart units, positive outwards.
+    float x=skinRest.x;
+    float fromSeal=mix(547.+.035*x*x-chart.y,chart.y-621.+.046*x*x,lower);
+    float depth=fromSeal/mix(42.,35.,lower);
+    float rays=(x*(1.+.23*depth)+.66*warp+.16*grain+.3*sin(.68*x+3.*depth))/2.13;
+    float folds=lipGrooves(rays+lower*41.,depth,fineSkin)*tissue*nearSkin;
+    float load=clamp(1.+compressed+.46*skinMouth.y-.38*skinMouth.x,.42,1.65);
+    relief+=.081*folds*load+.066*rim*nearSkin*(1.+warp);
+    pore*=1.-tissue;
+    float wet=bell((fromSeal-11.-4.*warp)/14.);
+    float film=clamp(.24+.67*wet+.47*warp+.23*grain+.19*folds,0.,1.);
+    lipFilm=tissue*film*mix(.72,1.,lower)*(1.-.33*ageSkin);
+    // Fewer capillaries show through the stretched pads. The return
+    // toward the lining stays redder and darkens on contact.
+    float flush=tissue*(.68+.54*wet+.73*warp+.58*compressed-.24*ageSkin);
+    float contact=bell((fromSeal+1.)/8.)*(1.-smoothstep(.02,.4,lipOpening));
+    float corner=spot2(q-vec2(404.,579.),vec2(14.,9.));
+    pigment*=exp(vec3(.047,-.136,-.064)*flush
+      +.073*folds+.064*rim-.31*contact*tissue-.27*corner);
+  }
+#endif
+// Average micro-slopes across the epidermal scattering footprint.
+#ifdef PEOPLE_FACE
+  float foldDepth=relief;
+#else
+  float foldDepth=.75*relief;
+#endif
+float micro=foldDepth+(.019+.016*softMaturity)*grain-(.030+.014*softMaturity)*pore
+  +fingerDetail.x+vascularRise;
+// Derive a surface gradient in view space, including the broad displacement
+// already applied to the vertices. Clamp slopes at silhouettes and UV cuts.
+vec3 base=nonPerturbedNormal;
+vec3 sx=cross(dy,base),sy=cross(base,dx);
+vec2 dh=vec2(dot(dFdx(skinMoved),base)+dFdx(micro),
+             dot(dFdy(skinMoved),base)+dFdy(micro));
+float det=dot(dx,sx);
+vec3 grad=(dh.x*sx+dh.y*sy)*sign(det)/max(abs(det),1.e-6);
+grad*=inversesqrt(1.+3.*dot(grad,grad));
+normal=normalize(normal-grad);
+dermis=normalize(mix(base,normal,.68-.23*fingerGloss.x));
+curvature=saturate(.009*length(fwidth(base))/max(.00008,length(fwidth(vViewPosition))));
+float recess=max(-relief,0.);
+roughnessFactor=clamp(roughnessFactor*(.96-.19*oil)+.081*ageSkin+.057*grain
+  +.09*pore+.08*recess-.044*skinState.y-.047*pressure,.27,.87);
+#ifdef PEOPLE_FACE
+  // Oil follows the T-zone and the high plane of the cheek. Break up
+  // the lobe at follicle mouths and attenuate it in recessed skin.
+  float cheekbone=spot2(q-vec2(338.,371.),vec2(75.,46.));
+  film=saturate(.07+.67*oil+.34*cheekbone+.14*warp+.22*grain-.47*pore
+    -.34*recess-.12*ageSkin+.08*skinState.y);
+  roughnessFactor=clamp(mix(roughnessFactor,.54-.20*film,.55)+.05*grain,.32,.78);
+#endif
+roughnessFactor=mix(roughnessFactor,.265,.77*lipFilm);
+roughnessFactor=clamp(mix(roughnessFactor,.48+.065*fingerGloss.y+.055*softMaturity,
+  .55*fingerGloss.x)+fingerDetail.z+.024*fingerDetail.w,.27,.87);
+// More blood reduces green and blue reflectance. Deeper vessels read
+// cooler because the longer red path is preferentially absorbed.
+vec3 absorption=vein*vec3(.38,.132,.066)+perfusion*vec3(.012,.205,.157)
+    +fleck*(.31+.46*ageSkin)*vec3(.7,1.,1.24);
+pigment*=exp(-absorption)*(1.+(.068+.085*softMaturity)*grain+.062*warp*nearSkin-min(.30,.42*recess)-.07*pore+.04*pressure);
+pigment*=1.+fingerDetail.y+fingerGloss.x*fingerGloss.y*vec3(.09,.07,.061);
+diffuseColor.rgb=pigment;
+`;

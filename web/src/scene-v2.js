@@ -237,7 +237,7 @@ function assemble(source,assets,{high,instanceLod},measure=false){
   if(c.kind==='orthographic')camera.zoom=c.zoom??1;
   const target=tuple(c.target??[0,0,0]);
   camera.position.fromArray(c.position??[4,3,6]);camera.up.fromArray(c.up??[0,1,0]);camera.lookAt(target);
-  const effects=source.effects?.length?createSceneEffects(source.effects,objects,scene,source.effectLimits):undefined;
+  const effects=source.effects?.length?createSceneEffects(source.effects,objects,scene,source.effectLimits,source.environment?.sky):undefined;
   const lamps=new Group();scene.add(lamps);let shade;
   for(const l of source.lights??[{kind:'ambient',intensity:1.6},{kind:'directional',direction:[-3,-5,-3],intensity:2}]){
     const color=toColor(l.color), intensity=l.intensity??1;
@@ -297,10 +297,10 @@ function assemble(source,assets,{high,instanceLod},measure=false){
     visual.updateMatrixWorld(true);
     return sample;
   };
-  const updateInstanceLod=(width,height)=>{
+  const updateInstanceLod=(width,height,observer)=>{
     require(!disposed,'scene','disposed');
     require(Number.isFinite(width)&&width>0&&Number.isFinite(height)&&height>0,'instanceLod','expected positive drawing buffer dimensions');
-    return batches.length>0&&updateLevels(batches,camera,width,height,shade?.[0].shadow);
+    return batches.length>0&&updateLevels(batches,camera,width,height,shade?.[0].shadow,observer);
   };
   return {scene,camera,target,objects,environment,syncCommittedBox,updateInstanceLod,...(effects?{effects}:{}),
     ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values(),geometries)}:{}),

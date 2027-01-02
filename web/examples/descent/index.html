@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070e16">
+<title>Nadir · this-3d</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  color-scheme:dark;font:14px system-ui,sans-serif;color:#f5fbff;background:#070e16;
+  --accent:#a3f2d5;--pad:clamp(16px,3.8vw,68px);--edge:clamp(14px,3.4vh,44px);
+}
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden}
+main,canvas{position:absolute;inset:0;width:100%;height:100%}
+canvas{display:block;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.clean-view main>:not(canvas,#status,#transfer,#ff-busy){visibility:hidden!important}
+.clean-view canvas:focus-visible{outline:none}
+#exit-controls{display:none}
+.exiting main>:not(canvas,#status,#transfer,#exit-controls){visibility:hidden}
+.exiting #exit-controls{
+  position:absolute;bottom:max(var(--edge),env(safe-area-inset-bottom));left:50%;
+  transform:translateX(-50%);display:flex;align-items:center;padding:4px;
+  max-width:97%;gap:3px;background:#05131fda;border-radius:26px;border:1px solid #ffffff36;
+}
+#exit-controls button{white-space:nowrap;min-height:38px;font-size:13px}
+#exit-controls kbd{color:#a3f2d5;font:600 11px system-ui}
+#exit-manual{background:#a3f2d5;color:#082521}
+@media(max-width:530px){#exit-controls kbd{display:none}#exit-controls button{padding-inline:9px;font-size:12px}}
+header,footer{
+  position:absolute;left:0;right:0;pointer-events:none;
+  padding-inline:max(var(--pad),env(safe-area-inset-left)) max(var(--pad),env(safe-area-inset-right));
+  text-shadow:0 1px 5px #000a;
+}
+header,nav,button,.brand,.readings,.transport,.speed,.info,.modes{display:flex;align-items:center}
+header{
+  top:0;justify-content:space-between;padding-top:max(var(--edge),env(safe-area-inset-top));
+  padding-bottom:18px;background:linear-gradient(#030c185c,transparent);
+}
+.brand{gap:14px}
+h1{font-size:21px;letter-spacing:.23em;font-weight:640;margin:0}
+.brand svg{height:36px;width:36px;color:var(--accent)}
+.brand span{border-left:1px solid #fff6;padding-left:17px;font-size:15px;letter-spacing:.01em}
+nav{gap:8px}
+button,input,select{cursor:pointer;pointer-events:auto;font:inherit;color:inherit}
+button,select{border:0;background:none;min-height:44px;border-radius:22px;font-size:14px}
+button{justify-content:center;gap:8px;padding:0 12px;text-shadow:inherit}
+button:hover,select:hover{background:#ffffff1a}
+button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+canvas:focus-visible{outline-offset:-4px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+nav button,.speed,.modes button,.perception{background:#061322ad;border:1px solid #ffffff47}
+nav button{padding-inline:15px}
+nav button:hover,.modes button:hover{background:#1b3345ed}
+body:not(.landed) :is(#breeze,#person,#people-controls),.landed #swimmer{display:none}
+header button[aria-pressed=true]{color:#082521;background:var(--accent);text-shadow:none}
+.modes{position:relative;gap:8px;margin-left:auto;margin-right:8px}
+#person{width:112px}
+.perception{position:relative;border-radius:20px}
+.perception span,.perception svg{position:absolute;pointer-events:none;color:var(--accent)}
+.perception span{left:15px;top:5px;font-size:9px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.perception svg{width:15px;right:12px;top:11px}
+#observer,#outfit,#weather-rate,#forest-site{width:144px;min-height:42px;padding:12px 30px 0 15px;font-weight:550}
+#perception-note,.activity{position:absolute;top:calc(100% + 7px);padding:7px 12px;
+  background:#061322ed;border-radius:10px;font-size:12px;line-height:1.45}
+#perception-note{display:none;left:0;width:235px;z-index:1}
+.perception:focus-within #perception-note,.perception:hover #perception-note{display:block}
+.activity{display:none;right:0;color:var(--accent)}
+.wet .activity,.swimming .activity{display:block}
+.swimming .wade,body:not(.swimming) .swim,.under .swim,body:not(.under) .sub{display:none}
+#wave-scale{position:absolute;top:calc(max(var(--edge),env(safe-area-inset-top)) + 53px);
+  left:max(var(--pad),env(safe-area-inset-left));
+  font:600 12px system-ui;color:#fff;padding:6px 12px;border-radius:12px;white-space:nowrap;background:#06161cde;border:1px solid #b2e8ff48;gap:8px;cursor:pointer}
+@media(max-width:980px){
+  body:has(#wave-scale:not([hidden])) .activity{display:none}
+}
+@media(max-width:980px) and (min-height:501px),(max-width:680px){
+  #wave-scale{top:calc(max(var(--edge),env(safe-area-inset-top)) + 103px)}
+}
+@media(max-width:500px){
+  #wave-scale{display:grid;grid-template-columns:auto auto auto;gap:2px 6px;font-size:11px;padding:5px 8px}
+  #wave-scale span{grid-row:1;grid-column:1/-1}
+}
+#wave-scale:hover{background:#102e36}
+#wave-scale b{color:#56dfff} #wave-scale strong{color:#ffb442}
+#swim-controls{position:absolute;display:none;right:max(var(--pad),env(safe-area-inset-right));top:45%;gap:8px;
+  transform:translateY(-42%);flex-direction:column;align-items:end}
+.lakeside #swim-controls,.swimming #swim-controls{display:flex}
+#swim-controls .perception{background:#04121bd4;border-color:#d6edef6b}
+#outfit{width:134px}
+#swim-controls button{touch-action:none;user-select:none;-webkit-touch-callout:none;
+  color:#fafefe;border:1px solid #d6edef6b;background:#04121bd4;padding:0 15px;gap:12px}
+#swim-controls kbd{font:600 11px system-ui;color:var(--accent)}
+#swim-controls button:active,#swim-controls button.held,#swim-controls button[aria-pressed=true]{background:#a3f2d5;color:#082521}
+#swim-controls button.held kbd,#swim-controls button[aria-pressed=true] kbd{color:#082521}
+body:not(.swimming) #swim-controls button:not(#offshore),.swimming #offshore{display:none}
+@media(any-pointer:coarse),(max-width:610px){
+  #swim-controls kbd{display:none}
+  #swim-controls button{padding-inline:11px;font-size:13px}
+}
+@media(max-width:610px) and (min-height:501px){
+  #swim-controls{gap:4px;top:43%}
+  #outfit{width:120px}
+}
+@media(min-height:501px) and (max-height:590px){
+  .swimming #swim-controls{gap:4px;top:42%}
+  .swimming #swim-controls button{min-height:38px}
+}
+@media(max-height:500px){
+  #swim-controls{gap:4px;top:52%}
+  #swim-controls button{padding-inline:8px;min-height:38px;gap:4px}
+  .swimming #swim-controls{display:grid;grid-template-columns:auto auto;justify-items:end;top:49%}
+  .swimming #swim-controls .perception{grid-column:1/-1}
+  .swimming .activity{left:0;right:auto}
+  .swim small{display:none}
+  .swimming #swim-controls kbd{display:none}
+}
+footer{
+  bottom:0;padding-top:28px;padding-bottom:max(var(--edge),env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,#020b1666 45%,#020b16a3);
+}
+.info{justify-content:space-between;gap:12px}
+.readings{margin:0;gap:clamp(20px,3vw,54px);font-variant-numeric:tabular-nums}
+dt{font-size:11px;font-weight:550;letter-spacing:.11em;text-transform:uppercase;color:#dce7f1}
+dd{font-size:clamp(19px,1.8vw,30px);letter-spacing:-.03em;font-weight:500;line-height:1.3;margin:3px 0 0;white-space:nowrap}
+.readings div:first-child{min-width:9.25em}
+.readings div:nth-child(2){min-width:7.25em}
+.hint{font-size:13px;color:#e3ebf2}
+.walk-help,.swim-help,.unlock-help,.landed .flight-help{display:none}
+.landed:not(.locked):not(.swimming) .walk-help,.swimming:not(.locked) .swim-help,.locked .unlock-help{display:inline}
+#stick{display:none;position:absolute;left:max(var(--pad),env(safe-area-inset-left));bottom:calc(100% - 54px);
+  width:clamp(84px,13vmin,114px);aspect-ratio:1;border:1px solid #fff9;border-radius:50%;
+  background:radial-gradient(circle,#071822a8 18%,#091e2759 19%);box-shadow:0 2px 8px #00131c40;
+  color:#e7fff9;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#stick span{position:absolute;width:39%;height:39%;border-radius:50%;background:#a3f2d5da;
+  box-shadow:0 2px 9px #001b2870;border:1px solid #c9ffed;pointer-events:none}
+#stick svg{width:93%;height:93%;stroke-width:.7;pointer-events:none}
+@media(any-pointer:coarse){
+  .landed #stick{display:flex;align-items:center;justify-content:center}
+  .landed .hint{display:none}
+}
+@media(max-height:500px){
+  #stick{bottom:calc(100% - 25px)}
+}
+#result{display:block;width:fit-content;font-variant-numeric:tabular-nums;color:var(--accent);
+  font-size:clamp(11px,1.35vw,15px);line-height:1.55;margin-bottom:12px;padding:5px 10px;
+  background:#061322d9;border-radius:6px;max-width:100%;grid-column:1/-1}
+.transport{gap:10px;margin-top:18px}
+#crossing{font-weight:600;background:#071821c9;border:1px solid #a3f2d578;color:var(--accent)}
+#crossing[aria-pressed=true]{color:#082521;background:var(--accent);text-shadow:none}
+@media(max-width:680px){
+  #crossing{position:absolute;right:var(--pad);bottom:calc(100% - 54px);font-size:13px}
+}
+@media(max-width:680px) and (max-height:500px){
+  #crossing{bottom:calc(100% - 23px)}
+  .lakeside #crossing{position:static}
+  .lakeside #wheel-direction{display:none}
+}
+#play{width:48px;height:48px;flex-shrink:0;border-radius:50%;background:var(--accent);color:#082521}
+#play:hover{background:#defef3}
+#play svg{fill:currentColor;stroke-width:1}
+#play[aria-label="Pause"] .start,#play:not([aria-label="Pause"]) .pause{display:none}
+#direction{min-width:116px;justify-content:flex-start;background:#ffffff0d}
+#direction:disabled{background:transparent;cursor:default}
+#direction:enabled:hover{background:#ffffff25}
+#direction svg{color:var(--accent)}
+#direction.up svg{transform:rotate(180deg)}
+#orbit{margin-left:10px}
+#orbit,#ground{font-size:13px;color:#e5eff9;padding:0 8px}
+#wheel-direction{width:38px;flex:none;padding:0;color:#e5eff9}
+#wheel-direction[aria-pressed=true]{color:var(--accent)}
+#wheel-direction[aria-pressed=true] path{transform:translateY(24px) scaleY(-1)}
+.speed{border-radius:24px;position:relative;margin-left:10px}
+select{appearance:none;min-height:40px;padding:0 28px 0 15px;font-variant-numeric:tabular-nums}
+option{background:#0b1926}
+.speed svg{position:absolute;right:10px;width:14px}
+input{appearance:none;min-width:0;flex:1;height:42px;margin:0;background:transparent;--done:0%}
+input::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--accent) var(--done),#ffffff59 var(--done));height:4px;border-radius:4px}
+input::-webkit-slider-thumb{appearance:none;width:15px;height:15px;margin-top:-5.5px;border-radius:50%;background:var(--accent);box-shadow:0 1px 5px #0007}
+input::-moz-range-track{height:4px;border-radius:4px;background:#ffffff59}
+input::-moz-range-progress{height:4px;border-radius:4px;background:var(--accent)}
+input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;background:var(--accent)}
+#status, noscript{position:absolute;inset:0;display:grid;place-content:center;background:#070e16;text-align:center;padding:24px}
+#status.replay{
+  display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;overflow:auto;
+  padding:max(12px,env(safe-area-inset-top)) var(--pad) max(12px,env(safe-area-inset-bottom));
+  gap:10px;text-align:left;line-height:1.45
+}
+#status.replay h1{font-size:clamp(16px,2vw,24px);letter-spacing:.02em}
+#status.replay h1 small{color:var(--accent);font-size:13px;font-weight:500;display:block;margin-top:3px}
+#status.replay #render-state{color:#bdcbdb;font-size:13px}
+#status .chapters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#status .chapters button{font-size:13px;color:#d9e8f4;border:1px solid #fff3;background:#132434;min-height:38px}
+#status .chapters button[aria-pressed=true]{color:var(--accent);border-color:#a3f2d5a6;background:#102e34}
+#status .chapters .speed{margin-left:auto}
+#status .chapters select{padding-inline:14px;min-height:36px;font-size:13px}
+@media(max-width:440px){
+ #status.replay .chapters button{font-size:12px;padding:0 9px}
+}
+@media(max-height:500px){
+ #status.replay{gap:4px}
+ #status.replay h1 small{display:inline;padding-left:8px}
+ #status.replay #render-state{font-size:12px}
+}
+#weather-demo,#comparison{width:100%;height:0;flex:1 0 145px;object-fit:contain;background:#03090e;border-radius:8px}
+@media(max-aspect-ratio:4/5){
+ #status.replay{justify-content:safe center}
+ #weather-demo,#comparison{flex:0 0 auto;height:auto;aspect-ratio:16/9}
+}
+#comparison{display:grid;place-items:center;container-type:size}
+#comparison figure{position:relative;margin:0;width:min(100%,177.77778cqh);aspect-ratio:16/9;overflow:hidden}
+#comparison img,#compare-seek{position:absolute;inset:0;width:100%;height:100%;display:block}
+#comparison img+img{clip-path:inset(0 0 0 var(--split,50%))}
+#compare-seek{cursor:ew-resize;opacity:0}
+#comparison figure:has(:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+#comparison figure::after{content:'';position:absolute;pointer-events:none;top:0;bottom:0;
+  left:var(--split,50%);width:2px;background:white;box-shadow:0 0 8px #000b}
+#comparison span{position:absolute;left:8px;top:8px;background:#061322d9;padding:5px 10px;
+  border-radius:12px;font-size:13px;font-weight:600;pointer-events:none}
+#comparison span+span{left:auto;right:8px}
+#weather-demo:focus-visible,#status summary:focus-visible{outline:2px solid var(--accent)}
+#status .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#status details{max-width:100%}
+#status .actions button{margin-left:auto;background:var(--accent);color:#082521}
+#status summary{cursor:pointer;color:var(--accent);padding-block:8px}
+#status pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(37vh,19em);overflow:auto;text-align:left}
+#status:not(.replay) .actions{max-width:min(90vw,640px);justify-content:center}
+#status:not(.replay) .actions details{min-width:0}
+#video-note:empty{display:none}
+#status.device-error{
+  max-width:680px;margin:auto;padding:24px;
+  justify-content:safe center;gap:16px;line-height:1.55
+}
+#status.device-error #render-state{font-size:16px;color:#e3edf8}
+#status.device-error #video-note{color:#bfd0de}
+#gpu-checks{display:grid;gap:4px;padding:12px 16px;border-radius:12px;background:#102536;color:#c5efe2}
+#gpu-checks:empty{display:none}
+.device-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.device-links a,.device-links button{
+  display:inline-flex;align-items:center;border:1px solid #fff4;border-radius:22px;
+  padding:0 16px;min-height:44px;text-decoration:none;color:#fff
+}
+.device-links a:first-child{background:var(--accent);color:#082521}
+.device-links input{flex:1 0 100%;width:100%;padding:0 12px;border:1px solid #fff4;border-radius:8px;background:#102536}
+#status.device-error .actions{border-top:1px solid #fff2;padding-top:12px}
+#status.device-error .actions button{background:#102536;color:#e3edf8}
+#status.device-error .actions details[open]{width:100%}
+[hidden]{display:none!important}
+@media(max-width:850px){
+  .hint,#gpu-rate{display:none}
+  .readings div:first-child,.readings div:nth-child(2){min-width:0}
+  .readings{gap:32px}
+  .transport{gap:5px}
+  #orbit,.speed{margin-left:0}
+}
+@media(max-width:1240px){
+  nav button:not(#views) span{display:none}
+  nav button:not(#views){width:44px;padding:0}
+}
+@media(max-width:980px){
+  header{display:grid;grid-template-columns:1fr auto;row-gap:7px}
+  .modes{grid-column:1/-1;grid-row:2;justify-self:start;margin:0}
+  nav{grid-column:2;grid-row:1}
+}
+@media(max-width:610px){
+  h1{font-size:17px}
+  .brand{gap:9px}
+  .brand svg{width:30px}
+  .brand span,nav button span,#direction span{display:none}
+  .modes{gap:6px}
+  .modes button{font-size:13px;gap:5px;padding-inline:9px}
+  #person{width:96px}
+  #observer{width:132px}
+  nav button,#direction{width:42px;padding:0;min-width:0;justify-content:center}
+  #play{width:44px;height:44px}
+  #orbit,#ground{padding:0 4px;font-size:12px}
+  select{font-size:13px;padding:0 21px 0 10px}
+  .speed svg{right:6px}
+  .readings{gap:clamp(12px,5vw,26px)}
+  dt{font-size:10px}
+  dd{font-size:clamp(16px,4.7vw,21px)}
+}
+@media(max-width:420px){
+  .brand svg{display:none}
+  nav{gap:4px}
+}
+@media(max-width:350px){
+  .brand svg{display:block}
+  h1{position:absolute;clip-path:inset(50%)}
+  .modes button svg{display:none}
+  #person{width:76px}
+}
+@media(max-width:470px){
+  footer{display:grid;grid-template-columns:auto auto auto 1fr auto auto;align-items:center;gap:12px 5px}
+  #result{grid-row:1;margin:0}
+  .info{grid-column:1/-1;grid-row:2;padding-right:60px}
+  .transport{display:contents}
+  .speed{grid-column:4/-1;grid-row:2;justify-self:end}
+  .readings{gap:clamp(10px,4vw,16px)}
+}
+@media(max-height:500px){
+  :root{--edge:8px;--pad:18px}
+  header{padding-bottom:18px}
+  .modes{justify-self:end;min-width:236px}
+  footer{padding-top:36px}
+  .transport{margin-top:5px}
+  dd{font-size:17px;margin-top:0}
+  dt{font-size:9px}
+  .hint{display:none}
+}
+#atlas{position:absolute;left:var(--pad);top:37%;background:#030e1bc9;
+ border:1px solid #9fc2cb4d;border-radius:20px;padding:15px;max-width:221px}
+#atlas strong{display:block;color:var(--accent);font-weight:550;margin-bottom:5px}
+#atlas output{display:block;font-variant-numeric:tabular-nums;font-size:13px;margin:6px 0 11px}
+#atlas button{background:#173243;border:1px solid #ffffff38;width:100%;min-height:40px}
+#atlas button+button{margin-top:5px}
+#atlas #land-here{background:var(--accent);color:#082521;font-weight:600}
+#aim{display:none;pointer-events:none;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+ width:19px;height:19px;color:white;filter:drop-shadow(0 1px 2px #00121e)}
+.planet #aim,.steering #aim{display:block}
+#aim-coords{position:absolute;left:50%;top:calc(50% + 24px);transform:translateX(-50%);
+  pointer-events:none;white-space:nowrap;font:500 13px ui-monospace,monospace;
+  color:#e7fff8;background:#031621dc;padding:7px 12px;border-radius:20px}
+.steering canvas{cursor:grabbing}
+.planet .flight-help{display:none}
+#transfer{position:absolute;left:50%;top:24%;transform:translateX(-50%);display:flex;align-items:center;
+  gap:10px;padding:4px 5px 4px 14px;max-width:95%;width:max-content;border-radius:22px;
+  color:#e4fbfa;background:#02101cd6;font-size:13px;font-weight:450;pointer-events:none}
+#transfer button{color:var(--accent);min-height:34px;background:#a3f2d514;font-size:13px}
+@media(max-height:500px){#transfer{top:35%}}
+#wet-cloth{position:absolute;left:var(--pad);top:calc(120px + var(--edge));background:#02101cc4;
+ font-variant-numeric:tabular-nums;border-radius:18px;padding:7px 12px;color:var(--accent);pointer-events:none}
+@media(max-width:850px),(max-height:510px){
+ #atlas{top:auto;bottom:calc(111px + var(--edge));right:var(--pad);max-width:none;padding:6px 10px;
+  font-size:12px;border-radius:16px;align-items:center;gap:6px;flex-wrap:wrap}
+ #atlas:not([hidden]){display:flex}
+ #atlas strong,#atlas output{margin:0}
+ #atlas output{margin-right:auto;font-size:12px}
+ #atlas button{width:auto;font-size:12px;min-height:34px;padding-inline:9px}
+ #atlas button+button{margin-top:0}
+ #wet-cloth{font-size:12px}
+}
+@media(max-height:510px) and (min-width:500px){
+ #atlas{top:30%;bottom:auto;right:auto;max-width:182px}
+ #atlas strong{display:none}
+ #atlas #land-here{width:100%}
+ #atlas #rotate,#atlas #pole{flex:1;padding-inline:3px}
+ #atlas #rotate span{display:none}
+ #wet-cloth{top:56%;max-width:110px}
+}
+@media(max-width:500px){#atlas{bottom:calc(108px + var(--edge))}}
+#snow-controls:not([hidden]),#weather-controls{
+  position:absolute;display:flex;align-items:center;gap:3px;left:var(--pad);top:calc(var(--edge) + 56px);
+  background:#061624db;padding:4px;border:1px solid #fff4;border-radius:22px;font-variant-numeric:tabular-nums
+}
+#snow-controls button{min-height:36px;font-size:13px}
+#snow-controls button[aria-pressed=true]{color:#082521;background:var(--accent)}
+#snow-depth{color:var(--accent);padding:0 10px;font-size:13px}
+@media(max-width:980px){#snow-controls:not([hidden]),#weather-controls{top:calc(var(--edge) + 104px)}}
+@media(max-width:550px),(max-height:430px){
+  #snow-controls button{padding-inline:9px}
+  #snow-depth{padding:0 5px}
+}
+#hail-track{
+ position:absolute;bottom:max(var(--edge),env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+ width:min(494px,96%);padding:11px 16px 9px 10px;border-radius:20px;display:grid;align-items:center;
+ grid-template-columns:42px 1fr auto;column-gap:10px;border:1px solid #ffffff3d;background:#05131fe8;
+ font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45;box-shadow:0 6px 24px #0002;
+}
+#hail-track button{grid-row:1/3;min-height:40px;padding:0;background:var(--accent);color:#082521}
+#hail-track button:before{content:'';border-block:7px solid transparent;border-left:11px solid;margin-left:3px}
+#hail-track [data-playing=true]:before{height:13px;width:4px;border:0;border-inline:3px solid;margin:0}
+#hail-track strong{color:var(--accent)}
+#hail-track time{grid-area:2/3;color:#b9c9d2;justify-self:end}
+#hail-track span{justify-self:end}
+#hail-track input{width:100%;margin:1px 0;height:22px;accent-color:var(--accent)}
+main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
+@media(max-height:500px){
+ main:has(>#hail-track:not([hidden])) :is(.modes,#weather-controls>:not(#precipitation)){display:none}
+ main:has(>#hail-track:not([hidden])) #weather-controls{top:calc(var(--edge) + 47px);border:0;left:var(--pad);right:auto}
+ main:has(>#hail-track:not([hidden])) #precipitation{left:0;right:auto}
+}
+@media(max-width:474px){
+ #hail-track{grid-template-columns:36px 1fr auto;padding:7px 12px 6px 8px;gap:0 9px;font-size:12px}
+ #hail-track button{grid-row:1/4;min-height:36px}
+ #hail-track span{grid-row:2;grid-column:2/4;justify-self:start}
+ #hail-track time{grid-area:1/3}
+ #hail-track input{grid-column:2/4}
+}
+#precipitation::before{content:'';width:14px;height:14px;display:inline-block;
+ background:radial-gradient(circle at 5.5px 5.5px,transparent 3.5px,currentColor 4px 5px,transparent 5.5px),
+ linear-gradient(45deg,transparent 40%,currentColor 42% 60%,transparent 62%) right bottom/6px 6px no-repeat}
+#precipitation:is(:hover,[aria-pressed=true]){background:var(--accent);color:#082521}
+#precipitation{display:flex;align-items:center;min-height:32px;position:absolute;top:calc(100% + 6px);left:0;padding:5px 11px;background:rgba(7,22,32,.84);
+  color:var(--accent);border-radius:16px;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
+.landed:has(#snow-controls:not([hidden])) #precipitation{left:auto;right:0}
+#weather-controls{padding:0;gap:0;border-radius:24px}
+#sun-control{width:41px;border-radius:0 22px 22px 0;border-left:1px solid #fff3;color:var(--accent);padding:0}
+#sun-control svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round}
+#solar-panel{width:min(330px,94vw);max-height:92dvh;background:#0a1a29f5;color:#f5fbff;
+  padding:22px;border:1px solid #ffffff36;border-radius:22px;box-shadow:0 14px 40px #0005}
+#solar-panel::backdrop{background:#04131e29}
+#solar-panel h2{font-size:18px;margin:0}
+#solar-panel p{font-size:13px;color:#c3d6e5;margin:6px 0 16px}
+#solar-panel label{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#solar-panel input,#solar-panel select{flex:none;appearance:auto;width:149px;min-height:40px;padding:5px 10px;
+  background:#162f42;border:1px solid #ffffff26;border-radius:12px}
+#solar-panel .solar-actions{display:flex;justify-content:space-between;margin-top:8px}
+#solar-panel button[type=submit]{background:var(--accent);color:#082521;border-radius:24px;padding:0 20px}
+#solar-panel [role=status]{font-size:13px;color:var(--accent)}
+@media(max-width:390px){#weather-controls{left:6px}#sun-control{width:36px}#through-cloud{padding:0 6px}}
+#weather-controls .perception{border:0;background:transparent}
+#weather-rate{width:87px}
+#forest-site{width:115px}
+#through-cloud{font-size:13px;border-inline:1px solid #fff3;border-radius:0}
+.landed #through-cloud{min-height:36px;padding:0 9px}
+@media(max-width:365px){
+ #through-cloud{padding:0 7px}
+ #weather-rate{width:78px}
+ #forest-site{width:100px;padding-right:20px}
+}
+.landed:has(#snow-controls:not([hidden])) #weather-controls{left:auto;right:var(--pad)}
+@media(max-width:610px){
+ .landed:has(#snow-controls:not([hidden])) #weather-controls{right:6px}
+ .landed:has(#snow-controls:not([hidden])) #weather-controls>:is(#through-cloud,label:has(#forest-site)){display:none}
+ #snow-controls:not([hidden]){left:6px}
+}
+@media(max-width:365px){
+ #snow-controls:not([hidden]){left:3px;gap:0;padding:1px}
+ #snow-controls button{font-size:11px;padding-inline:4px}
+ #snow-depth{padding-inline:2px;font-size:11px}
+ .landed:has(#snow-controls:not([hidden])) #weather-controls{right:3px}
+}
+@media(max-height:460px){
+ #weather-controls{top:calc(var(--edge) + 52px)}
+ #through-cloud{min-height:36px;padding:0 9px}
+ #weather-rate{width:87px}
+}
+/* Keep the weather dial below the perception controls on short screens. */
+@media(max-width:980px) and (max-height:460px){
+ #weather-controls{top:calc(var(--edge) + 104px)}
+}
+.relay-controls{position:absolute;right:var(--pad);top:calc(var(--edge) + 54px);display:flex;gap:6px;max-width:55vw;flex-wrap:wrap;justify-content:flex-end}
+.relay-controls button,#ff-busy button{border:1px solid #cfe7ff45;background:#081726e8;border-radius:22px;padding:0 12px;touch-action:none}
+#free-flight{background:#01040a;user-select:none;isolation:isolate}
+.ff-top,.ff-panel,.ff-mode{position:absolute;text-shadow:0 1px 5px #000b}
+.ff-top,.ff-panel{left:0;right:0;pointer-events:none}
+.ff-top,.ff-weather,.ff-bar,.ff-metrics{display:flex;align-items:center}
+.ff-top{top:0;padding:max(var(--edge),env(safe-area-inset-top)) var(--pad) 20px;gap:12px;
+ background:linear-gradient(#000c194d,transparent)}
+.ff-logo{display:flex}
+.ff-top .brand{margin-right:auto;gap:10px}
+.ff-weather,#ff-home,.ff-top>select,.ff-mode div{background:#081726e8;border:1px solid #cfe7ff45}
+.ff-weather,#ff-home,.ff-top>select{pointer-events:auto;border-radius:28px;height:44px}
+.ff-top>select{appearance:auto;width:80px;padding:0 10px}
+.ff-mode button{background:#173243;padding-inline:12px;margin:6px 0}
+.ff-mode button[aria-pressed=true]{color:var(--accent)}
+.ff-mode[open]{z-index:5}
+.ff-mode div{max-height:calc(100dvh - 120px);overflow-y:auto}
+.ff-mode summary{background:#02101e99;width:fit-content;padding:4px 10px;border-radius:18px}
+@media(max-width:720px){
+  .relay-controls{top:calc(var(--edge) + 85px);max-width:94vw;gap:4px}
+  .relay-controls button{font-size:12px;padding:0 9px;min-height:36px}
+  .ff-top>select{width:63px;font-size:12px;padding:0 6px}
+}
+@media(max-width:440px){
+  .ff-top:has(>select) .brand svg{display:none}
+  .ff-top:has(>select) .ff-weather label{display:none}
+}
+@media(max-width:345px){.ff-top .brand{display:none}}
+.ff-weather{gap:7px;padding-left:14px}
+.ff-weather svg,.ff-mode summary::marker,.ff-metrics small{color:var(--accent)}
+#ff-weather{appearance:auto;padding:0 4px;min-height:36px;margin-right:10px}
+#ff-home{width:44px}
+.ff-mode{left:var(--pad);top:calc(max(var(--edge),env(safe-area-inset-top)) + 48px);font-size:13px;z-index:2}
+.ff-mode summary{cursor:pointer;color:#deedf6;min-height:28px}
+.ff-mode div{width:min(300px,89vw);border-radius:16px;padding:16px;line-height:1.55}
+#ff-retry{margin:8px 0 0;color:var(--accent);background:#173243}
+#ff-stick{position:absolute;left:var(--pad);bottom:calc(158px + var(--edge));width:106px;aspect-ratio:1;
+ border-radius:50%;touch-action:none;border:1px solid #ffffff74;background:#06192560;cursor:grab}
+#ff-stick div{margin:31%;width:38%;aspect-ratio:1;border:1px solid #ffffffb8;border-radius:50%;background:#c9f8ed99}
+#ff-stick:active{cursor:grabbing}
+#ff-zoom{min-width:28px}
+@media(min-width:1000px) and (pointer:fine){#ff-stick{opacity:.52}#ff-stick:hover{opacity:1}}
+@media(max-height:490px){#ff-stick{bottom:92px;width:78px}}
+.ff-target,#ff-busy{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+.ff-target{filter:drop-shadow(0 1px 2px #001);width:26px;height:26px}
+#ff-busy{margin-top:42px}
+#ff-busy.relay-error{pointer-events:auto;background:#081726f2;border:1px solid #cfe7ff45;width:min(440px,90vw);border-radius:16px;text-align:center;padding:18px;line-height:1.55;font-size:14px;white-space:normal;margin:0;z-index:3}
+.relay-error strong{display:block;font-size:16px;margin-bottom:6px}
+.relay-error div{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:14px}
+#ff-busy button{min-height:40px;color:inherit;cursor:pointer}
+.ff-panel{bottom:max(var(--edge),env(safe-area-inset-bottom));margin:auto;width:min(760px,100% - 2*var(--pad));padding:12px 14px 10px;
+ background:#041321bd;border:1px solid #d5faff30;border-radius:26px}
+.ff-bar,.ff-metrics{max-width:740px;margin:auto}
+.ff-metrics{font-variant-numeric:tabular-nums;justify-content:space-between;font-size:15px;padding:0 8px 6px}
+.ff-metrics small{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.14em;font-weight:650;margin-bottom:4px}
+.ff-metrics div:last-child{text-align:right}
+.ff-bar{pointer-events:auto;border-radius:48px;padding:5px;gap:12px}
+#ff-travel{min-width:108px;background:var(--accent);color:#082521;font-weight:650;text-shadow:none}
+#ff-travel:hover{background:#d9fff0}
+.ff-help{text-align:center;color:#dbe7f0;font-size:12px;margin-top:4px}
+@media(max-width:600px){
+ .ff-top,.ff-top .brand{gap:7px}
+ .ff-top h1{font-size:16px}
+ .ff-weather{gap:4px;padding-left:10px;font-size:12px}
+ .ff-weather svg{display:none}
+ .ff-panel{padding:10px 6px}
+ .ff-bar{gap:2px;padding:3px}
+ .ff-bar button{font-size:12px;padding:0 7px}
+ #ff-travel{min-width:83px}
+ .ff-metrics{font-size:clamp(10px,3.1vw,15px);padding-inline:0}
+ #ff-coords{font-size:min(3vw,14px)}
+ .ff-bar button{padding-inline:5px}
+ .ff-metrics small{font-size:9px}
+ .ff-help{font-size:clamp(10px,2.7vw,12px)}
+}
+@media(max-height:500px){
+ .ff-help{display:none}
+ .ff-bar{padding:2px}
+ .ff-bar button{min-height:36px}
+ .ff-metrics{font-size:13px;padding-bottom:5px}
+ .ff-metrics small{display:none}
+ .ff-panel{padding:7px 10px}
+ .ff-mode{top:calc(var(--edge) + 43px)}
+}
+#gpu-tour{
+  position:absolute;top:var(--edge);left:var(--pad);width:min(360px,100% - 2*var(--pad));
+  max-height:calc(100% - 2*var(--edge));overflow:auto;
+  padding:18px 20px;border:1px solid #fff3;border-radius:20px;
+  background:#061322eb;font-variant-numeric:tabular-nums;line-height:1.55
+}
+#gpu-tour h1{font-size:15px;letter-spacing:.08em;margin-bottom:6px;color:var(--accent)}
+#gpu-tour small{display:block;color:#c1d0dc;overflow-wrap:anywhere}
+#gpu-tour p{margin:12px 0}
+#gpu-tour table{width:100%;text-align:right;border-collapse:collapse}
+#gpu-tour :is(th,td){padding:6px 0;border-top:1px solid #fff2}
+#gpu-tour :is(th,td):first-child{text-align:left}
+#gpu-tour footer{position:static;display:flex;gap:8px;padding:8px 0 0;background:none;pointer-events:auto}
+#gpu-tour button:first-child{background:var(--accent);color:#082521}
+@media(max-height:460px){
+ #gpu-tour{padding:10px 14px;font-size:13px;line-height:1.2}
+ #gpu-tour p{margin:6px 0}
+ #gpu-tour :is(th,td){padding:3px 0}
+ #gpu-tour:has(table:not([hidden])) small{display:none}
+ #gpu-tour button{min-height:34px}
+ #gpu-tour footer{padding-top:4px}
+}
+#people-controls{position:absolute;z-index:11;right:var(--pad);top:27%;--room:55dvh}
+@media(max-width:720px){#people-controls{right:12px;top:26%;--room:58dvh}}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<main>
+ <canvas tabindex="0" aria-label="De l’orbite au sol. Glisse ou utilise les flèches pour regarder. Molette pour zoomer. ZQSD ou WASD pour rejoindre le sol et marcher ou nager, Maj pour courir, E pour sprinter et V pour changer de vue. En troisième personne, B ou deux appuis sur l’écran tactile pour rapprocher ou éloigner la caméra. Double-clic pour suivre la souris, Échap pour la libérer. M pour masquer ou afficher les commandes."></canvas>
+ <header>
+  <div class="brand">
+   <svg viewBox="0 0 36 36" aria-hidden="true"><ellipse cx="18" cy="12" rx="16" ry="7"/><path d="M7 16 18 32 29 16M18 2v17"/><circle cx="18" cy="12" r="2" fill="currentColor"/></svg>
+   <h1>NADIR</h1><span title="Scène complète avec WebGL 2">this-3d · WebGL 2</span>
+  </div>
+  <div class="modes" role="group" aria-label="Perception et exploration">
+   <label class="perception">
+    <span>Perception · LOD</span>
+    <select id="observer" aria-label="Perception et niveau de détail" aria-describedby="perception-note">
+     <option value="human" selected>Humain</option><option value="eagle">Aigle</option>
+     <option value="plane">Avion</option><option value="cat">Chat</option>
+    </select>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    <small id="perception-note">Le niveau de détail s’adapte au champ de vision. Ton personnage et sa position restent inchangés.</small>
+   </label>
+   <button id="swimmer" title="Rejoindre le nageur dans l’eau en vue rapprochée"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="17.5" cy="10.5" r="2.5"/><path d="m3 14 8-5 3 4m-3-4L8 5l5-2M2 16q2.5 2 5 0t5 0 5 0 5 0M2 20q2.5 2 5 0t5 0 5 0 5 0"/></svg><span>Nage</span></button>
+   <button id="person" aria-label="Vue à la troisième personne" aria-pressed="false" aria-keyshortcuts="V" title="Passer en troisième personne (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5"/><path d="M5 21v-2a7 6 0 0 1 14 0v2"/></svg><span>1re pers.</span></button>
+   <button id="lake" aria-label="Aller au bord du lac en troisième personne" title="Aller au bord du lac · Avance pour nager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7q2 2 5 0t5 0 5 0 5 0M2 12q2 2 5 0t5 0 5 0 5 0M2 17q2 2 5 0t5 0 5 0 5 0"/></svg><span>Lac</span></button>
+   <span class="activity" role="status"><span class="wade">Pieds dans l’eau</span><span class="swim">Nage<small> · Glisse pour tourner</small></span><span class="sub">En plongée</span></span>
+  </div>
+  <nav aria-label="Caméra">
+   <button id="breeze" aria-label="Animer l’eau et la prairie à l’arrêt" aria-pressed="true" title="Animer l’eau et la prairie à l’arrêt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h9a3 3 0 1 1-3 3"/></svg></button>
+   <button id="spawn" hidden title="Revenir au début du sentier" aria-label="Revenir au début du sentier"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 10c0 5-7.5 12-7.5 12S4.5 15 4.5 10a7.5 7.5 0 1 1 15 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Départ</span></button>
+   <button id="views" aria-label="Vues au sol"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 2 5-6 6 7"/></svg><span>Vues</span></button>
+   <button id="home" title="Recentrer" aria-label="Recentrer la vue"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg><span>Recentrer</span></button>
+   <button id="save" title="Télécharger l’image PNG" aria-label="Télécharger l’image PNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2Z"/><circle cx="12" cy="13" r="4"/></svg><span>PNG</span></button>
+  </nav>
+ </header>
+ <output hidden id="aim-coords" aria-label="Destination en vol"></output>
+ <svg id="aim" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4"/><path d="M1 10h3m12 0h3M10 1v3m0 12v3"/></svg>
+ <div id="atlas" hidden>
+   <strong>Glisse le globe · WASD ou ZQSD pour explorer ici</strong>
+   <output id="coords" aria-label="Coordonnées au centre du globe" aria-live="off"></output>
+   <button id="land-here" title="Descendre au point visé au centre">Descendre ici</button>
+   <button id="rotate" title="Déplacer la vue de 90° vers l’est"><span>Tourner de</span> 90°</button>
+   <button id="pole" title="Centrer la planète sur le pôle nord">Pôle Nord</button>
+ </div>
+ <div id="weather-controls" role="group" aria-label="Atmosphère et forêts">
+  <label class="perception">
+   <span>Météo</span>
+   <select id="weather-rate" aria-label="Vitesse de la météo" title="Indépendante de la vitesse de vol">
+    <option value="0">Figée</option><option value="1" selected>1×</option>
+    <option value="10">10×</option><option value="30">30×</option><option value="120">120×</option>
+   </select>
+   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </label>
+  <button id="precipitation" type="button" aria-pressed="false" hidden title="Examiner les précipitations à la loupe"></button>
+  <button id="through-cloud" title="Traverser les nuages au point visé">Traverser</button>
+  <label class="perception">
+   <span>Sites</span>
+   <select id="forest-site" aria-label="Explorer les sites" title="Explorer les paysages, les forêts et le bourg">
+    <option value="" selected disabled>Explorer</option>
+    <optgroup label="Lumière et paysages">
+     <option value="#contrejour">Vallée à contre-jour</option>
+     <option value="#pins">Pins du soir</option>
+     <option value="#lisiere">Lisière</option>
+     <option value="#cimes">Cimes</option>
+     <option value="#jogging">Course au bord du lac</option>
+     <option value="#foret">Sous-bois</option>
+    </optgroup>
+    <optgroup label="De près">
+     <option value="#feuilles">Feuilles au soleil</option>
+     <option value="#nervures">Nervures</option>
+     <option value="#aiguilles">Aiguilles de pin</option>
+     <option value="#epicea">Épicéa</option>
+     <option value="#ramure">Ramure</option>
+     <option value="#racines">Racines</option>
+    </optgroup>
+    <optgroup label="Dans le bourg">
+     <option value="#bourg">Bourg et rivière</option>
+     <option value="#pont">Pont à pied</option>
+     <option value="#arcades">Rue des commerces</option>
+     <option value="#visage">Portrait au bourg</option>
+    </optgroup>
+    <optgroup label="Régions · même altitude">
+     <option value="4,122">Feuillus humides</option>
+     <option value="39,-84">Forêt mixte</option>
+     <option value="-63,-174">Pinède sèche</option>
+     <option value="-48,-140">Sapinière froide</option>
+    </optgroup>
+   </select>
+   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </label>
+  <button id="sun-control" title="Soleil · Heure locale et saison" aria-label="Régler le soleil" aria-haspopup="dialog">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
+  </button>
+ </div>
+ <dialog id="solar-panel" aria-labelledby="solar-title">
+  <form>
+   <h2 id="solar-title">Lumière du soleil</h2>
+   <p id="solar-site"></p>
+   <label>Heure locale<input id="solar-hour" type="time" required></label>
+   <label>Saison<select id="solar-day">
+    <option value="80">21 mars</option><option value="172">21 juin</option>
+    <option value="266">23 septembre</option><option value="355">21 décembre</option>
+   </select></label>
+   <p>Heure solaire au point visé. La lumière varie avec la latitude et la longitude.</p>
+   <div id="solar-state" role="status"></div>
+   <div class="solar-actions"><button type="button" id="solar-cancel">Annuler</button><button type="submit">Appliquer</button></div>
+  </form>
+ </dialog>
+ <div id="snow-controls" hidden role="group" aria-label="Marche dans la neige">
+  <button id="tracks" aria-pressed="false" title="Regarder ses traces derrière soi et revenir (T)">Mes pas</button>
+  <button id="snow" aria-pressed="false" title="Accumulation accélérée, normale ou arrêtée (F)">Neige</button>
+  <span id="snow-depth" title="Épaisseur de neige fraîche"></span>
+ </div>
+ <output id="wet-cloth" hidden title="Fraction d’humidité de la tenue"></output>
+ <button id="wave-scale" hidden aria-pressed="false" aria-keyshortcuts="I"
+  title="Basculer entre le sillage hors vent et les rides de contact (I)">
+  <b>−5 cm</b><span>Sillage hors vent</span><strong>+5 cm</strong> ⇄
+ </button>
+ <div id="swim-controls" role="group" aria-label="Tenue, nage et immersion">
+  <label class="perception">
+   <span>Tenue</span>
+   <select id="outfit" aria-label="Tenue du personnage">
+    <option value="wetsuit">Néoprène</option>
+    <option value="hiking" selected>Randonnée</option>
+   </select>
+   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </label>
+  <button id="offshore" title="Rejoindre la zone de plongée">Au large</button>
+  <button id="cruise" aria-pressed="false" aria-keyshortcuts="N" title="Nager dans la direction du personnage (N)"><span>Nage auto</span><kbd>N</kbd></button>
+  <button id="overhead" aria-keyshortcuts="H" title="Revenir au-dessus du nageur (H)">Vue du dessus <kbd>H</kbd></button>
+  <button id="waves" aria-pressed="false" aria-keyshortcuts="O" title="Isoler les hauteurs calculées hors vent (O)">Ondes <kbd>O</kbd></button>
+  <button id="rise" aria-keyshortcuts="Space" title="Maintenir pour remonter plus vite">↑ Remonter <kbd>Espace</kbd></button>
+  <button id="dive" aria-keyshortcuts="C" title="Maintenir pour descendre dans l’eau profonde">↓ Plonger <kbd>C</kbd></button>
+ </div>
+ <footer>
+  <div id="stick" aria-hidden="true">
+   <svg viewBox="0 0 24 24"><path d="m10 3 2-1.6L14 3M3 10l-1.6 2L3 14m7 7 2 1.6 2-1.6m7-11 1.6 2-1.6 2"/></svg><span></span>
+  </div>
+  <output id="result" hidden title="Moyenne des images par seconde et 95e centile du temps entre deux images"></output>
+  <div class="info">
+   <dl class="readings">
+    <div><dt>Hauteur sol</dt><dd id="height">—</dd></div>
+    <div><dt>Maille fine</dt><dd id="spacing">—</dd></div>
+    <div id="gpu-rate" hidden title="Temps GPU médian des cinq dernières mesures. Budget pour 60 i/s · 16,7 ms"><dt>Temps GPU</dt><dd id="gpu-cost">—</dd></div>
+    <div id="rate" hidden><dt>Cadence</dt><dd id="fps">—</dd></div>
+   </dl>
+   <div class="hint">
+    <span class="flight-help">Clic droit ou Ctrl + glisser pour viser · Molette ou défilement à deux doigts pour zoomer</span>
+    <span class="walk-help">ZQSD / WASD · Maj pour courir · E pour sprinter · V pour la vue · B pour le plan rapproché en 3e pers. · Double-clic pour suivre la souris</span>
+    <span class="swim-help">Glisse pour regarder · ZQSD / WASD pour diriger · N pour la nage auto · H pour la vue du dessus</span>
+    <span class="unlock-help">ZQSD / WASD · Maj pour courir · E pour sprinter · V pour la vue · Échap pour libérer la souris</span>
+   </div>
+  </div>
+  <div class="transport">
+   <button id="play" aria-label="Lecture" title="Lecture">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="start" d="M6 3.5 21 12 6 20.5Z"/><path class="pause" d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>
+   </button>
+   <button id="direction" title="Inverser le trajet" aria-label="Descente. Inverser le trajet">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg><span>Descente</span>
+   </button>
+   <button id="orbit">Orbite</button>
+   <input type="range" id="seek" min="0" max="2200" value="0" aria-label="Position sur le trajet de l’orbite au sol">
+   <button id="ground" title="Explorer ici · WASD ou ZQSD">Sol</button>
+   <button id="wheel-direction" aria-label="Inverser le zoom de la molette et du pavé tactile" aria-pressed="false" title="Inverser le sens du zoom">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="12" height="18" rx="6"/><path d="M8 7v4m11-6v14m-3-3 3 3 3-3"/></svg>
+   </button>
+   <button id="crossing" aria-pressed="false" title="De l’orbite à la plongée · Trajet guidé">Traversée</button>
+   <label class="speed">
+    <select id="speed" aria-label="Vitesse de lecture">
+     <option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option>
+    </select>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+   </label>
+  </div>
+ </footer>
+ <section id="hail-track" aria-label="Formation du grêlon en accéléré" hidden>
+  <button type="button" aria-label="Pause"></button>
+  <strong></strong><span></span>
+  <input type="range" min="0" max="1000" value="0" aria-label="Temps depuis la formation de la neige roulée">
+  <time title="Minutes et secondes simulées"></time>
+ </section>
+ <div id="exit-controls" role="group" aria-label="Sortie du lac">
+  <button id="exit-replay">Rejouer <kbd>R</kbd></button>
+  <button id="exit-rate">Ralenti</button>
+  <button id="exit-manual">Piloter</button>
+ </div>
+ <div id="transfer" hidden><span role="status"></span><button id="cancel-transfer" title="Retour à l’orbite (Échap)">Annuler</button></div>
+ <div id="status">
+  <h1 hidden>Nadir · Au-dessus des cimes<small>Capture du moteur · Météo accélérée 30×</small></h1>
+  <template>
+   <video id="weather-demo" preload="none" hidden controls playsinline loop muted
+     aria-label="Enregistrement de la descente dans les nuages de Nadir"></video>
+   <div id="comparison" hidden>
+    <figure>
+     <img id="weather-start" alt="Au début du plan fixe">
+     <img id="weather-end" alt="Même position, 210 secondes plus tard">
+     <span>Départ</span><span>+ 3 min 30</span>
+     <input id="compare-seek" type="range" min="0" max="1000" value="500"
+       aria-label="Déplacer la séparation entre les deux captures">
+    </figure>
+   </div>
+   <div class="chapters" role="group" aria-label="Séquences de la capture">
+    <button data-start="0" aria-pressed="true">Plan fixe</button>
+    <button data-start="7" aria-pressed="false">Traversée</button>
+    <button id="compare-weather" aria-pressed="false">Comparer</button>
+    <label class="speed">
+     <select id="replay-rate" aria-label="Vitesse de la vidéo">
+      <option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option>
+     </select>
+    </label>
+   </div>
+  </template>
+  <span id="render-state" role="status">Préparation du relief…</span>
+  <span id="video-note" role="status"></span>
+  <div class="actions" hidden>
+   <details><summary>Diagnostic technique</summary><pre tabindex="0"></pre></details>
+   <button type="button">Relancer la 3D</button>
+  </div>
+ </div>
+ <noscript>Active JavaScript pour explorer ce relief en 3D.</noscript>
+</main>
+<template id="software-flight">
+ <main id="free-flight">
+  <canvas tabindex="0" aria-label="Vol libre autour du globe. Glisse pour tourner, fais défiler ou pince pour changer d’altitude. Au sol, déplace-toi avec ZQSD, WASD ou le joystick. M pour masquer ou afficher les commandes."></canvas>
+  <div class="ff-top">
+   <div class="brand"><div class="ff-logo"></div><h1>NADIR</h1></div>
+   <div class="ff-weather">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17a4 4 0 1 1 0-8 6 6 0 0 1 11.6 1.5a3.3 3.3 0 0 1-.7 6.5Z"/></svg>
+    <label for="ff-weather">Météo</label>
+    <select id="ff-weather" aria-label="Vitesse de la météo">
+     <option value="0">Figée</option><option value="1" selected>1×</option>
+     <option value="10">10×</option><option value="30">30×</option><option value="120">120×</option>
+    </select>
+   </div>
+   <button id="ff-home" title="Recentrer la vue sur le lac" aria-label="Recentrer sur le lac"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
+  </div>
+  <details class="ff-mode">
+   <summary>Mode allégé · CPU</summary>
+   <div><strong id="ff-reason"></strong> Le rendu logiciel permet de descendre et de marcher en vue subjective. Les personnages, la plongée et les matériaux détaillés demandent WebGL 2.
+    <button id="ff-retry">Réessayer WebGL 2</button>
+   </div>
+  </details>
+  <div id="ff-busy" role="status">Calcul du globe…</div>
+  <svg class="ff-target" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="5"/><path d="M16 3v5m0 16v5M3 16h5m16 0h5"/></svg>
+  <div id="ff-stick" hidden aria-label="Joystick de marche" role="group"><div></div></div>
+  <div class="ff-panel">
+   <div class="ff-metrics">
+    <div><small>Altitude</small><span id="ff-height">—</span></div>
+    <div><small>Destination</small><span id="ff-coords">—</span></div>
+    <div><small>Rendu</small><span id="ff-fps">—</span></div>
+   </div>
+   <div class="ff-bar">
+    <button id="ff-orbit">Orbite</button>
+    <input id="ff-zoom" type="range" min="0" max="10000" value="0" aria-label="Descente de l’orbite au sol">
+    <button id="ff-clouds" title="Se placer juste au-dessus des nuages">Nuages</button>
+    <button id="ff-ground" title="Explorer à pied au centre de la vue">Sol</button>
+    <button id="ff-travel">Descendre</button>
+   </div>
+   <div class="ff-help">Glisse pour tourner &nbsp; · &nbsp; Molette ou pincement pour zoomer</div>
+  </div>
+ </main>
+</template>
+<script type="module" src="./player.js"></script>
+</body>
+</html>

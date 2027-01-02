@@ -7,6 +7,8 @@ import {meshesOf, wholeOf} from './scene-assets.js';
 import {sorter} from './rays-sheet.js';
 import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor} from './scene-effects-sim.js';
 import {wavesOf, frequencyOf, sampleWater} from './scene-water.js';
+import {skyLight, skyOf} from './sky.js';
+import {toColor as sceneColor} from './scene-color.js';
 export {wavesOf, turnsOf} from './scene-water.js';
 
 // Draws the root `effects` list of a scene v2 document with Three, by the law of `effects-shader.js`. Everything is procedural (no
@@ -254,11 +256,35 @@ export function ribbonOf({points, duration}, t, width, eye, front = null) {
   });
 }
 
+// Sample linear sky light once, leaving the solar disc out of the broad
+// reflection and averaging the horizon over four cardinal directions.
+function reflectedSky(source) {
+  const sky = skyOf(source);
+  if (!sky) {
+    const color = new Vector3().fromArray(sceneColor(source.zenith ?? '#101827').toArray());
+    return {zenith: color, horizon: color};
+  }
+  if (!sky.day) return {zenith: new Vector3().fromArray(sky.zenith.toArray()), horizon: new Vector3().fromArray(sky.horizon.toArray())};
+  const zenith = new Vector3().fromArray(skyLight(sky, [0, 1, 0], 0)), horizon = new Vector3();
+  for (const dir of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {
+    horizon.add(new Vector3().fromArray(skyLight(sky, dir, 0)));
+  }
+  return {zenith, horizon: horizon.multiplyScalar(.25)};
+}
+
 function water(spec, {shared}) {
   const [w, d] = spec.size ?? [20, 20], segments = spec.segments ?? 64, g = new PlaneGeometry(w, d, segments, segments).rotateX(-Math.PI / 2), time = {value: 0}, waves = wavesOf(spec), handle = new Object3D();
-  const uniforms = {uTime: time, uWaves: {value: waves.map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uAbyss: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: lightOf(spec.skyColor ?? '#8fb8e8')}, uHorizon: {value: lightOf(spec.horizonColor ?? '#dbe9f5')},
+  const sky = spec.skyColor === undefined && shared.sky ? shared.sky.zenith : lightOf(spec.skyColor ?? '#8fb8e8');
+  const horizon = spec.horizonColor === undefined && shared.sky ? shared.sky.horizon : lightOf(spec.horizonColor ?? '#dbe9f5');
+  const uniforms = {uTime: time, uWaves: {value: waves.map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uAbyss: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: sky}, uHorizon: {value: horizon},
     uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2}};
   const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
+  // Physics may take several steps per frame, with many contacts at each
+  // step. Keep a single set of scratch phases separate from the uniforms.
+  let scratch, sampledAt;
+  function advance(target, t) {
+    for (let k = 0; k < waves.length; k++) target[k].w = (waves[k][3] + t * rates[k]) % (2 * Math.PI);
+  }
   const vertex = `uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
     void main() {
       vHigh = 0.; vec2 slope = vec2(0.);
@@ -276,9 +302,17 @@ function water(spec, {shared}) {
   return {handle, first: new Mesh(g, first), mesh: new Mesh(g, over), alone: [new Mesh(g, first), new Mesh(g, alone)], geometries: [g], materials: [first, over, alone],
     update(t) {
       time.value = t;
-      for (let k = 0; k < waves.length; k++) uniforms.uWaves.value[k].w = (waves[k][3] + t * rates[k]) % (2 * Math.PI);
+      advance(uniforms.uWaves.value, t);
     },
-    sample(x, z) { return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z); },
+    sample(x, z, t) {
+      if (t === time.value) return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z);
+      if (t !== sampledAt) {
+        scratch ??= waves.map(wave => new Vector4(...wave));
+        advance(scratch, t);
+        sampledAt = t;
+      }
+      return sampleWater(scratch, rates, w, d, segments, x, z);
+    },
     layers(put) {
       const {uWaves, uColor, uAbyss, uSky, uHorizon, uDepth, uOpacity, uFoam, uTall} = uniforms, [color, deep, sky, horizon] = [uColor, uAbyss, uSky, uHorizon].map(({value}) => value.toArray());
       put.sea(handle.matrixWorld, {size: [w, d], segments, waves: uWaves.value.map(wave => wave.toArray()), color, deep, sky, horizon, depth: uDepth.value, opacity: uOpacity.value, foam: uFoam.value, tall: uTall.value});
@@ -383,7 +417,7 @@ const BUILD = {particles, decals: decal, billboards: billboard, trails: trail, w
  * With `maxParticles`, the enabled emitters share that many: by priority, then
  * by ID; one that gets less emits more slowly, one that gets nothing is empty.
  */
-export function createSceneEffects(effects, objects, scene, {maxParticles} = {}) {
+export function createSceneEffects(effects, objects, scene, {maxParticles} = {}, sky) {
   const emitters = effects.filter(e => e.kind === 'particles' && e.enabled !== false).map(e => ({id: e.id, sim: normalizeParticles(e), priority: e.priority}));
   const shares = maxParticles === undefined ? undefined : new Map(allocateParticleQuota(emitters, {maxParticles}).map(row => [row.id, row]));
   const count = kind => effects.filter(e => e.kind === kind).length, mists = count('volume'), root = new Group(), drawn = new Group(), glance = createGlance(), list = of => Array.from({length: mists}, of);
@@ -401,6 +435,7 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
       drawn.uniformsNeedUpdate = true;
     };
   }};
+  if (shared.wet && sky) shared.sky = reflectedSky(sky);
   root.name = 'effects'; root.add(drawn); scene.add(root);
   const items = [], byId = new Map(); let disposed = false, moment = 0, seen = null;
   for (const spec of effects) {
@@ -447,12 +482,16 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     uniforms.uWet.value = false;
     return seas.length > 0 && here.some(item => !item.alone);
   };
+  const waterById = new Map(waters.map(item => [item.spec.id, item]));
   let dips = false;
   return {object: root, objects: byId,
+    sampleWaterAt(id, x, z, seconds) {
+      const item = waterById.get(id);
+      return item && Number.isFinite(seconds) && shown(item.handle) ? item.sample(x, z, seconds) : null;
+    },
     sampleWater(id, x, z) {
-      if (disposed || !seen) return null;
-      const item = waters.find(item => item.spec.id === id && item.shows);
-      return item ? item.sample(x, z) : null;
+      const item = waterById.get(id);
+      return seen && item?.shows ? item.sample(x, z, moment) : null;
     },
     /** Whether one of them has to know how far what it is drawn over is. */
     misty,
@@ -498,6 +537,6 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     dispose() {
       if (disposed) return; disposed = true;
       for (const {handle, geometries = [], materials = [], textures = []} of items) { handle.removeFromParent(); for (const one of [...geometries, ...materials, ...textures]) one.dispose(); }
-      squares?.dispose(); pool?.dispose(); glance.dispose(); noise?.dispose(); root.removeFromParent(); items.length = 0; byId.clear();
+      squares?.dispose(); pool?.dispose(); glance.dispose(); noise?.dispose(); root.removeFromParent(); items.length = 0; byId.clear(); waterById.clear();
     }};
 }

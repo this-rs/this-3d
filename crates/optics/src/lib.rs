@@ -162,6 +162,18 @@ pub(crate) struct View {
 }
 
 impl Scene {
+    fn sample_water(&self, id: &str, x: f64, z: f64) -> Option<WaterSample> {
+        self.sample_water_at(id, x, z, self.crossed.time)
+    }
+
+    fn sample_water_at(&self, id: &str, x: f64, z: f64, seconds: f64) -> Option<WaterSample> {
+        let effect = self.effects.iter().find(|e| e.id == id)?;
+        let layers::Kind::Water(sea) = &effect.kind else {
+            return None;
+        };
+        sea.sample(x, z, seconds)
+    }
+
     /// The colours of the screen once every finish is on: `light` is what the pixels of `frame` send.
     fn finish(
         &self,
@@ -454,6 +466,16 @@ pub struct Renderer {
     assets: Option<PreparedStaticAssets>,
 }
 impl Renderer {
+    /// Sample visible water at local XZ coordinates of the last rendered frame.
+    pub fn sample_water(&self, id: &str, x: f64, z: f64) -> Option<WaterSample> {
+        self.scene.as_ref()?.sample_water(id, x, z)
+    }
+
+    /// Use the same mesh at an absolute time without advancing the frame.
+    pub fn sample_water_at(&self, id: &str, x: f64, z: f64, seconds: f64) -> Option<WaterSample> {
+        self.scene.as_ref()?.sample_water_at(id, x, z, seconds)
+    }
+
     /// What the `asset` nodes of the scenes to come are: the catalogue that a host prepared. It holds until another is given.
     pub fn set_assets(&mut self, assets: PreparedStaticAssets) {
         self.assets = Some(assets);

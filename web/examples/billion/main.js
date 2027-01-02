@@ -1,4 +1,6 @@
 import {createVirtualGeometry, virtualView} from '../../src/virtual-geometry.js';
+import {nightEnvironment, nightPages} from './night.js';
+import {fieldMaterials, dayEnvironment, skyFill} from './stone.js';
 
 const told = document.querySelector('#told'), canvas = document.querySelector('canvas');
 const options = new URLSearchParams(location.search), folder = options.get('field') ?? './field/';
@@ -43,7 +45,7 @@ function step(walk, share) {
   return {eye, at: [at[0] + k * (at[2] - eye[2]), eye[1] + (at[1] - eye[1]) * 0.5 - 0.15, at[2]]};
 }
 
-async function start() {
+async function start({display = false} = {}) {
   const errors = [], began = performance.now();
   const {device, timed, name, limits, features} = await open();
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
@@ -51,15 +53,28 @@ async function start() {
   const field = await (await fetch(folder + 'field.json')).json();
   const surfaces = await Promise.all(field.files.map(async file => (await fetch(folder + file)).arrayBuffer()));
   const loaded = performance.now(), format = navigator.gpu.getPreferredCanvasFormat();
-  const drawing = createVirtualGeometry(device, {surfaces, format, rooms: {near: 1 << 13}});
+  // Only the interactive walk switches between day and 256 shadow casters.
+  // Keep the benchmark's allocation and lighting unchanged.
+  const rooms = {near: 1 << 13};
+  if (display) {
+    rooms.pages = nightPages(device.limits);
+    rooms.sunPages = Math.min(1024, rooms.pages);
+  }
+  const drawing = createVirtualGeometry(device, {surfaces, format, rooms});
   await drawing.ready();
+  if (display) {
+    drawing.make(fieldMaterials);
+    field.things = field.things.map(thing => ({...thing, matter: thing.surface < fieldMaterials.length ? thing.surface : 0}));
+  }
   drawing.stand(field.things);
   const context = canvas.getContext('webgpu');
   context.configure({device, format, alphaMode: 'opaque'});
   const size = (width, height, share = 1) => { canvas.width = width; canvas.height = height; drawing.resize(width, height, share); };
   /** One frame of a view, on a screen; `more` is what is asked of it besides. */
   function frame(view, screen, more = {}, times = null) {
-    const own = {...more.night ? night : lights, ...virtualView({...view, error: more.error ?? 1}, canvas.width, canvas.height), ...more};
+    const own = {...more.night ? night : lights, ...display && more.night ? skyFill : {},
+      ...virtualView({...view, error: more.error ?? 1}, canvas.width, canvas.height), ...more};
+    if (display) own.environment ??= more.night ? nightEnvironment : dayEnvironment;
     const encoder = device.createCommandEncoder();
     drawing.draw(encoder, own, screen.createView(), times);
     return encoder;
@@ -166,28 +181,40 @@ export const page = {start, measure, lampsOf};
 globalThis.billion = page;
 if (!options.has('bench')) {
   try {
-    const own = await start(), {field} = own, count = n => n.toLocaleString('en');
+    const own = await start({display: true}), {field} = own, count = n => n.toLocaleString('en');
     const fit = () => own.size(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio));
     fit();
     addEventListener('resize', fit);
     let show = 0, dark = options.has('night'), bounced = options.has('bounced'), shown = 0, since = performance.now(), frames = 0, words = '';
-    const turn = () => own.drawing.shine(dark ? lampsOf(field.walk, 256) : []);
+    let cut = true, requested = dark;
+    const turn = () => {
+      own.drawing.shine(dark ? lampsOf(field.walk, 256) : []);
+      cut = true; // Previous lighting is not a sample of the new exposure.
+    };
     turn();
     addEventListener('keydown', event => {
       if ('0123'.includes(event.key)) show = Number(event.key);
-      if (event.key === 'n') { dark = !dark; turn(); }
+      if (event.key === 'n' && !event.repeat) requested = !requested;
       if (event.key === 'b') bounced = !bounced;
     });
     for (;;) {
       const now = await next(), share = (now / 60_000) % 2;
-      own.device.queue.submit([own.frame(own.walk(share < 1 ? share : 2 - share), own.context.getCurrentTexture(), {show, steady: !show, night: dark, bounced}).finish()]);
+      if (dark !== requested) {
+        // A submitted frame can still hold the old atlas alive. Wait only
+        // on this transition and honour the last key press during the wait.
+        await own.device.queue.onSubmittedWorkDone();
+        if (dark !== requested) { dark = requested; turn(); }
+      }
+      own.device.queue.submit([own.frame(own.walk(share < 1 ? share : 2 - share), own.context.getCurrentTexture(), {show, steady: !show, night: dark, bounced, cut}).finish()]);
+      cut = false;
       frames++;
       if (now - since > 1000) {
-        const {triangles, visible} = await own.drawing.tell();
+        const {triangles, visible, short} = await own.drawing.tell();
         shown = triangles[0] + triangles[1];
         words = `<b>${count(field.inPlace)}</b> triangles in place, ${count(field.unique)} unlike one another<br>`
           + `<b>${count(shown)}</b> drawn, in ${count(visible[0] + visible[1])} clusters<br><b>${Math.round(frames * 1000 / (now - since))}</b> frames a second<br>`
           + '<small>1: clusters, 2: triangles, 3: normals, 0: light, n: night, b: light goes on</small>';
+        if (short.length) words += `<br>Insufficient capacity: ${short.join(', ')}`;
         told.innerHTML = words + (own.errors.length ? `<br>${own.errors[0]}` : '');
         since = await next();
         frames = 0;

@@ -49,7 +49,7 @@ const LEAD: Finish = Finish {
 };
 
 /// Every key of the sheet, and what it takes.
-pub const KEYS: [(&str, &str); 20] = [
+pub const KEYS: [(&str, &str); 21] = [
     (
         "seed",
         "a whole number: who is drawn; the same sheet always gives the same person",
@@ -68,13 +68,17 @@ pub const KEYS: [(&str, &str); 20] = [
         "\"brown\", \"hazel\", \"green\", \"blue\", \"grey\" or \"black\"",
     ),
     (
+        "mouth",
+        "{ jaw: oval, square or tapered; bite: -1 (receding) to 1 (projecting); spacing: -1 (crowded) to 1 (spaced); shade (warmth), translucency, care: 0 to 1 }",
+    ),
+    (
         "beauty",
         "0 to 1: from anyone, as people are, to someone cast for a film (0.8 if nothing is said)",
     ),
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary }",
+        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary. chest, belly, thighs, calves, arms, leg_length, arm_length, fat, fat_distribution (hip to abdomen), muscle_distribution (lower to upper): -1 to 1 (0 keeps the drawn proportions) }",
     ),
     (
         "wears",
@@ -212,6 +216,38 @@ impl Design {
         if let Some(v) = number(o, "", "freckles", 0.0, 1.0)? {
             g.freckles = v;
         }
+        if let Some(m) = part("mouth")? {
+            use crate::mouth::Jaw;
+            known(
+                m,
+                "mouth.",
+                ["jaw", "bite", "spacing", "shade", "translucency", "care"].into_iter(),
+            )?;
+            let to = &mut g.mouth;
+            if let Some(j) = m.get("jaw") {
+                to.jaw = match j.as_str() {
+                    Some("oval") => Jaw::Oval,
+                    Some("square") => Jaw::Square,
+                    Some("tapered") => Jaw::Tapered,
+                    _ => {
+                        return Err(format!(
+                            "mouth.jaw: expected oval, square or tapered, got {j}"
+                        ));
+                    }
+                }
+            }
+            for (key, min, field) in [
+                ("bite", -1.0, &mut to.bite),
+                ("spacing", -1.0, &mut to.spacing),
+                ("shade", 0.0, &mut to.shade),
+                ("translucency", 0.0, &mut to.translucency),
+                ("care", 0.0, &mut to.care),
+            ] {
+                if let Some(value) = number(m, "mouth.", key, min, 1.0)? {
+                    *field = value;
+                }
+            }
+        }
         if let Some(h) = part("hair")? {
             known(
                 h,
@@ -258,26 +294,37 @@ impl Design {
             g.build.height = v;
         }
         if let Some(b) = part("build")? {
+            let build = &mut g.build;
+            let p = &mut build.proportions;
+            let c = &mut build.composition;
+            let fields = [
+                ("weight", -3.2, 2.5, &mut build.weight),
+                ("muscle", -2.0, 4.0, &mut build.muscle),
+                ("fat", -1.0, 1.0, &mut c.fat),
+                ("fat_distribution", -1.0, 1.0, &mut c.fat_distribution),
+                ("muscle_distribution", -1.0, 1.0, &mut c.muscle_distribution),
+                ("chest", -1.0, 1.0, &mut p.chest),
+                ("belly", -1.0, 1.0, &mut p.belly),
+                ("thighs", -1.0, 1.0, &mut p.thighs),
+                ("calves", -1.0, 1.0, &mut p.calves),
+                ("arms", -1.0, 1.0, &mut p.arms),
+                ("leg_length", -1.0, 1.0, &mut p.leg_length),
+                ("arm_length", -1.0, 1.0, &mut p.arm_length),
+            ];
+            let outline = ["shoulders", "waist", "hips"];
             known(
                 b,
                 "build.",
-                [
-                    "weight",
-                    "muscle",
-                    "bust",
-                    "set",
-                    "fall",
-                    "shoulders",
-                    "waist",
-                    "hips",
-                ]
-                .into_iter(),
+                fields
+                    .iter()
+                    .map(|f| f.0)
+                    .chain(outline)
+                    .chain(["bust", "set", "fall"]),
             )?;
-            if let Some(v) = number(b, "build.", "weight", -3.2, 2.5)? {
-                g.build.weight = v;
-            }
-            if let Some(v) = number(b, "build.", "muscle", -2.0, 4.0)? {
-                g.build.muscle = v;
+            for (key, least, most, target) in fields {
+                if let Some(v) = number(b, "build.", key, least, most)? {
+                    *target = v;
+                }
             }
             if let Some(v) = number(b, "build.", "bust", -2.0, 3.0)? {
                 g.build.bust = v;
@@ -288,7 +335,7 @@ impl Design {
             if let Some(v) = number(b, "build.", "fall", -2.0, 3.0)? {
                 g.build.fall = v;
             }
-            for (k, name) in ["shoulders", "waist", "hips"].into_iter().enumerate() {
+            for (k, name) in outline.into_iter().enumerate() {
                 if let Some(v) = number(b, "build.", name, -2.5, 2.5)? {
                     g.build.outline[k] = Some(v);
                 }

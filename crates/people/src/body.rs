@@ -1,17 +1,20 @@
 //! A body under a head: the shape and the height that its genes give, standing as someone stands — arms along it, hands half closed —, its neck brought onto the skin of the head it
 //! bears. Its joints are the ones an animation finds by their names.
 
+mod composition;
+
 use crate::atlas::Covered;
 use crate::breast::{Breast, Held};
 use crate::flesh;
 use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
-use crate::genes::{Build, Genes, lisse};
+use crate::genes::{Build, Composition, Genes, lisse};
 use crate::live::{Bend, Live, TERMS, Way};
 use crate::neck;
 use crate::rays::Tree;
 use crate::sheet;
 use crate::survey::Of;
 use crate::tailor::{self, Measures};
+pub(crate) use composition::{depots, relief};
 use glam::{Quat, Vec2, Vec3};
 
 /// The names of the joints in a file, as most animations call them.
@@ -445,6 +448,7 @@ pub fn ways(b: &Build) -> Vec<(&'static str, Build)> {
 
 /// A body that stands and bears nothing yet: a neck and shoulders, for a head to be put on.
 pub struct Posed {
+    composition: Composition,
     covered: Covered,
     places: Vec<Vec3>,
     /// A woman's, and how far they move each point.
@@ -511,19 +515,12 @@ impl Posed {
         let half = 0.5 * measures.read(Of::Deltoids) - 0.0045 * covered.flesh;
         // Its arms come down. Once they are, they are not further apart than on people: the joint gives most of what is too much, the flesh over it the rest.
         let back = 0.048 * (1.0 - lisse(35.0, 85.0, g.age));
-        let mut turn = 0;
-        let (rest, long, turns, bones, mut places) = loop {
-            let rest = shape.joints();
-            let long = shape.places(0..f.mean.len(), &rest);
-            let ground = long.iter().map(|q| q.y).fold(f32::MAX, f32::min);
-            // (The bone is under its fat: the more there is of that, the lower it is.)
-            let high = ground
-                + (measures.read(Of::AcromionHigh) - 2.5 * (covered.fat - 0.0035).max(0.0)) / size;
+        let hang = |long: &[Vec3], rest: &[Vec3]| {
             let turns = stance(
-                &rest,
+                rest,
                 hung(
-                    &long,
-                    &rest,
+                    long,
+                    rest,
                     f,
                     (-0.004 - 1.6 * covered.fat) / size,
                     (0.09 + 0.045 * (covered.flesh - 1.0)).clamp(0.07, 0.17),
@@ -531,12 +528,31 @@ impl Posed {
                 ),
                 back,
             );
-            let bones = frame::posed(&rest, &turns);
-            let places: Vec<Vec3> = flesh::told(&long, &turns)
+            let bones = frame::posed(rest, &turns);
+            let places: Vec<Vec3> = flesh::told(long, &turns)
                 .iter()
                 .zip(&f.follows)
-                .map(|(q, w)| frame::carried(*q, w, &rest, &bones).0)
+                .map(|(q, w)| frame::carried(*q, w, rest, &bones).0)
                 .collect();
+            (turns, bones, places)
+        };
+        let mut turn = 0;
+        let (rest, mut long, mut turns, mut bones, mut places) = loop {
+            let rest = shape.joints();
+            let mut long = shape.places(0..f.mean.len(), &rest);
+            // Abdominal projection is local to the front, independently of waist girth.
+            // Apply it before the arms hang and before the tailor cuts the garments.
+            if g.build.proportions.belly != 0.0 {
+                for (q, m) in long.iter_mut().zip(&f.mean) {
+                    let front = lisse(0.0, 0.115, m.z) * lisse(0.19, 0.0, (m.y - 1.045).abs());
+                    q.z += 0.052 * g.build.proportions.belly * front * lisse(0.21, 0.09, m.x.abs());
+                }
+            }
+            let ground = long.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+            // (The bone is under its fat: the more there is of that, the lower it is.)
+            let high = ground
+                + (measures.read(Of::AcromionHigh) - 2.5 * (covered.fat - 0.0035).max(0.0)) / size;
+            let (turns, bones, places) = hang(&long, &rest);
             let (arm, a, b) = (
                 joint("l_uparm"),
                 bones[joint("l_uparm")].at,
@@ -578,6 +594,12 @@ impl Posed {
                 .clamp(-0.55, 0.10);
             shape.shoulders -= give / (f.joints[arm].x - f.joints[joint("l_clavicle")].x);
         };
+        // Keep the solved skeleton. Recompute the space needed by the arms after
+        // moving tissue, so the hanging pose and the material used by the tailor agree.
+        if g.build.composition != Composition::default() {
+            composition::apply(&mut long, &rest, &near, g.build.composition, covered, size);
+            (turns, bones, places) = hang(&long, &rest);
+        }
         // (Its trunk leans under its head: where its neck went, the rest goes back by.)
         hold += bones[NECK].at - rest[NECK];
         let place = |q: Vec3| (q - hold) * size + HOLD;
@@ -624,6 +646,7 @@ impl Posed {
         let drawn = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         collared(&mut places, &f.triangles, measures.read(Of::Neck));
         Self {
+            composition: g.build.composition,
             covered,
             places,
             breasts,
@@ -803,6 +826,7 @@ impl Stand {
     ) -> Self {
         let f = Frame::shipped();
         let Posed {
+            composition,
             covered,
             mut places,
             breasts,
@@ -855,7 +879,8 @@ impl Stand {
             .over(&f.mean, &normals(&f.mean, &f.triangles))
             .into_iter()
             .zip(&neck)
-            .map(|(h, w)| h * faded(*w))
+            .zip(&f.mean)
+            .map(|((h, w), q)| h * faded(*w) * relief(composition, *q))
             .collect();
         let bare = (places.clone(), bare);
         for (q, (n, h)) in places.iter_mut().zip(bare.1.iter().zip(&raised)) {
@@ -1106,7 +1131,7 @@ mod tests {
     use super::*;
     use crate::model::{Model, Part};
 
-    fn stand(g: &Genes) -> (Stand, Vec<Vec3>) {
+    pub(super) fn stand(g: &Genes) -> (Stand, Vec<Vec3>) {
         let m = Model::shipped();
         let t: Vec<[u32; 3]> = m
             .quads
@@ -1119,6 +1144,107 @@ mod tests {
         let mut skin = m.neutral.clone();
         posed.bears(&m.neutral, &mut skin);
         (Stand::new(posed, &skin, &m.neutral, &t, neck::JOINTS), skin)
+    }
+
+    #[test]
+    fn proportions_are_optional_and_move_the_measured_part() {
+        use crate::cut::{Limb, Measures};
+        use crate::design::Design;
+        use serde_json::json;
+
+        let base = Design::read(r#"{"seed":3,"for":"lead"}"#).unwrap().genes;
+        let (ordinary, _) = stand(&base);
+        for key in [
+            "chest",
+            "belly",
+            "thighs",
+            "calves",
+            "arms",
+            "leg_length",
+            "arm_length",
+        ] {
+            let recipe =
+                |x: f32| Design::from_value(&json!({"seed":3,"for":"lead", "build":{(key):x}}));
+            assert_eq!(base, recipe(0.0).unwrap().genes);
+            for x in [-1.01, 1.01] {
+                assert!(recipe(x).unwrap_err().contains(&format!("build.{key}")));
+            }
+            let measure = |s: &Stand| {
+                let m = Measures::of(s);
+                let at = |n: &str| m.joints[joint(n)];
+                let hips = at("hips");
+                let shoulder = at("l_uparm");
+                let elbow = at("l_lowarm");
+                let leg = at("l_upleg");
+                let knee = at("l_lowleg");
+                let ankle = at("l_foot");
+                let trunk = |y| m.level(Limb::Trunk, hips.y + y).unwrap();
+                match key {
+                    "chest" => trunk(0.35).round(),
+                    "belly" => trunk(0.12).at.iter().map(|q| q.y).fold(f32::MIN, f32::max),
+                    "thighs" => m
+                        .level(Limb::Leg(false), leg.lerp(knee, 0.44).y)
+                        .unwrap()
+                        .round(),
+                    "calves" => m
+                        .level(Limb::Leg(false), knee.lerp(ankle, 0.4).y)
+                        .unwrap()
+                        .round(),
+                    "arms" => {
+                        let axis = (elbow - shoulder).normalize();
+                        m.ring(
+                            Limb::Arm(false),
+                            shoulder.lerp(elbow, 0.5),
+                            axis.cross(Vec3::Z).normalize(),
+                            Vec3::Z,
+                        )
+                        .unwrap()
+                        .round()
+                    }
+                    "leg_length" => leg.y - ankle.y,
+                    "arm_length" => shoulder.distance(elbow) + elbow.distance(at("l_wrist")),
+                    _ => unreachable!(),
+                }
+            };
+            let (a, _) = stand(&recipe(-1.0).unwrap().genes);
+            let (b, _) = stand(&recipe(1.0).unwrap().genes);
+            let (lo, mid, hi) = (measure(&a), measure(&ordinary), measure(&b));
+            assert!(lo + 0.01 < mid && mid + 0.01 < hi, "{key}: {lo} {mid} {hi}");
+            for s in [&a, &b] {
+                assert!((s.ground - ordinary.ground).abs() < 0.02, "{key}");
+                assert!(
+                    s.places
+                        .iter()
+                        .zip(&ordinary.places)
+                        .any(|(x, y)| x.distance(*y) > 0.005),
+                    "{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_tailor_can_cut_both_extremes() {
+        use crate::{attire, cut, design::Design};
+        use serde_json::json;
+        for v in [-1, 1] {
+            let d = Design::from_value(&json!({"seed":3,"for":"lead","build":{
+                "shoulders":v, "chest":v, "waist":v, "belly":v, "hips":v,
+                "thighs":v, "calves":v, "arms":v, "leg_length":v, "arm_length":v,
+                "fat":v, "fat_distribution":v, "muscle_distribution":v
+            }}))
+            .unwrap();
+            let (s, _) = stand(&d.genes);
+            let m = cut::Measures::of(&s);
+            assert!(s.normals.iter().all(|n| n.is_finite()));
+            for garment in [
+                cut::top(&m, attire::TOPS[2].1, cut::JERSEY),
+                cut::trousers(&m, attire::BOTTOMS[0].1, s.ground, cut::DENIM),
+            ] {
+                let g = garment.expect("a pattern");
+                assert!(!g.cloth.places.is_empty() && g.cloth.places.iter().all(|p| p.is_finite()));
+            }
+        }
     }
 
     #[test]

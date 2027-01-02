@@ -64,6 +64,8 @@ export function sampleWater(waves, rates, width, length, n, x, z) {
   else corner(i + 1, j + 1, a + b - 1);
   corner(i + 1, j, Math.min(a, 1 - b));
   corner(i, j + 1, Math.min(b, 1 - a));
+  // A finite time can still overflow when multiplied by a wave's frequency.
+  if (!Number.isFinite(height)) return null;
   const s = Math.hypot(nx, ny, nz);
   return {height, verticalVelocity, normal: [nx / s, ny / s, nz / s]};
 }

@@ -326,22 +326,6 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         - 0.07 * z.neck
         + 0.03 * z.cheek)
         .exp();
-    // Under thin skin, the veins: blue, and faint.
-    let vein = {
-        let (a, d, _) = cells(
-            q * Vec3::new(1.0, 0.7, 1.0) + Vec3::splat(0.004 * cloud(q, 0.008, own + 81)),
-            0.021,
-            own + 80,
-        );
-        (-((d - a) / 0.05).powi(2)).exp()
-    };
-    c *= Vec3::ONE.lerp(
-        Vec3::new(0.86, 0.95, 1.0),
-        fair * vein
-            * (0.4 * z.hollow
-                + 0.3 * z.lid
-                + 0.25 * lisse(5.5, 7.0, q.x.abs() * 100.0) * lisse(3.0, 5.0, q.y * 100.0)),
-    );
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.93, 1.0), 0.55 * z.hollow * fair);
     // Lips: blood under a skin that has almost no pigment; on dark people, brown above and rose inside.
     if z.lips > 0.0 {
@@ -429,7 +413,8 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
     // (The picture of a face is a little over thirty centimetres wide.)
     let worn = (part == Part::Face)
         .then(|| crate::wear::folds(g, &crate::wear::Habits::of(g), 0.315 / side as f32));
-    pictures(&flat, body.places, tone(g.melanin, g.blood), |i| {
+    let net = crate::limbs::network::Cranial::new(g);
+    vascular_pictures(&flat, body.places, tone(g.melanin, g.blood), 0, |i| {
         let (p, at) = (on(i), point(i));
         let z = zones::place(part, p, at.neutral * 100.0, gone);
         let fine = worth(i, 1)
@@ -458,15 +443,21 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
             .map_or((0.0, 0.0), |w| w.carved(crate::wear::cell(p), fine));
         let high = height(g, &folds, part, p, &at, &z) + lifts * keeps;
         let hidden = hides * keeps;
-        Texel {
-            colour: c,
-            high,
-            seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen)) * (1.0 - hidden))
-                .max(0.2 * nostril),
-            rough,
-            flesh: at.flesh,
-            grain: (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps,
-        }
+        let vena = net.at(at.place, at.flesh) * keeps * (1. - 0.8 * nostril) * (1. - 0.58 * z.lid);
+        let fair = 1. - lisse(0.1, 0.55, g.melanin);
+        let absorb = 0.62 * vena * (0.35 + 0.65 * fair);
+        (
+            Texel {
+                colour: c * Vec3::ONE.lerp(Vec3::new(0.80, 0.93, 0.98), absorb),
+                high: high + vena * (0.000_08 + 0.000_16 * z.neck),
+                seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen)) * (1.0 - hidden))
+                    .max(0.2 * nostril),
+                rough,
+                flesh: at.flesh,
+                grain: (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps,
+            },
+            vena,
+        )
     })
 }
 
@@ -511,6 +502,19 @@ pub fn pictures(
     plain: Vec3,
     make: impl Fn(usize) -> Texel + Sync,
 ) -> Maps {
+    vascular_pictures(flat, places, plain, 255, |i| (make(i), 1.))
+}
+
+// Non-metallic body skin uses the otherwise unused blue channel of the
+// packed sheet for superficial perfusion. Other materials keep their
+// existing sheet byte and public Texel layout.
+pub(crate) fn vascular_pictures(
+    flat: &Flat,
+    places: &[Vec3],
+    plain: Vec3,
+    padding: u8,
+    make: impl Fn(usize) -> (Texel, f32) + Sync,
+) -> Maps {
     #[derive(Clone, Copy, Default)]
     struct Kept {
         colour: [u8; 3],
@@ -525,11 +529,11 @@ pub fn pictures(
         if !flat.covered(i) {
             return Kept::default();
         }
-        let t = make(i);
+        let (t, vascular) = make(i);
         Kept {
             colour: t.colour.to_array().map(|x| byte(to_picture(x))),
             high: t.high,
-            sheet: [byte(t.seen), byte(t.rough), 255],
+            sheet: [byte(t.seen), byte(t.rough), byte(vascular)],
             flesh: [t.flesh, 0.0, t.grain].map(|x| byte(to_picture(x))),
         }
     });
@@ -610,7 +614,7 @@ pub fn pictures(
     Maps {
         colour: picture(side, &|i| texels[i].colour, plain),
         normal: picture(side, &|i| normals[i], [128, 128, 255]),
-        sheet: picture(side / 2, &|i| texels[i].sheet, [255, 130, 255]),
+        sheet: picture(side / 2, &|i| texels[i].sheet, [255, 130, padding]),
         flesh: picture(side / 4, &|i| texels[i].flesh, [255, 0, 80]),
     }
 }
@@ -618,6 +622,24 @@ pub fn pictures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_skin_encodes_perfusion_in_the_sheet() {
+        let triangle = ([0, 1, 2], [Vec2::ZERO, Vec2::X, Vec2::Y]);
+        let flat = Flat::laid(&mut std::iter::once(triangle), 16);
+        let places = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let texel = Texel {
+            seen: 0.75,
+            rough: 0.5,
+            ..Default::default()
+        };
+        let skin = vascular_pictures(&flat, &places, Vec3::ZERO, 0, |_| (texel, 0.25));
+        let cloth = pictures(&flat, &places, Vec3::ZERO, |_| texel);
+        assert_eq!(skin.sheet.get_pixel(0, 0).0, [191, 128, 64]);
+        assert_eq!(cloth.sheet.get_pixel(0, 0).0, [191, 128, 255]);
+        assert_eq!(skin.sheet.get_pixel(7, 7).0[2], 0);
+        assert_eq!(cloth.sheet.get_pixel(7, 7).0[2], 255);
+    }
 
     #[test]
     fn tones_darken_and_redden_as_they_should() {

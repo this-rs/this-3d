@@ -27,6 +27,7 @@ import {createCellPublisher, type CellView} from '@this-rs/3d/cell-publication';
 import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
 import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusDescription, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
 import {createAnchorMirror} from '@this-rs/3d/ui-mirror';
+import {createExplorer, type Explorer} from '@this-rs/3d/explorer';
 import {createAudioOutput} from '@this-rs/3d/audio-output';
 import {sampleSpatialAudio} from '@this-rs/3d/spatial-audio';
 import {createInputActionSampler} from '@this-rs/3d/input-actions';
@@ -409,8 +410,12 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   assert.deepEqual(ring.choose('sound', {activate: false}), [{type: 'focus', from: null, to: 'sound', cause: 'direct'}]);
   const description: FocusDescription = ring.describe();
   assert.equal(description.focusOrder[0]?.checked, true);
-  // The mirror and the audio output are typed for a page, and refuse what is not one.
+  // The browser ports are typed for a page, and refuse what is not one.
   const inPage = (stage: HTMLElement, context: AudioContext, bell: AudioNode): string[] => {
+    const world: Explorer = createExplorer(stage, {lat: 46.5, lon: 7.9, view: 'orbit'});
+    world.navigate({view: 'flight', progress: .5});
+    world.navigate({view: 'ground'});
+    world.destroy();
     const mirror = createAnchorMirror(stage, {label: 'The board', position: (at, of) => `${at}/${of}`, onChoose: (id, event, cause) => { if (cause === 'pointer') ring.pointer({x: event.clientX, y: event.clientY}); else ring.choose(id); }, onFocus: id => { ring.choose(id, {activate: false}); }});
     const output = createAudioOutput(context, {glide: .05});
     output.attach('bell', bell);
@@ -419,6 +424,7 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   };
   assert.equal(typeof inPage, 'function');
   assert.throws(() => createAnchorMirror(undefined as unknown as HTMLElement, {label: 'Nowhere'}), TypeError);
+  assert.throws(() => createExplorer(undefined as unknown as HTMLElement), TypeError);
   assert.throws(() => createAudioOutput(undefined as unknown as AudioContext), TypeError);
   // A key struck for less than a tick, told as both when asked to.
   const strike = [{type: 'digital', kind: 'keyboard', device: 'main', control: 'Enter', down: true, epoch: 0}, {type: 'digital', kind: 'keyboard', device: 'main', control: 'Enter', down: false, epoch: 0}] as const;

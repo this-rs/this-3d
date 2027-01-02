@@ -1,0 +1,210 @@
+import {plantWindGLSL} from './plant-light.js';
+import {scoreGLSL} from './shoots.js';
+import {foliageAtlas,foliageGLSL} from './foliage.js';
+import * as THREE from 'three';
+import {terrainBatches} from '../../src/terrain-batches.js';
+
+const tau=2*Math.PI;
+const sequence=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+const v=(x,y,z)=>new THREE.Vector3(x,y,z);
+
+const vertexShader=plantWindGLSL+/* glsl */`
+  attribute vec3 tint;
+  attribute vec2 open;
+  attribute vec4 shootCentre;
+  ${scoreGLSL}
+  varying float visible;
+  varying vec3 shootRay;
+  uniform vec3 light;
+  uniform vec4 plantDay;
+  varying vec2 st;
+  varying vec3 pigment;
+  varying float species,sunAccess;
+  void main(){
+    vec3 p=position;
+    p.xz+=.12*shootCentre.w*uv.y*uv.y*gustLoad(shootCentre.xz);
+    shootRay=p-cameraPosition;
+    visible=shootOpacity(shootCentre.xyz-cameraPosition,shootCentre.w);
+    sunAccess=open.x;
+    float face=abs(dot(normal,light));
+    vec3 beam=vec3(.89,.79,.63)*(.39+.55*face);
+    vec3 ambient=vec3(.27,.29,.381)+.105*normal.y;
+    pigment=tint*(ambient+beam*open.x*plantDay.w)*(.75+.42*uv.y);
+    species=open.y;
+    st=uv;
+    gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+  }`;
+const fragmentShader=/* glsl */`
+  uniform vec3 light;
+  ${foliageGLSL}
+  uniform float growth;
+  uniform vec4 plantDay;
+  varying float visible;
+  varying vec2 st;
+  varying vec3 pigment;
+  varying float species,sunAccess;
+  void main(){
+    vec4 leaf=texture(foliar,vec3(st,1.-species));
+    float cover=growth*visible*smoothstep(.05,.81,leaf.a);
+    vec3 c=leafLight(leaf,st,pigment,light,sunAccess,1.,cover);
+    if(cover<.075)discard;
+    gl_FragColor=vec4(c*plantDay.rgb,cover);
+  }`;
+
+// Young aspens grow in clonal groups on the meadow edge. Their lower
+// branches and the thickets below use the same light-space sweep as the
+// spruces. Large limbs join the existing wood draw and collision grid.
+export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,plan}) {
+  let rand=sequence(34672);
+  const positions=[],normals=[],uv=[],anchors=[],colours=[],indices=[];
+  const samples=[],variant=[];
+  function plant(east,south,h,site) {
+    if(!site&&lakeHeight(east,south)<.37)return;
+    const {turn,...at}=site??mapSite.project(east,south);
+    const settled=plan.settle(at.x,at.z,h>3?.045*h:.12);
+    if(!settled)return;
+    const {x,z}=settled;
+    const y=height(x,z);
+    const root=v(x,y,z),anchor=root.toArray(),big=h>3,project=shade.project(x,y,z);
+    const girth=h*(.011+.006*rand());
+    const hue=rand(),phase=tau*rand();
+    // Use the tree's chart, never the tangent or shadow of the current
+    // landing. The original inlet has hand-placed stems and no habitat.
+    const {damp=.65,cover=.4,leaf=.5,warmth=.5,vigor=.66,stress=.2}=site?.habitat??{};
+    const grade=Math.min(1,site?.slope??0),down=site?.down??0;
+    const dry=.48*stress+.32*(1-damp)+.2*grade;
+    const broad=.1+.56*leaf+.21*damp+.13*hue;
+    const spread=(.9+.37*rand())*(.86+.21*vigor-.18*dry);
+    shade.crowns?.push(x,z,(big?.31:.64)*h*spread,big?.72:.46);
+    const crownBase=big?.24+.19*cover+.09*dry:.06+.1*dry;
+    const lean=v((rand()-.5)*.24,1,(rand()-.5)*.23).applyAxisAngle(v(0,1,0),-turn);
+    if(big){
+      shade.stamp(x,z,h*.057,.47);
+      tree(anchor,h,1,turn,cover);
+      return;
+    }
+    plan.add(x,z,.08);
+    const colour=[.195+.098*hue+.126*dry+.059*warmth,
+      .262+.106*vigor+.085*hue-.056*stress,
+      .142+.061*damp+.038*(1-warmth)+.026*(1-hue)];
+    const radial=(a,r,rise)=>v(r*Math.cos(a+turn),rise,r*Math.sin(a+turn));
+    function cluster(p,dir,length,w) {
+      const axis=dir.clone().normalize().multiplyScalar(length);
+      const across=v(-axis.z,0,axis.x).normalize()
+        .applyAxisAngle(dir.clone().normalize(),(rand()-.5)*2.65).multiplyScalar(w);
+      const mid=p.clone().addScaledVector(axis,.52),radius=.38*(length+w);
+      const normal=axis.clone().cross(across).normalize();
+      if(normal.y<0)normal.negate();
+      canopy.cast(mid.x,mid.y,mid.z,radius,.82);
+      project(mid,radius*.85,.27+.27*rand());
+      const index=positions.length/3,form=rand()<broad?1:0,gain=.79+.45*rand();
+      for(const j of [0,1])for(const i of [0,1]) {
+        const pt=p.clone().addScaledVector(axis,j).addScaledVector(across,i-.5);
+        pt.addScaledVector(normal,(i-.5)*(j-.5)*.51*w);
+        positions.push(...pt.toArray());
+        anchors.push(...anchor);
+        normals.push(...normal.toArray());
+        uv.push(i,j);
+        colours.push(colour[0]*gain,colour[1]*gain,colour[2]*gain);
+        samples.push(canopy.receiver(pt.x,pt.y,pt.z,.08));
+        variant.push(form);
+      }
+      indices.push(index,index+1,index+3,index,index+3,index+2);
+    }
+    const stems=3;
+    for(let stem=0;stem<stems;stem++) {
+      const a=phase+stem*2.39996;
+      const tip=lean.clone().multiplyScalar(h*(.57+.38*rand()));
+      tip.add(radial(a,(.32+.17*dry)*h,0));
+      const joint=t=>root.clone().addScaledVector(tip,t).add(radial(a+t*7,h*.036*t,0));
+      const count=4;
+      for(let i=0;i<count;i++) {
+        const t=i/count,p=joint(i?t-.005:-.05),next=joint((i+1)/count);
+        const r=.6*girth*(1-t)**.77;
+        limb(p,next,r*(i?1:1.23),r*(1-1/(count-i))**.77,anchor,3,true);
+        project(p,r+.052,.49);
+        canopy.cast(p.x,p.y,p.z,r+.036,1.3);
+      }
+      const whorls=4;
+      for(let i=0;i<whorls;i++) {
+        const t=(i+rand())/whorls,b=joint(crownBase+t*(.89-crownBase));
+        const turn=a+2.39996*i+.94*rand();
+        // More room on the downhill side, with a tighter, more upright
+        // crown in closed stands. Keep the same limb and card counts.
+        const opening=1+.22*grade*Math.cos(turn-down);
+        const length=.41*h*spread*opening*(1-.38*t)*(.61+.66*rand());
+        const d=radial(turn,length,length*(.08+.72*rand()+.41*t+.31*cover-.12*dry));
+        const m=b.clone().addScaledVector(d,.57);
+        m.y-=.14*length;
+        const end=b.clone().add(d);
+        const radius=girth*(.37-.18*t);
+        const shoots=3;
+        for(let k=0;k<shoots;k++) {
+          const u=(k+.2)/shoots;
+          const start=u<.5?b.clone().lerp(m,2*u):m.clone().lerp(end,2*u-1);
+          const span=.29*h*(.71+.69*rand())*spread;
+          const o=turn+(k%2?1:-1)*(.33+1.25*rand());
+          const dir=radial(o,1,-.53+1.79*rand());
+          cluster(start,dir,span,span*(.68+.54*rand()));
+        }
+      }
+    }
+    shade.stamp(x,z,.33*h,.47);
+  }
+  if(mapSite.atLake){
+    for(const tree of [[14.8,-9.6,9.3],[15.4,-10.9,6.8],[17.7,-9.3,5.4],
+      [20.3,-13.7,10.6],[21.5,-14.5,7.3],[18.9,-17.2,8.2],[11.3,-20.4,6.5],
+      [8.4,-19.2,4.2],[-12.7,-17.4,7.7],[-13.8,-19.9,6.1]])plant(...tree);
+    for(const [x,z,r] of [[4.5,-8.7,1.05],[7.6,-14,1.43],[8.2,-23.5,.9],[-5.7,-10.4,.74],
+      [-6.4,-18.9,1.28],[-9,-23,.93],[12,-5.7,1.42],[15.3,-12.1,1.15],
+      [18.4,-2.4,1.62],[23.8,-7,1.1],[12.1,-19.2,1.7],[15,-24.4,1.17]]) {
+      for(let k=0;k<4;k++)plant(x+(rand()-.5)*3*r,z+(rand()-.5)*2*r,r*(.42+.76*rand()));
+    }
+  }
+  for(const p of sites.aspen){
+    rand=sequence(p.seed);
+    plant(p.u,p.v,p.h,p);
+  }
+  return light=>{
+    const exposure=new Float32Array(samples.length*2),tint=new Float32Array(colours);
+    for(let i=0;i<samples.length;i++){
+      const beam=Math.sqrt(light[samples[i]]);
+      exposure[2*i]=beam;
+      exposure[2*i+1]=variant[i];
+      // Shaded foliage retains more chlorophyll than sun leaves.
+      // Keep direct irradiance separate for the directional shader.
+      tint[3*i]*=.87+.13*beam;
+      tint[3*i+2]*=1.08-.08*beam;
+    }
+    return {position:new Float32Array(positions),normal:new Float32Array(normals),uv:new Float32Array(uv),
+      anchor:new Float32Array(anchors),tint,open:exposure,
+      index:positions.length/3>=65535?new Uint32Array(indices):new Uint16Array(indices)};
+  };
+}
+
+export function createCopse({index,cells,sphere,...attributes},group,growth,sun,library,detail){
+  const meshData=new THREE.BufferGeometry();
+  for(const [name,array] of Object.entries(attributes)){
+    meshData.setAttribute(name,new THREE.BufferAttribute(array,name==='uv'||name==='open'?2:3));
+  }
+  // The two edges of every four-vertex fan share one centre.
+  const positions=attributes.position,centre=new Float32Array(positions.length/3*4);
+  const a=v(0,0,0),b=v(0,0,0),tip=v(0,0,0);
+  for(let i=0;i<positions.length;i+=12){
+    a.fromArray(positions,i).lerp(b.fromArray(positions,i+3),.5);
+    tip.fromArray(positions,i+6).lerp(b.fromArray(positions,i+9),.5);
+    const span=a.distanceTo(tip);
+    a.lerp(tip,.5);
+    for(let k=i/3*4;k<i/3*4+16;k+=4){a.toArray(centre,k);centre[k+3]=span;}
+  }
+  meshData.setAttribute('shootCentre',new THREE.BufferAttribute(centre,4));
+  meshData.setIndex(new THREE.BufferAttribute(index.slice(),1));
+  if(sphere)meshData.boundingSphere=new THREE.Sphere().copy(sphere);
+  const atlas=foliageAtlas(library);
+  const shader=new THREE.ShaderMaterial({vertexShader,fragmentShader,alphaToCoverage:true,
+    side:THREE.DoubleSide,uniforms:{...detail,growth,foliar:{value:atlas},light:{value:sun}}});
+  const mesh=new THREE.Mesh(meshData,shader);
+  mesh.frustumCulled=false;
+  group.add(mesh);
+  return {select:terrainBatches(meshData,cells),dispose(){if(!library)atlas.dispose();}};
+}

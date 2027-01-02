@@ -4,7 +4,7 @@
 // left out, one in two hundred may be drawn by one of them alone. It has no pixel, or it would show in the picture. A picture that is
 // told from many frames is the same in both too, whether all of the screen is drawn each time or a quarter of it.
 //
-//   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--few] [--native=frames] [--surfaces=folder]
+//   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--few] [--stone] [--native=frames] [--surfaces=folder]
 //
 // Rust draws first, natively (`crates/clusters-gpu/examples/frames.rs`), and the page is given what came of it. `--gpu` refuses a
 // software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on two walks.
@@ -53,6 +53,13 @@ const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], a
 // The ground and the path that winds through it each have a picture on them.
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.5, 0.8, 0.3], roughness: 0.95, picture: 0}, {baseColor: [0.9, 0.8, 0.6], roughness: 0.7, picture: 1},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
+// Compare the optional shader on a rotating stone and on the two parts
+// of the ground, with the original error tolerances and camera paths.
+if (argv.includes('--stone')) {
+  matters[0].stone = {size: 0.13, relief: 0.8};
+  matters[1].stone = {size: 0.42, world: true};
+  matters[2].stone = {size: 0.42, relief: 0, world: true};
+}
 // The same, with a metal that is smooth enough to show what is around it: for the walk in which it does.
 const polished = matters.map(own => own.metallic ? {...own, roughness: 0.12} : own);
 // Some of them soft, every third a cone, and one that casts no shadow.

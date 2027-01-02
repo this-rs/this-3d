@@ -31,6 +31,28 @@ impl Measures {
         // (A tape goes over breasts: two centimetres and a half more around a chest for a deviation of theirs, most of it in front.)
         rest[Of::Chest as usize] += 0.028 * b.bust * (1.0 - man);
         rest[Of::ChestDeep as usize] += 0.040 * b.bust * (1.0 - man);
+        // Change target tapes before fitting. Bones, skin and patterns then use the
+        // same solution. The neck and standing height stay constrained independently.
+        let p = b.proportions;
+        for (tape, delta) in [
+            (Of::Chest, 0.115 * p.chest),
+            (Of::ChestWide, 0.10 * p.chest),
+            (Of::ChestDeep, 0.13 * p.chest),
+            (Of::Thigh, 0.15 * p.thighs),
+            (Of::Calf, 0.17 * p.calves),
+            (Of::Arm, 0.18 * p.arms),
+            (Of::Forearm, 0.12 * p.arms),
+            (Of::UpperArm, 0.085 * p.arm_length),
+            (Of::LowerArm, 0.085 * p.arm_length),
+            (Of::Sleeve, 0.075 * p.arm_length),
+            (Of::Crotch, 0.062 * p.leg_length),
+            (Of::KneeHigh, 0.056 * p.leg_length),
+            (Of::KneeJoint, 0.056 * p.leg_length),
+            (Of::HipJoint, 0.054 * p.leg_length),
+            (Of::WaistHigh, 0.036 * p.leg_length),
+        ] {
+            rest[tape as usize] += delta;
+        }
         Self {
             height: b.height,
             weight: w.exp(),

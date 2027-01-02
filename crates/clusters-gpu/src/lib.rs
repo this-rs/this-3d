@@ -17,7 +17,7 @@ const VIEW: u64 = 384;
 /// The world as light will meet it once it is told to its end.
 const NEXT: &str = "near, next";
 const THING: usize = 112;
-const MATTER: usize = 48;
+const MATTER: usize = 64;
 const DRAWN: u64 = 64;
 /// How many numbers the table has for a surface.
 const TABLE: usize = 16;
@@ -357,6 +357,38 @@ impl Default for Matter {
     }
 }
 
+/// Optional stone detail for a material. Use `None` with [`Drawing::make_with_stone`]
+/// for surfaces that keep their ordinary appearance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stone {
+    size: f32,
+    relief: f32,
+    world: bool,
+}
+
+impl Stone {
+    /// The width of a cell in metres, relief strength and whether the pattern
+    /// is fixed in world coordinates. Validate scene numbers before rounding to f32.
+    pub fn new(
+        size: impl Into<f64>,
+        relief: impl Into<f64>,
+        world: bool,
+    ) -> Result<Self, &'static str> {
+        let (size, relief) = (size.into(), relief.into());
+        if !(0.001..=1000.).contains(&size) {
+            return Err("stone.size must be between 0.001 and 1000 metres");
+        }
+        if !(0.0..=1.).contains(&relief) {
+            return Err("stone.relief must be between 0 and 1");
+        }
+        Ok(Self {
+            size: size as f32,
+            relief: relief as f32,
+            world,
+        })
+    }
+}
+
 /// What shines besides the sun, named as in a scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lamp {
@@ -583,7 +615,7 @@ pub struct Drawing {
     sorted: bool,
     room_for_leaves: u32,
     /// What things are made of, and the pictures that lie on them.
-    made: Vec<Matter>,
+    made: Vec<(Matter, Option<Stone>)>,
     gallery: Option<Gallery>,
     /// The world as light meets it on its way from one surface to another, or nothing, once anything in it is another.
     near: Option<Near>,
@@ -750,7 +782,7 @@ impl Drawing {
         buffers.insert("table".to_string(), held);
         buffers.insert(
             "matters".to_string(),
-            matters(device, queue, &[Matter::default()], None),
+            matters(device, queue, &[(Matter::default(), None)], None),
         );
         // Where each page of a picture hangs, and which are looked at: as many as there are, once there are any.
         for name in ["leaves", "asked"] {
@@ -969,7 +1001,7 @@ impl Drawing {
             room_for_near: rooms.near,
             sorted,
             room_for_leaves: rooms.leaves,
-            made: vec![Matter::default()],
+            made: vec![(Matter::default(), None)],
             gallery: None,
             near: None,
             world: 0,
@@ -984,9 +1016,30 @@ impl Drawing {
     /// # Panics
     /// If one of them has a picture that the surfaces were not dressed in.
     pub fn make(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) {
-        let held = matters(device, queue, list, self.gallery.as_ref());
+        let plain: Vec<_> = list.iter().map(|&m| (m, None)).collect();
+        self.replace_matters(device, queue, plain);
+    }
+
+    /// Like [`Self::make`], with optional stone detail for each material. The
+    /// stone modulates any picture on the material.
+    pub fn make_with_stone(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        list: &[(Matter, Option<Stone>)],
+    ) {
+        self.replace_matters(device, queue, list.to_vec());
+    }
+
+    fn replace_matters(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        list: Vec<(Matter, Option<Stone>)>,
+    ) {
+        let held = matters(device, queue, &list, self.gallery.as_ref());
         self.buffers.insert("matters".to_string(), held);
-        self.made = list.to_vec();
+        self.made = list;
         self.near = None;
         self.bind(device);
     }
@@ -1029,7 +1082,7 @@ impl Drawing {
         gallery.begin();
         self.gallery = Some(gallery);
         let list = std::mem::take(&mut self.made);
-        self.make(device, queue, &list);
+        self.replace_matters(device, queue, list);
     }
     /// How many pages of pictures are on their way.
     pub fn waiting(&self) -> usize {
@@ -1974,14 +2027,10 @@ fn room_of<'a>(frame: &'a Value, name: &'a str) -> &'a str {
     of.map_or(name, text)
 }
 
-fn matters(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    list: &[Matter],
-    gallery: Option<&Gallery>,
-) -> wgpu::Buffer {
-    let mut bytes = Vec::with_capacity(MATTER * list.len());
-    for own in list {
+fn packed_matters(list: &[(Matter, Option<Stone>)], gallery: Option<&Gallery>) -> Vec<u8> {
+    let size = MATTER * list.len().max(1);
+    let mut bytes = Vec::with_capacity(size);
+    for &(own, stone) in list {
         let [r, g, b] = own.base_color;
         let [x, y, z] = own.emissive;
         for v in [r, g, b, own.roughness, x, y, z, own.metallic, own.ior] {
@@ -2003,8 +2052,22 @@ fn matters(
         for word in told {
             bytes.extend(word.to_le_bytes());
         }
+        let grain = stone.map_or([0.; 4], |s| [s.size, s.relief, f32::from(s.world), 0.]);
+        for v in grain {
+            bytes.extend(v.to_le_bytes());
+        }
     }
-    bytes.resize(MATTER * list.len().max(1), 0);
+    bytes.resize(size, 0);
+    bytes
+}
+
+fn matters(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    list: &[(Matter, Option<Stone>)],
+    gallery: Option<&Gallery>,
+) -> wgpu::Buffer {
+    let bytes = packed_matters(list, gallery);
     let held = buffer(
         device,
         "matters",
@@ -2311,5 +2374,49 @@ pub fn wait<F: Future>(promise: F) -> F::Output {
             return value;
         }
         std::thread::yield_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stone_checks_bounds_before_conversion_to_gpu_words() {
+        for size in [0., 0.000999999999, 1000.000001, f64::NAN, f64::INFINITY] {
+            assert!(Stone::new(size, 0.5, false).is_err());
+        }
+        for relief in [-0.01, 1.000000001, f64::NAN, f64::NEG_INFINITY] {
+            assert!(Stone::new(1., relief, true).is_err());
+        }
+        assert!(Stone::new(0.001, 0., false).is_ok());
+        assert!(Stone::new(1000., 1., true).is_ok());
+    }
+
+    #[test]
+    fn stone_preserves_the_picture_words_in_each_material() {
+        let plain = Matter::default();
+        let local = Stone::new(0.125, 0.5, false).unwrap();
+        let world = Stone::new(2., 0.75, true).unwrap();
+        let data = packed_matters(
+            &[(plain, None), (plain, Some(local)), (plain, Some(world))],
+            None,
+        );
+        assert_eq!(data.len(), 3 * 64);
+        let words: Vec<f32> = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        for item in words.as_chunks::<16>().0 {
+            assert_eq!(item[9..12], [0.; 3]);
+            assert_eq!(item[..9], [0.8, 0.8, 0.8, 1., 0., 0., 0., 0., 1.5]);
+        }
+        assert_eq!(words[12..16], [0.; 4]);
+        assert_eq!(words[28..32], [0.125, 0.5, 0., 0.]);
+        assert_eq!(words[44..48], [2., 0.75, 1., 0.]);
+        assert_eq!(packed_matters(&[], None), [0; 64]);
     }
 }

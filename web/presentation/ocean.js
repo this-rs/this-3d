@@ -6,6 +6,7 @@ import {cloudVolume,rippleMap} from './sea-noise.js';
 import {createCoast} from './sea-coast.js';
 import {shelfMap} from './sea-floor.js';
 import {foamMap} from './sea-foam.js';
+import {rippleFrame,foamFrame,updatePhases} from './sea-phases.js';
 import {screenVertex,bakeSky,bakeCoast} from './sea-sky.js';
 import {backdrop,seaVertex,seaFragment,focusVertex,focusFragment,sprayVertex,sprayFragment} from './sea-water.js';
 
@@ -83,11 +84,12 @@ export function createOceanView({renderer,quality='high'}){
   const vectors=()=>Array.from({length:24},()=>new THREE.Vector4());
   const state={
     vessel:new THREE.Vector4(1.28,-11.67,5/13,-12/13),boatSpeed:0,boatActive:false,
-    turbulence:null,trailActive:false,motion:new Float32Array(2*34),
+    turbulence:null,trailActive:false,crestSpray:false,motion:new Float32Array(2*34),
     releaseMap:null,hasRelease:false,
     hullDepth:null,hullMatrix:new THREE.Matrix4(),hullImage:null,mirrorDepth:null,mirrorMatrix:new THREE.Matrix4(),
     sections:null,worldToHull:new THREE.Matrix4(),
-    travel:new THREE.Vector2(),bedOffset:new THREE.Vector2(),waterline:0,
+    sprayClock:new THREE.Vector4(),ripplePhase:rippleFrame.create(),foamPhase:foamFrame.create(),
+    bedOffset:new THREE.Vector2(),gridShift:new THREE.Vector2(),waterline:0,
     coastOffset:new THREE.Vector2(),coastLight:coastLight.texture,
     coast:coast.texture,vapour,ripples,panorama:panorama.texture,
     lather,shelf,clarity:.82,caustics:null,texelsPerMetre:resolution/32,
@@ -95,7 +97,7 @@ export function createOceanView({renderer,quality='high'}){
     sun:new THREE.Vector3(),sunlight:new THREE.Vector3(),zenith:new THREE.Vector3(),
     water:new THREE.Vector3(),haze:new THREE.Vector3(),cloudCover:0,
     size:new THREE.Vector2(),rayMatrix:new THREE.Matrix4(),
-    wave:vectors(),phase:vectors(),mode:0,seconds:0,wind:0,yaw:0,
+    wave:vectors(),phase:vectors(),mode:0,wind:0,yaw:0,
   };
   const uniforms=Object.fromEntries(Object.entries(state).map(([k,value])=>[k,{value}]));
   const plane=new THREE.PlaneGeometry(2,2);
@@ -272,6 +274,10 @@ export function createOceanView({renderer,quality='high'}){
       if(!field||wind!==uniforms.wind.value){
         field=createSwell({wind});
         excursion=field.waves.reduce((sum,w)=>sum+w.amplitude*w.steepness,0);
+        // Even with all crests aligned, the vertical acceleration term in
+        // production() must exceed .22 g. Leave a margin for shader rounding.
+        const acceleration=field.waves.reduce((sum,w)=>sum+w.amplitude*w.omega*w.omega,0);
+        uniforms.crestSpray.value=acceleration>=.21*9.81;
         focusTime=undefined;
         uniforms.wind.value=wind;
         field.waves.forEach(({kx,kz,amplitude,steepness,omega},i)=>{
@@ -303,8 +309,6 @@ export function createOceanView({renderer,quality='high'}){
       uniforms.boatActive.value=boat;
       uniforms.boatSpeed.value=speed;
       const {z:dx,w:dz}=state.vessel;
-      state.travel.set(dx,dz).multiplyScalar(distance%8192);
-      state.travel.x+=offsetX;state.travel.y+=offsetZ;
       state.bedOffset.set(dx*distance+offsetX,dz*distance+offsetZ);
       // A voyage can run for millions of metres inside this local bay.
       // Keep full parallax over the first 32 m and recenter smoothly after.
@@ -313,7 +317,7 @@ export function createOceanView({renderer,quality='high'}){
       field.waves.forEach(({kx,kz,omega,phase},i)=>{
         state.phase[i].x=(phase-time*omega+distance*(kx*dx+kz*dz)+kx*offsetX+kz*offsetZ)%(2*Math.PI);
       });
-      uniforms.seconds.value=time%4096;
+      updatePhases(state,time,wind);
       uniforms.clarity.value=clarity;
       uniforms.mode.value=modes.indexOf(mode);
       yaw=yaw%(2*Math.PI)+orbit;
@@ -342,7 +346,10 @@ export function createOceanView({renderer,quality='high'}){
       const hasDepth=renderer.getRenderTarget()?.depthBuffer??depth;
       placeBoat(boat&&mode==='beauty');
       ocean.visible=mode!=='bed';
-      spray.visible=hasDepth&&(wind>0||speed>.72||uniforms.trailActive.value)&&mode==='beauty';
+      // The wash outlives the airborne particles. The shader looks up the
+      // speed at birth in the even slots, including after an engine stop.
+      spray.visible=hasDepth&&mode==='beauty'&&(uniforms.crestSpray.value||
+        (boat&&state.motion.some((v,i)=>i%2===0&&v>.72)));
       background.material.depthTest=hasDepth;
       background.renderOrder=hasDepth?1:-1;
       renderer.render(scene,camera);

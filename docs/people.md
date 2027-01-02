@@ -247,4 +247,226 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 | Asset catalogue and SceneV2 rules (Node) | a person for a scene: admitted, checked by CI (`scripts/check-person-in-scene.mjs`) |
 | Drawn by a scene of this-3d | tried by hand in Chromium with a software renderer; no browser test in CI |
 | Graphics processor | the three texts are validated by naga; drawn by `this-game` on Vulkan |
-| Making one in a browser or in Node | absent |
+| Browser | Nadir walking head from a People sheet, or an optional pre-generated lead GLB |
+| Node | Offline portrait packer and geometry/rig tests |
+
+## Nadir walking portrait
+
+The [hiker sheet](../web/examples/descent/prepare/hiker.json) is a reproducible adult identity.
+The WebGL explorer uses the same fitted head at all three distances. The portrait variant
+is selected after the camera sweep and shares the walking animation, wet surface,
+reflections and breathing contact. Its lip seal is anchored to the mouth probe on joint 2.
+The two eyelid shapes share one blink parameter. Corneal colours, skin, occlusion,
+roughness, short hair and brow coverage are baked into the indexed mesh.
+The original MakeHuman swim rig and kit remain separate. Speech, moving hair, the
+53-joint dressed body and the full People WGSL shading are outside this compact portrait path.
+
+From the repository root, with the web dependencies installed, regenerate and check it with
+
+```sh
+cargo run --locked --release -p this-3d-people --example portrait -- web/examples/descent/prepare/hiker.json /tmp/nadir-head.json
+node web/examples/descent/prepare/pack-portrait.mjs /tmp/nadir-head.json
+node --test web/test/descent-people.test.mjs web/test/descent-avatar.test.mjs
+```
+
+Only `portrait-mesh.js` ships in the player from this bake. It carries the
+[ICT-FaceKit notice](../crates/people/data/NOTICE.md). Recheck the cap and collar fit
+from the front, side and back when changing the sheet. Use an open and closed blink
+and verify the resting lips against the breathing point in all three LODs.
+
+
+## Nadir lead face and hair
+
+The Rust generator writes the self-contained lead GLB with `"for":"lead"`.
+The embedded lead uses GLTFLoader, a dressed skeleton and authored facial
+animations. Each eyelash root follows a triangle of the moving eyelid.
+The five upper and three lower rows use the anatomical ranges reported by
+[Aumond and Bitton](https://pmc.ncbi.nlm.nih.gov/articles/PMC6147748/).
+The shafts rotate about these follicles, including at a partial blink.
+The closed upper lid uses a local least-squares surface fit constrained
+at its margin. The eye socket blocks illumination of the back of the lid.
+The alae and other thin tissue still use their measured transport paths.
+
+[Face refinement](../web/presentation/people-face-relief.js) interpolates
+the surface and expression displacements on curved edges at load time.
+Normals and lash attachments are resolved before packing two ranges into
+a single index buffer. A 220 mm head switches to the coarse range below
+82 pixels and returns to the fine range above 104 pixels. This does not
+change the actor's pose or replace any skin texture.
+
+[Facial folds](../web/presentation/people-folds.js) evaluate a height
+in mm in the same rest chart for depth, colour and shadow. The fragment
+gradient accounts for that height once. Fine pores use bind coordinates,
+with smaller, less prominent openings at the eyelids. A second dielectric
+lobe represents the oily film on the cheekbone, forehead and nose.
+The optional fifth argument of `shade` is the tangent of the light's
+angular radius (0 by default). For broad sources the penumbra depends
+on the blocker distance measured in the existing head shadow map.
+
+[createPeopleHair](../web/presentation/people-hair.js) reads
+`extras.this.meches` from the mesh named `hair` before the first pose. Await
+`ready`, then call `update(camera, viewportHeight, seconds, avatar)` after posing the bones.
+Call `dispose()` before releasing the GLB. The mesh remains on the Head joint.
+Tapered strips sample the original five- or twenty-point curves, colour, diameter
+and sky exposure. The groom deposits length into a 64³ density volume
+before animation. Its local gradient and transmittance shape the light
+return of each lock as the head turns. One instanced draw per group widens a representative subset
+as the head shrinks on screen. Under 64 projected pixels the original ribbons
+take over, switching back to curves at 80 pixels. Only the directional shadow
+camera should additionally enable `peopleHairShadowLayer` (30). It then sees
+the ribbons as a shadow proxy while the colour camera draws individual fibres.
+
+Head acceleration and angular velocity drive two damped bending modes
+and a torsion mode. Guide length controls tip travel while the roots stay
+fixed. Air drag uses world velocity relative to optional `avatar.wind`
+in m/s. A stationary treadmill supplies its missing travel as
+`avatar.inPlaceSpeed`. The neck and shoulder constraints approximate contact
+with the runner's straps. Arbitrary clothes can still intersect a strand.
+The shader uses directional, ambient and hemisphere lights. Test with
+`node --test web/test/people-hair.test.mjs`.
+
+### Walking a lead in the explorer
+
+With the web dependencies installed and the planet kernel built, run this
+from the repository root. Supply the trusted local GLB from the
+[this-game profile](https://github.com/this-rs/this-game/tree/codex/nadir-water-game/tools/people-banc).
+Generate the GLB and the viewer from the same revision. A lead made before
+the introduction of `_DENTAL` remains readable.
+
+```sh
+node web/examples/descent/offline.mjs nadir.html --gpu-only --wasm --lead=/tmp/quartier/lead.glb
+```
+
+Open `nadir.html?meteo=0#jogging` for the shore or
+`nadir.html?meteo=0#visage` for the shops. Hold Shift and W to run.
+The player embeds the GLB and its notices at build time. Omitting the flag
+keeps the light hiker. Each active view borrows the same lead and solves
+the legs and arms in its own local frame after sampling the terrain.
+The wetsuit retains the swimmer and its dedicated refraction pass.
+The lead in street clothes does not yet support that pass.
+Verify the parser, joint lengths, articulation and gait with
+`node --test web/test/people-{lead,walker}.test.mjs`.
+
+For the generated runner, run
+`node web/scripts/check-lead-gait.mjs /tmp/quartier/lead.glb` from the root.
+This measures the lowest weighted shoe vertex during flat-ground stance
+at rest and at 1.3, 3.8 and 5.5 m/s. The 1 mm limit checks only that pose
+and shoe profile. It is independent of rendering performance.
+
+
+### Tissue under motion
+
+Lead exports now include the same `THISLIV1` buffer view in
+`extras.this.live` as editable bodies. The compact Scene export omits it.
+Each `_LIVE` is an unnormalised unsigned short VEC4. The first three
+components identify a triangle on the continuous body. The last packs
+the first two barycentric weights in the low and high byte respectively.
+65535 in the first component means no support. The shoes retain the
+original stance solver.
+
+WebGL evaluates the sparse, bounded response to local joint rotations,
+updates area-weighted normals and uploads two RGBA float texels per point.
+The body, fitted clothing and shadow casters interpolate that field before
+skinning. Wrist, elbow, hip and knee creases use bind geometry and current
+flexion. Fine lines use local compression. The compact expression channels
+combine with per-side facial actions. This approximates the visible response
+of soft tissue without resolving each muscle or modelling tissue damage.
+Old leads without the field still load. To require the new path, append
+`--require-live` to the gait check above.
+
+### Recruitment and secondary motion
+
+New Lead files also carry a buffer view index in `extras.this.tissue`.
+Every unsplit point in `THISLIV1` has 16 bytes in the same order.
+
+| Bytes | Interpretation |
+| --- | --- |
+| 0 | Estimated subcutaneous depth in quarter millimetres |
+| 1–2 | Firmness and mobility, UNORM8 |
+| 3–7 | Quadriceps, hamstrings, calf, gluteal and upper arm coverage, UNORM8 |
+| 8–11 | Bind skeleton joint indices |
+| 12–15 | Joint weights, UNORM8, renormalized on read for mobile points |
+
+The walker supplies sole contact, pressure, roll and joint velocities.
+Left and right recruitment have distinct rise and release times. Each
+group redistributes displacement over its own surface with an area-weighted
+zero mean along the normal. Two damped modes follow acceleration at the
+weighted centres of the moving regions. Superficial shear favours the tangent
+plane. Deeper motion varies with regional cover, firmness and recruitment.
+These parameters approximate visual response. They are not measurements of
+fat mass, electromyography or a material calibration.
+
+Call `lead.update(camera, height, seconds, avatar)` once per displayed
+pose. If a fixed-step controller produces extra poses between draws, call
+`lead.sampleMotion(seconds, avatar)` on just those intermediate poses in
+chronological order. Only the displayed pose updates the GPU field.
+Inspect the exported links and the response to actual gait with
+`node web/scripts/check-lead-gait.mjs path/to/lead.glb --require-tissue`.
+
+### Sprint and recovery
+
+Hold **E** while moving on land to sprint. **Shift** still selects the
+ordinary run. The optional URL values `fitness` and `power` range from
+0 to 1 and default to 0.5. They are independent of body composition.
+`createExertion` accounts for actual speed after collisions and for grade.
+Oxygen uptake lags demand. Work beyond the aerobic supply consumes the
+available reserve, and the oxygen deficit limits the next acceleration.
+A stopped walker continues to ventilate and recover. The rate and depth
+of breathing drive chest and abdominal expansion. These are gameplay
+estimates in SI units, unsuitable for assessing an athlete.
+
+The pelvis rolls towards the supporting side and the lumbar links
+counter-rotate. Swing clearance uses the fitted leggings on each side.
+The left and right hip, anterior and posterior thigh and two sides of
+each calf use separate acceleration samples blended through the joint.
+Bind-pose fibre directions control shortening along the surface. The two
+calf bellies and medial and lateral quadriceps peak at different heights.
+Torso responses follow `avatar.exertion`. A stationary portrait can pass
+the recovery state as the sixth argument to `lead.update`.
+
+At load time, one conforming subdivision pass splits edges longer than
+17 mm on eligible Lead body and leggings primitives. Each inserted point
+uses a cubic boundary between the two tangent planes and interpolates
+both tissue links. Additional bone influences are shared across colour
+and shadow passes. Very long edges can remain over 17 mm after one pass.
+Hair follows moving neck and shoulder volumes fitted to each silhouette.
+The volumes approximate the skin and do not resolve individual fibres
+against the full skinned triangle mesh.
+
+### Proportions and adult teeth
+
+```json
+{
+  "for": "lead",
+  "seed": 31,
+  "age": 36,
+  "build": {"chest": 0.3, "belly": 0.2, "thighs": 0.6, "calves": 0.2, "arms": 0.3, "leg_length": -0.5, "arm_length": -0.1},
+  "mouth": {"jaw":"oval", "bite":-0.12, "spacing":0.03, "shade":0.34, "translucency":0.78, "care":0.9}
+}
+```
+
+Three independent composition controls under `build` also accept −1 through 1.
+`fat` varies the thickness of the subcutaneous cover. `fat_distribution`
+transfers tissue from the hips and upper thighs towards the abdomen and
+flanks as it increases. `muscle_distribution` moves volume from the legs
+towards the upper trunk and arms. Transfers balance signed volume on the
+fitted reference body before clothing and pose changes. The values are
+relative controls and do not estimate individual tissue masses in kg.
+
+All seven local build controls range from −1 to 1. Zero preserves the
+previous solver result. The existing shoulder, waist, hip, weight and
+muscle measures retain their original ranges. Fit the body before cutting
+its clothes. See `design::KEYS` for the supported clothing and dimensions.
+
+`mouth.jaw` accepts `oval`, `square` and `tapered`. Positive bite advances
+the mandible. Positive spacing leaves gaps and negative spacing crowds
+the teeth. Both range from −1 to 1. Shade, translucency and care range
+from zero to one. Age and care influence wear and deposit at export.
+The renderer does not model disease, tooth loss or primary dentition.
+
+`_DENTAL` is a float VEC4 containing the FDI number, crown height from
+neck to edge, local light transmission and surface alteration. All four
+are zero outside enamel. The material carries its parameters in
+`extras.this.dentition`. The lead mesh reserves a third of its mouth
+triangle target for the twelve incisors and canines. Other profiles
+keep their own reduction targets.

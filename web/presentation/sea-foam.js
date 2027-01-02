@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {foamFrame} from './sea-phases.js';
 
 // A periodic atlas of distorted bubble films. Channels encode coarse and
 // fine films, the local thickness variation and grain. Averages in the mip
@@ -63,9 +64,9 @@ export function foamMap(){
   return texture;
 }
 
-export const foamShader=/* glsl */`
+export const foamShader=foamFrame.shader+/* glsl */`
   uniform sampler2D lather;
-  vec4 whitecaps(vec2 label,vec3 state,float secondsNow){
+  vec4 whitecaps(vec2 label,vec3 state){
     // Use material coordinates across and along the wind. Sample the
     // undistorted pixel footprint before taking the clear-water shortcut.
     const mat2 windFrame=mat2(.913,.408,-.408,.913);
@@ -77,22 +78,21 @@ export const foamShader=/* glsl */`
     float source=state.x/(state.x+3.);
 
     // Advect only the smooth field. Translating grain directly would
-    // make each pore flicker. Whole texture turns meet across the time wrap.
-    vec2 drift=vec2(17.,-23.)*(secondsNow/4096.);
+    // make each pore flicker.
     const vec2 a=vec2(.084,.117),b=vec2(.091,.077);
-    vec2 eddy=vec2(textureGrad(lather,p*a+drift,dx*a,dy*a).b,
-                   textureGrad(lather,p.yx*b-drift,dx.yx*b,dy.yx*b).b)-.5;
-    vec4 curl=textureGrad(lather,p*vec2(.26,.17),dx*.26,dy*.26);
+    vec2 eddy=vec2(textureGrad(lather,coarseUV(p),dx*a,dy*a).b,
+                   textureGrad(lather,reverseUV(p),dx.yx*b,dy.yx*b).b)-.5;
+    vec4 curl=textureGrad(lather,curlUV(p),dx*.26,dy*.26);
     vec2 sheet=p+vec2(.46,.45)*eddy+vec2(.16,.12)*(curl.ba-.5);
     const vec2 uv=vec2(.176,.342);
-    vec4 core=textureGrad(lather,sheet*uv,dx*uv,dy*uv);
+    vec4 core=textureGrad(lather,coreUV(sheet),dx*uv,dy*uv);
     vec2 pull=vec2(core.b-.5,eddy.x)*vec2(.115,-.18);
     const mat2 foldFrame=mat2(1.41,.63,-.63,1.41);
     const vec2 scale=vec2(.24,.353);
-    vec2 v=foldFrame*(sheet+pull)*scale;
+    vec2 v=foldUV(sheet+pull);
     vec4 folds=textureGrad(lather,v,dx*.44,dy*.44);
-    vec4 froth=textureGrad(lather,(p+pull)*.89+.026*folds.ba,dx*.98,dy*.98);
-    vec4 beads=textureGrad(lather,p*1.51+.016*core.ba,dx*1.16,dy*1.16);
+    vec4 froth=textureGrad(lather,frothUV(p+pull)+.026*folds.ba,dx*.98,dy*.98);
+    vec4 beads=textureGrad(lather,beadsUV(p)+.016*core.ba,dx*1.16,dy*1.16);
 
     // Break the film into dense mounds at active sources, leaving a web
     // of thin bubble rims as the older foam drains.

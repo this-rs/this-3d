@@ -229,6 +229,15 @@ impl File {
             ));
         }
         // (What each point is made of is a number of its own, not a part of its colour: a reader that knows only glTF is given colours from 0 to 1.)
+        if !m.dental.is_empty() {
+            assert_eq!(m.dental.len(), m.places.len());
+            a["_DENTAL"] = json!(self.read(
+                numbers(m.dental.iter().flatten().copied()),
+                5126,
+                m.dental.len(),
+                "VEC4"
+            ));
+        }
         if !m.kinds.is_empty() {
             a["_KIND"] = json!(self.read(
                 numbers(m.kinds.iter().map(|k| f32::from(*k))),
@@ -910,7 +919,9 @@ fn write_impl(
             .enumerate()
         {
             let mut v = f.worn(m, follows, 5 + k);
-            if !stage {
+            // Fitted clothing follows the same corrective field as the skin.
+            // Keep the lead's rigid footwear pinned to the walk solver.
+            if !small && (!stage || k == 0 || b.worn[k - 1].maps.is_some()) {
                 let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
                 f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
             }
@@ -1028,7 +1039,7 @@ fn write_impl(
         for (i, q) in [
             (&m.colour, 92),
             (&m.normal, 92),
-            (&m.sheet, 90),
+            (&m.sheet, 96),
             (&m.flesh, 88),
         ]
         .into_iter()
@@ -1065,20 +1076,44 @@ fn write_impl(
     let living = p
         .body
         .as_ref()
-        .filter(|_| !stage)
+        .filter(|_| !small)
         .map(|b| f.put(b.live.write()));
     let g = &p.genes;
+    let tissue = if let (Form::Lead, Some(body)) = (form, &p.body) {
+        let bytes = crate::atlas::tissue(g);
+        if bytes.len() != 16 * body.live.places.len() {
+            return Err("lead tissue and live topology differ".into());
+        }
+        Some(f.put(bytes))
+    } else {
+        None
+    };
     let skin = |name: &str, k: usize| {
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
         if per == 4 {
             m["emissiveTexture"] = json!({"index": k + 3});
+        }
+        m["extras"]["this"]["vascularField"] = json!("surface-1");
+        if matches!(name, "face" | "body" | "head") {
+            let muscle = (0.84 + 0.28 * g.build.muscle).clamp(0.22, 1.9);
+            let fat_mm = (12. + 4.8 * g.build.weight - 1.6 * g.build.muscle).clamp(3., 34.);
+            m["extras"]["this"]["skinProfile"] = json!({
+                "version":1,"seed":(g.seed ^ (g.seed>>32)) as u32,"skin":g.melanin,
+                "blood":g.blood,"freckles":g.freckles,"fatMm":fat_mm,"muscle":muscle,
+                "vessels":"sheet.b"
+            });
         }
         m
     };
     let mut materials = vec![
         skin("face", 0),
         skin("head", per),
-        json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
+        json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true, "dentition": {
+            "jaw": g.mouth.jaw.name(), "bite": g.mouth.bite,
+            "spacing": g.mouth.spacing, "shade": g.mouth.shade,
+            "translucency": g.mouth.translucency, "care": g.mouth.care,
+            "age": g.age
+        }}}}),
         json!({"name": "hair", "doubleSided": stage, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": if stage { 0.78 } else { 0.4 }}, "extras": {"this": {"fil": !stage}}}),
         json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}}),
     ];
@@ -1120,6 +1155,9 @@ fn write_impl(
     }
     if let Some(v) = living {
         doc["extras"] = json!({"this": {"live": v}});
+        if let Some(t) = tissue {
+            doc["extras"]["this"]["tissue"] = json!(t);
+        }
     }
     if let Some(receipts) = export.roots.and_then(|s| s.hair_admission()) {
         doc["extras"]["this"]["longHairAdmission"] = json!({

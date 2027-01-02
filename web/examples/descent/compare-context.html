@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nadir · Comparer les contextes WebGL 2</title>
+<style>
+  :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#10181d;color:#eef6fa}
+  body{max-width:45rem;padding:clamp(1rem,5vw,4rem);margin:auto}
+  header,summary{color:#a7dcd6}header{letter-spacing:.13em;font-weight:650;font-size:.8rem}
+  h1{font-size:clamp(1.7rem,5vw,2.4rem);letter-spacing:-.03em;line-height:1.15;margin:.65rem 0}
+  p{color:#bbcad0;margin:.6rem 0 1.3rem} article{border-top:1px solid #354047;padding:1rem 0}
+  h2{margin:0;display:flex;flex-wrap:wrap;justify-content:space-between;font-size:1rem;gap:.45rem}
+  strong{color:#fdc18b} .ok{color:#88dec8} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem}
+  summary{cursor:pointer;font-size:.9rem;margin-top:.35rem}nav{display:flex;flex-wrap:wrap;gap:.7rem}
+  [hidden]{display:none} a,button{font:inherit;font-weight:560;background:#203438;color:#b8efe4;padding:.6rem .9rem;border:0;border-radius:.5rem;cursor:pointer;text-decoration:none}
+  a:first-child{color:#10372e;background:#88dec8}a:hover,button:hover{outline:2px solid #b8efe4}
+  textarea{width:100%;height:13rem;margin-top:1rem}
+</style>
+<header>NADIR &nbsp; / &nbsp; WEBGL 2</header>
+<h1>Ce navigateur peut-il lancer le rendu&nbsp;?</h1>
+<p id="environment"></p>
+<main></main>
+<p id="result" role="status">Vérification en cours…</p>
+<nav>
+  <a hidden href="nadir-gpu.html#monde">Explorer le globe</a>
+  <a hidden href="nadir-monde.html?v=14e6ca4e#monde">Ouvrir l’archive</a>
+  <button type="button">Copier les résultats</button>
+</nav>
+<textarea hidden readonly aria-label="Résultats à copier"></textarea>
+<p>Ces trois essais utilisent chacun un canevas vierge, sans charger Nadir. Ils mesurent l’accès à WebGL 2 et les capacités annoncées, pas le débit en images par seconde. Les résultats restent dans cette page.</p>
+<script>
+  const environment=document.querySelector('#environment');
+  const local=location.protocol==='file:';
+  const frame=window.top!==window.self?'Vue intégrée':local?'Fichier local':'Page web';
+  environment.textContent=frame+' · Plateforme déclarée par le navigateur · '+(navigator.platform||'inconnue');
+  if(!local)for(const link of document.querySelectorAll('nav a'))link.hidden=false;
+  const report=[environment.textContent];
+  function probe(title,options){
+    // Three one-shot probes, no scene or GL objects retained by the report.
+    // Let the browser collect each detached canvas without simulating a loss.
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=2;
+    const notes=[options?JSON.stringify(options):'getContext("webgl2")'];
+    const creationError=e=>{if(e.statusMessage)notes.push(e.statusMessage);};
+    canvas.addEventListener('webglcontextcreationerror',creationError);
+    let gl,lost=false,checked=false,software=false,quality=false,masked=false,identified=false;
+    try{
+      gl=options?canvas.getContext('webgl2',options):canvas.getContext('webgl2');
+      if(gl)lost=gl.isContextLost();
+      if(gl&&!lost){
+        const debug=gl.getExtension('WEBGL_debug_renderer_info');
+        const driver=gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)||'';
+        const attrs=gl.getContextAttributes();
+        const samples=gl.getParameter(gl.SAMPLES);
+        const hdr=!!gl.getExtension('EXT_color_buffer_float');
+        software=/swiftshader|llvmpipe|softpipe|software|basic render|lavapipe|swrast|gdi generic|cpu raster|\bwarp\b/i.test(driver);
+        masked=!debug||!driver||/^(?:WebKit |Mozilla )?WebGL(?: 2)?$/i.test(driver);
+        // Same recognition rule as the player's historical profile.
+        identified=!masked&&!software&&/\b(?:Apple (?:GPU|[AM]\d+[XZ]?)|NVIDIA|GeForce|Quadro|Radeon|Intel[^,]*(?:Graphics|Iris|Arc)|Adreno|Mali|PowerVR|Xclipse|Immortalis|VideoCore)\b/i.test(driver);
+        if(attrs){
+          quality=attrs.antialias&&samples>=4&&attrs.stencil&&hdr;
+          notes.push(driver||'Pilote inconnu','MSAA '+samples+'× · stencil '+(attrs.stencil?'oui':'non')+' · HDR '+(hdr?'oui':'non'));
+          checked=true;
+        }else lost=true;
+      }
+    }catch(error){notes.push(String(error));}
+    finally{
+      canvas.removeEventListener('webglcontextcreationerror',creationError);
+      if(gl&&gl.isContextLost())lost=true;
+    }
+    if(lost)notes.push('Contexte créé puis perdu pendant la vérification.');
+    const row=document.createElement('article');
+    row.innerHTML='<h2><span></span><strong></strong></h2><details><summary>Détails du pilote</summary><pre></pre></details>';
+    row.querySelector('span').textContent=title;
+    const label=row.querySelector('strong');
+    label.textContent=!gl?'Refusé':lost?'Contexte perdu':!checked?'Lecture impossible':
+      software?'Rendu logiciel':masked?'Pilote masqué':!identified?'Pilote non identifié':
+      options&&!quality?'Qualité insuffisante':'Accepté';
+    label.classList.toggle('ok',checked&&!lost&&!software&&identified&&(!options||quality));
+    row.querySelector('pre').textContent=notes.join('\n');
+    document.querySelector('main').append(row);
+    report.push(title+' · '+label.textContent,...notes);
+    return {created:!!gl,lost,checked,quality,software,identified};
+  }
+  // Keep the first call completely independent of the player and its settings.
+  const baseline=probe('WebGL 2 standard');
+  const settings={antialias:true,alpha:false,stencil:true,powerPreference:'high-performance'};
+  const old=probe('14e6ca4e et version corrigée',settings);
+  const strict=probe('4951323f · demande stricte',{...settings,failIfMajorPerformanceCaveat:true});
+  const result=document.querySelector('#result');
+  const tests=[baseline,old,strict];
+  result.textContent=tests.some(t=>t.lost)?
+    'Le navigateur a créé puis perdu au moins un contexte avant la fin des vérifications. Consulte les détails de chaque essai.':
+    tests.some(t=>t.created&&!t.checked)?'Impossible de lire toutes les capacités des contextes créés.':
+    tests.every(t=>!t.created)?
+    'WebGL 2 échoue dès la page vide. Aucun des deux réglages de Nadir ne crée de contexte dans cette fenêtre.':
+    !old.created?'Le profil historique est refusé. Au moins un autre profil crée un contexte.':
+    old.software?'Le profil historique obtient un pilote logiciel. La version GPU refuse ce pilote.':
+    !old.identified?'Le profil historique crée un contexte sans identifier le GPU. Nadir doit alors obtenir un contexte strict.':
+    !old.quality?'Le profil historique fonctionne, mais il manque une fonction nécessaire au rendu complet.':
+    !strict.created?'Le premier appel historique réussit et la demande stricte échoue. La version corrigée commence par le profil historique.':
+    'Les deux profils obtiennent un contexte. Le démarrage de la scène et la cadence restent à vérifier dans Nadir.';
+  report.push(result.textContent);
+  const button=document.querySelector('button');
+  button.onclick=async()=>{
+    const text=report.join('\n');
+    try{await navigator.clipboard.writeText(text);button.textContent='Résultats copiés';}
+    catch{
+      const field=document.querySelector('textarea');
+      field.hidden=false;field.value=text;field.focus();field.select();
+    }
+  };
+</script>
+</html>
