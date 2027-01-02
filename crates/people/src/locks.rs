@@ -234,7 +234,7 @@ struct Style {
     first: f32,
 }
 
-/// The way a lock takes, from its root. `q`: where the root is on the neutral head, in centimetres; `swept`: how much a hand combs it back off the brow (0: not at all).
+/// The way a lock takes, from its root. `q`: where the root is on the neutral head, in centimetres.
 #[allow(clippy::too_many_arguments)]
 fn fall(
     around: &Around,
@@ -245,7 +245,6 @@ fn fall(
     q: Vec3,
     length: f32,
     own: IVec3,
-    swept: f32,
 ) -> [Vec3; NODES] {
     // (Each stretch between two of its points in some steps: over a head, two centimetres are not straight.)
     const FINE: usize = 3;
@@ -255,10 +254,10 @@ fn fall(
     let front = lisse(1.0, 7.5, q.z);
     // (It lies down as it leaves: what lifts it is the hair under it, not its root.)
     let mut way = (normal * (0.16 + 0.30 * g.hair.curl)
-        + Vec3::X * side * (1.0 - 0.5 * style.back) / (1.0 + 1.5 * swept)
+        + Vec3::X * side * (1.0 - 0.5 * style.back)
         // (What grows at the brow goes back over what is behind it, and hides it.)
-        + Vec3::NEG_Z * (0.30 + 0.85 * front + style.back + swept)
-        + Vec3::Y * (0.20 * front + 0.25 * swept))
+        + Vec3::NEG_Z * (0.30 + 0.85 * front + style.back)
+        + Vec3::Y * (0.20 * front))
         .normalize();
     // (A comb goes along a head, not into it.)
     let up = around.slope(root);
@@ -268,7 +267,7 @@ fn fall(
         .lerp(
             (normal * 0.22 + Vec3::NEG_Z * 0.75 * lisse(-2.0, 4.0, q.z) + Vec3::NEG_Y * 0.8)
                 .normalize(),
-            0.92 * lisse(9.5, 6.0, q.y) / (1.0 + swept),
+            0.92 * lisse(9.5, 6.0, q.y),
         )
         .normalize_or(way);
     // (Hair on the outside lies on hair on the inside: each lock keeps off the skin by its own depth.)
@@ -333,16 +332,7 @@ fn fall(
             Vec3::ZERO
         };
         // (Combed back, it goes over the top of the head before it falls.)
-        let combed = Vec3::new(0.12 * side, 0.30 * lisse(0.3, 0.0, t), -1.0)
-            * (1.1 * swept * lisse(-3.0, 2.0, c.z));
-        let combed = if far < 0.02 && swept > 0.0 {
-            let up = around.slope(p);
-            combed - up * combed.dot(up).min(0.0)
-        } else {
-            combed
-        };
-        way = (way + heavy + (waves + aside + tied + combed) / FINE as f32 + clings * holds)
-            .normalize();
+        way = (way + heavy + (waves + aside + tied) / FINE as f32 + clings * holds).normalize();
         // (Near the head it lies on it, and does not leave it by its own stiffness.)
         if far < 0.02 {
             let up = around.slope(p);
@@ -670,8 +660,6 @@ struct Root<A> {
     short: f32,
 }
 const LOCK: f32 = 0.0068;
-/// How much a lock is combed back, from not at all to right over the head: the first that clears the face is the one.
-const COMBS: [f32; 6] = [0.0, 0.25, 0.5, 0.8, 1.2, 1.8];
 const BESIDE: usize = 3;
 /// (A wisp: some tens of hairs that hold together, inside a lock.)
 const WISP: f32 = 0.0034;
@@ -898,8 +886,17 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         } else {
             area * per * root_density(thick) * rooted.left
         };
-        // (And those that have become down: `hair::Rooted`.)
-        let small = area * per * 0.35 * rooted.small.min(1.0);
+        // (And those that have become down: `hair::Rooted`. None where no hair was.)
+        let before = if thick < 0.03 {
+            zones::place(ground.part, on, middle, 0.0).scalp
+        } else {
+            thick
+        };
+        let small = if before < 0.03 {
+            0.0
+        } else {
+            area * per * 0.35 * rooted.small.min(1.0)
+        };
         let many = full + small;
         for _ in 0..many as usize + usize::from(d.one() < many.fract()) {
             let (mut u, mut w) = (d.one(), d.one());
@@ -947,11 +944,7 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
                     w,
                     q,
                     normal,
-                    thick: if gone == g.recedes() {
-                        thick
-                    } else {
-                        zones::place(ground.part, on, middle, gone).scalp
-                    },
+                    thick: before,
                     gone,
                 }),
                 normal,
@@ -1043,35 +1036,14 @@ fn grow_core<A: Copy + Send + Sync, O: Send + Clone>(
         .map(|l| coil.reach(*l, stands).0.max(0.001))
         .collect();
     let root = |i: usize| keys[i].1.0 / keys[i].1.4;
-    let falls = |i: usize, swept: f32| {
+    let mut ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
         let (own, l) = &keys[i];
         let (normal, q) = (l.1.normalize_or(Vec3::Y), l.2 / l.4);
-        fall(around, &style, g, root(i), normal, q, goes[i], *own, swept)
-    };
-    // (What would lie on the brow is combed back, no more than it takes, and what is beside it goes with it, less and less: cut out, it would leave a bare place.)
-    let asks: Vec<f32> = each(keys.len(), |i| {
         if stands {
-            return 0.0;
+            stand(around, root(i), normal, q, goes[i], *own)
+        } else {
+            fall(around, &style, g, root(i), normal, q, goes[i], *own).to_vec()
         }
-        COMBS
-            .into_iter()
-            .find(|c| {
-                let w = falls(i, *c);
-                !w.iter().any(|p| lies_on_the_face(*p, w[0], around, 0.009))
-            })
-            .unwrap_or(COMBS[COMBS.len() - 1])
-    });
-    let mut ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
-        if stands {
-            let (own, l) = &keys[i];
-            let normal = l.1.normalize_or(Vec3::Y);
-            return stand(around, root(i), normal, l.2 / l.4, goes[i], *own);
-        }
-        let swept = (0..keys.len())
-            .filter(|j| asks[*j] > 0.0)
-            .map(|j| asks[j] * lisse(0.040, 0.010, root(i).distance(root(j))))
-            .fold(asks[i], f32::max);
-        falls(i, swept).to_vec()
     });
     let rank: HashMap<IVec3, usize> = keys.iter().enumerate().map(|(i, k)| (k.0, i)).collect();
     if !stands {
@@ -1522,10 +1494,8 @@ mod tests {
                         continue;
                     }
                     let (least, at, all) = worst(&g);
-                    // (Past a hand, some of what grows before an ear or at the nape would lie on a cheek or across a throat, on a head without shoulders.)
-                    let asked = if top > 0.3 { 0.15 } else { 0.3 };
                     assert!(
-                        least > asked && all > 0.88,
+                        least > 0.5 && all > 0.97,
                         "{top} m, curl {curl}, seed {seed}: {least} of its hair in the piece {at}, {all} in all"
                     );
                 }

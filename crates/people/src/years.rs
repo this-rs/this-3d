@@ -399,7 +399,7 @@ pub fn head() -> &'static Lieu {
                 .holds([
                     // (It goes on into the skin of the body, which bears it: where one becomes the other, and no higher.)
                     place("foot of the neck", 12.0, |p: Vec3| {
-                        lisse(1.0, 0.80, crate::body::seam(p, &Line::default()))
+                        lisse(1.0, 0.80, crate::body::seam(p, Line::measured()))
                     })
                     .says(&[(HELD, 300.0), (BORNE, 400.0), (LOSES, 0.0)]),
                 ]),

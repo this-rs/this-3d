@@ -51,8 +51,10 @@ This file starts on 24 December 2026. What came before is told by the
 - **Hair that coils, is worn and ages** in [people](docs/people.md): `hair.style` (`"loose"`, `"afro"`, `"locks"`) and `hair.sun` in a sheet; waves, ringlets and tight coils from one
   spring under its own weight (`coil`); ropes parted by the solver, that fall and rest on one another (`ropes`); pigment, index and wear that change from root to tip (`fibre`); hairlines,
   partings, brows and greys that follow the years. `_FIBRE` is new beside each point of long hair, and `living_hair_lived` reads it. **Changed**: `locks::Long` holds as many points as its
-  hair needs (`nodes` is a `Vec`, `NODES` is gone) and its colour is asked of it (`Long::at`); `locks::grow` takes what it lies on and its ropes; curly hair is as long as its hairs are,
-  and so looks shorter; dark curly heads are drawn worn in one of the three ways. `this_3d_surface::strew` is the question of what has room.
+  hair needs (`nodes` is a `Vec`; a way without turns still has `NODES`), its `colour` is the one it has at its root, and what it is further on is asked of who grew it (`fibre::Grown`, `Long::at`);
+  `locks::grow` takes both grounds of a head and finds its ropes; curly hair is as long as its hairs are, and so looks shorter; dark curly heads are drawn worn in one of the three ways.
+  A scene is told as many points of each hair as its turns ask for, three to a wave and four or five to a curl (`noeuds`, up to 72), of fewer hairs. `this_3d_surface::strew` is the question of
+  what has room.
 - **A hairdo is a cutting** in [people](docs/boutures.md#une-coiffure-sur-plusieurs-têtes) (`hairdo`): how hair is worn, coils and is cut, taken from one head, composed with others and with
   a wardrobe by the common solver. The same through the years, six heads of which no two are alike, or the proof that there are none. What no head can wear is refused by `Design::admitted_person`
   too, for a `Design` written in Rust; sheets are read as before.

@@ -7,7 +7,6 @@ use this_3d_people::{
     fibre::Grown,
     glb,
     hairdo::{self, CURL, SIDES, STYLE, TOP},
-    inspect::Someone,
     locks::Long,
     person::Person,
 };
@@ -77,7 +76,9 @@ fn is_sound(p: &Person, what: &str) {
                 })
                 .unwrap();
             let d: Vec3 = **q - v[near];
-            d.length() < 0.02 && d.dot(normals[near]) < -0.0012
+            let deep = d.dot(normals[near]);
+            // (Past the rim of a bust there is no skin: what is nearest is beside it, not over it.)
+            (d - normals[near] * deep).length() < 0.005 && deep < -0.0012 && deep > -0.02
         })
         .count();
     assert!(
@@ -180,19 +181,6 @@ fn a_ringlet_is_drawn_out_where_more_of_it_hangs() {
         assert_eq!(each as usize, all(&p)[0].nodes.len());
         assert_eq!(of("POSITION") % each, 0);
     }
-}
-
-#[test]
-fn in_a_scene_a_coil_keeps_its_turns() {
-    let sheet = r#"{ "seed": 7, "sex": "woman", "age": 34, "skin": 0.7, "body": false, "picture": 512, "for": "lead",
-        "hair": { "grey": 0, "gone": 0, "curl": 0.75, "top": 0.3, "sides": 0.28 } }"#;
-    let d = Design::read(sheet).unwrap();
-    let p = d.person().unwrap();
-    let grown = all(&p).iter().map(|l| l.length()).sum::<f32>() / all(&p).len() as f32;
-    let who = Someone::read(&d.file().unwrap()).unwrap();
-    let told = who.measures()["hair 0 long"] * 0.001;
-    // (From point to point, a turn is a little shorter than it is round.)
-    assert!(told > 0.8 * grown, "{told} of {grown}");
 }
 
 #[test]

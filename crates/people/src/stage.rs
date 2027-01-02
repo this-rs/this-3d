@@ -1009,7 +1009,7 @@ pub(crate) struct Hairs {
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(24_000, 20), (60_000, 6)];
 /// What hair that goes round and round has altogether, in points, and how many a hair of it has at most.
-const ROUND: (usize, usize) = (540_000, 72);
+const ROUND: (usize, usize) = (864_000, 72);
 /// How many hairs of a head a scene is told, and how many points of each, when it was grown with so many: four or five to a turn. (With fewer its turns are cut short, and it looks half as
 /// long as it is; a wave, that hardly leaves its way, needs three.) Those that need more of them are fewer.
 fn told(grown: usize, curl: f32) -> (usize, usize) {
@@ -1598,4 +1598,37 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
         r.card(&line, 0.0052, i as u32 % TUFT, until);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::Design;
+
+    #[test]
+    fn in_a_scene_a_coil_keeps_its_turns() {
+        // A wave, a curl, and tight coils a finger long.
+        for (curl, top) in [(0.3, 0.3), (0.75, 0.3), (0.95, 0.05)] {
+            let sheet = format!(
+                r#"{{ "seed": 7, "sex": "woman", "age": 34, "skin": 0.7, "body": false, "picture": 512, "hair": {{ "grey": 0, "gone": 0, "curl": {curl}, "top": {top}, "sides": {top} }} }}"#
+            );
+            let p = Design::read(&sheet).unwrap().person().unwrap();
+            let hair: Vec<_> = p.locks.iter().flatten().collect();
+            let grown = hair.iter().map(|l| l.length()).sum::<f32>() / hair.len() as f32;
+            let sets = standing(&p, None);
+            let (points, _, of, at, _) = &sets[0];
+            let told = at
+                .chunks_exact(*points)
+                .map(|l| l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())
+                .sum::<f32>()
+                / of.len() as f32;
+            println!(
+                "{curl} {top}: {points} points, {} hairs, {told} m of {grown}",
+                of.len()
+            );
+            // (From point to point, a turn is a little shorter than it is round.)
+            assert!(told > 0.84 * grown, "{curl}, {top} m: {told} of {grown}");
+            assert!(of.len() > 8_000, "{curl}, {top} m: {} hairs", of.len());
+        }
+    }
 }

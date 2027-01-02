@@ -31692,12 +31692,34 @@
     "--locked",
     "-p",
     "this-3d-people",
-    "--test",
-    "hair",
+    "--lib",
     "in_a_scene"
    ],
    "fails": [
     "in_a_scene_a_coil_keeps_its_turns"
+   ]
+  },
+  {
+   "id": "short-coils-that-nobody-plants",
+   "issue": 0,
+   "why": "Hair that coils is drawn point by point however short it is. Asked only of long hair, a head of short coils comes out bald.",
+   "file": "crates/people/src/person.rs",
+   "find": "let has = g.hair.winds();",
+   "replace": "let has = g.hair.top >= hair::LONG;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "what_is_wound"
+   ],
+   "fails": [
+    "what_is_wound_hangs_in_ropes_and_short_hair_coils_on_the_head"
    ]
   },
   {
@@ -31790,12 +31812,12 @@
    ]
   },
   {
-   "id": "hair-cut-out-where-it-falls-on-the-brow",
+   "id": "hair-cut-out-where-it-goes-back-along-a-temple",
    "issue": 0,
-   "why": "Locks that would lie on the face are taken away with their roots instead of being combed back: a head with hair of a hand's length is bare over the brow.",
+   "why": "Hair that goes back from its own root along a temple is taken for hair on a face, and cut out with that root: a head is bare there.",
    "file": "crates/people/src/locks.rs",
-   "find": "const COMBS: [f32; 6] = [0.0, 0.25, 0.5, 0.8, 1.2, 1.8];",
-   "replace": "const COMBS: [f32; 6] = [0.0; 6];",
+   "find": "        && (p.y < root.y - 0.012 || p.z > root.z + 0.006)",
+   "replace": "        && (p.y < root.y + 1.0 || p.z > root.z + 0.006)",
    "command": [
     "cargo",
     "test",

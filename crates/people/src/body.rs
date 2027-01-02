@@ -132,6 +132,37 @@ impl Default for Line {
 }
 impl Line {
     const AROUND: usize = 48;
+    /// The one of the head that was measured, before it is anyone's.
+    pub fn measured() -> &'static Self {
+        static ONE: std::sync::OnceLock<Line> = std::sync::OnceLock::new();
+        ONE.get_or_init(|| {
+            let m = crate::model::Model::shipped();
+            let mut sides: std::collections::HashMap<(u32, u32), u32> =
+                std::collections::HashMap::new();
+            for q in m
+                .quads
+                .iter()
+                .filter(|q| matches!(q.part, crate::model::Part::Face | crate::model::Part::Scalp))
+            {
+                for k in 0..4 {
+                    let (a, b) = (q.at[k], q.at[(k + 1) % 4]);
+                    if a != b {
+                        *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                    }
+                }
+            }
+            let mut line = Self::default();
+            line.over(
+                sides
+                    .iter()
+                    .filter(|(_, n)| **n == 1)
+                    .flat_map(|(e, _)| [e.0, e.1])
+                    .map(|i| m.neutral[i as usize])
+                    .filter(|p| p.y < -0.09),
+            );
+            line
+        })
+    }
     fn place(p: Vec3) -> f32 {
         let d = p - axis(p.y);
         (d.x.atan2(d.z) / std::f32::consts::TAU).rem_euclid(1.0) * Self::AROUND as f32

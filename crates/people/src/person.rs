@@ -1139,7 +1139,7 @@ fn make_internal<T>(
         neutral: &neutral,
         seen: &seen,
     });
-    let has = g.hair.top >= hair::LONG;
+    let has = g.hair.winds();
     let (locks, sidecar) = if capture == CaptureRoots::None {
         let mut long = if has {
             locks::grow(g, &grounds, &is_skin)
@@ -1484,6 +1484,15 @@ fn make_internal<T>(
                     .fold(f32::MAX, f32::min)
                     .sqrt();
                 let under = under * lisse(0.003, 0.010, end);
+                // (What is past that top comes down to it, and less and less further up: all of it brought there would lie on one line, drawn out and turned over.)
+                let past = {
+                    let off = q - on_it;
+                    let beside = (off - n * off.dot(n)).length();
+                    lisse(0.006, 0.028, beside)
+                        * lisse(0.6, 0.85, beside / off.length().max(1e-6))
+                        * lisse(0.008, 0.005, end)
+                };
+                let on = on * (1.0 - past);
                 (on > 0.0 && q.distance(on_it) < 0.03).then(|| {
                     (
                         q.lerp(on_it, on) - n * under,
