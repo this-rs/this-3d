@@ -1,0 +1,12 @@
+[package]
+name="this-people-native-controls-witness"
+version="0.1.0"
+edition="2024"
+publish=false
+[workspace]
+resolver="3"
+[dependencies]
+this-3d-people = { git="https://github.com/this-rs/this-3d", rev="e83de63117d3949bf02a92d9b9497b233a92ecab", features=["make"] }
+this-inert-generator = { git="https://github.com/this-rs/this", rev="5c0be16368eefbdc3a93372a1c806121bfb79d2e", default-features=false }
+serde_json="1"
+sha2="0.11"
