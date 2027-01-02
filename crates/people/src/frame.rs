@@ -1,14 +1,14 @@
 //! A body: one topology for all of them, its mean, the ways bodies differ — how heavy, how much a woman's or a man's, how muscular, and seventeen more —, and the skeleton that
 //! moves it. It is that of Momentum Human Rig (Meta, Apache 2.0: `data/NOTICE.md`), learnt from scans; its own head is left out, the face of `model` takes its place.
 
-use crate::genes::lisse;
+use crate::live::{Roll, STILL};
 use glam::{Quat, Vec2, Vec3};
 use std::sync::OnceLock;
 
 /// How many ways bodies differ here: twenty for the body, five for the hands.
 pub const WAYS: usize = 25;
 /// The joints of the skeleton, each after the one that bears it (its rank in this list; the first bears all).
-pub const JOINTS: [(&str, usize); 53] = [
+pub const JOINTS: [(&str, usize); 87] = [
     ("hips", 0),
     ("spine0", 0),
     ("spine1", 1),
@@ -62,11 +62,109 @@ pub const JOINTS: [(&str, usize); 53] = [
     ("r_lowleg", 49),
     ("r_foot", 50),
     ("r_ball", 51),
+    // Those inside the limbs (`Roll`).
+    ("l_uparm_roll1", 8),
+    ("l_uparm_roll2", 8),
+    ("l_uparm_roll3", 8),
+    ("l_uparm_roll4", 8),
+    ("l_lowarm_roll1", 9),
+    ("l_lowarm_roll2", 9),
+    ("l_lowarm_roll3", 9),
+    ("l_lowarm_roll4", 9),
+    ("l_lowarm_roll5", 9),
+    ("l_upleg_roll1", 26),
+    ("l_upleg_roll2", 26),
+    ("l_upleg_roll3", 26),
+    ("l_upleg_roll4", 26),
+    ("l_lowleg_roll1", 27),
+    ("l_lowleg_roll2", 27),
+    ("l_lowleg_roll3", 27),
+    ("l_lowleg_roll4", 27),
+    ("r_uparm_roll1", 31),
+    ("r_uparm_roll2", 31),
+    ("r_uparm_roll3", 31),
+    ("r_uparm_roll4", 31),
+    ("r_lowarm_roll1", 32),
+    ("r_lowarm_roll2", 32),
+    ("r_lowarm_roll3", 32),
+    ("r_lowarm_roll4", 32),
+    ("r_lowarm_roll5", 32),
+    ("r_upleg_roll1", 49),
+    ("r_upleg_roll2", 49),
+    ("r_upleg_roll3", 49),
+    ("r_upleg_roll4", 49),
+    ("r_lowleg_roll1", 50),
+    ("r_lowleg_roll2", 50),
+    ("r_lowleg_roll3", 50),
+    ("r_lowleg_roll4", 50),
 ];
+/// How many of them turn by themselves.
+pub const MOVES: usize = 53;
 pub const NECK: usize = 5;
 pub const HEAD: usize = 6;
 pub fn joint(name: &str) -> usize {
     JOINTS.iter().position(|j| j.0 == name).unwrap_or(0)
+}
+
+/// The bone of a limb that one inside it is a part of; itself, for any other.
+pub fn limb(joint: usize) -> usize {
+    if joint < MOVES {
+        joint
+    } else {
+        JOINTS[joint].1
+    }
+}
+/// The bones inside the limbs of a body whose joints are there, as `posed` tells their turns: whose they are, how much of it, and how a limb lies — what it bends about, on the left.
+pub fn rolls(joints: &[Vec3]) -> Vec<Roll> {
+    const HALF: [f32; 4] = [-1.0, -0.75, -0.5, -0.25];
+    // (A limb, the joint whose turn it shares and the one it goes to, the parts, the axis.)
+    type Limb = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static [f32],
+        [f32; 3],
+    );
+    const OF: [Limb; 4] = [
+        ("uparm", "uparm", "lowarm", &HALF, [-0.679, -0.582, 0.447]),
+        (
+            "lowarm",
+            "wrist",
+            "wrist",
+            &[0.2, 0.4, 0.6, 0.8, 1.0],
+            [0.420, -0.414, -0.807],
+        ),
+        ("upleg", "upleg", "lowleg", &HALF, [0.993, 0.121, -0.019]),
+        (
+            "lowleg",
+            "foot",
+            "foot",
+            &[0.2, 0.4, 0.6, 0.8],
+            [0.993, 0.116, -0.020],
+        ),
+    ];
+    let mut all = Vec::new();
+    for (side, s) in [("l_", 1.0), ("r_", -1.0)] {
+        for (limb, of, to, parts, [x, y, z]) in OF {
+            let at = |n: &str| joint(&format!("{side}{n}"));
+            // (The right is the left in a mirror: the same turn goes the other way about it.)
+            let along = (joints[at(to)] - joints[at(limb)]).normalize() * s;
+            let across = Vec3::new(x, y * s, z * s);
+            let bends = (across - along * across.dot(along)).normalize();
+            let lies = Quat::from_mat3(&glam::Mat3::from_cols(along, bends.cross(along), bends));
+            all.extend(parts.iter().enumerate().map(|(k, part)| Roll {
+                joint: at(&format!("{limb}_roll{}", k + 1)),
+                of: at(of),
+                part: *part,
+                end: of != limb,
+                lies: lies.to_array(),
+                between: [STILL; 2],
+                axis: along.to_array(),
+                still: 0.0,
+            }));
+        }
+    }
+    all
 }
 
 /// What a point follows: four joints, and its share of each (their sum is one).
@@ -143,57 +241,10 @@ impl Frame {
     pub fn shipped() -> &'static Self {
         static ONE: OnceLock<Frame> = OnceLock::new();
         ONE.get_or_init(|| {
-            let mut f = Self::read(include_bytes!("../data/body.bin"))
-                .expect("the body that ships with this crate reads");
-            f.eased();
-            f
+            Self::read(include_bytes!("../data/body.bin"))
+                .expect("the body that ships with this crate reads")
         })
     }
-    /// Skin slides over a collarbone: it passes little by little from what follows the one to what follows the chest and the arm. (Each point keeps four of the eight joints it
-    /// was measured with, and where the fifth was cut from one point and not from the next, a shoulder that comes down wrinkles.)
-    fn eased(&mut self) {
-        let collars = ["l_clavicle", "r_clavicle"].map(joint);
-        let mut around: Vec<Vec<u32>> = vec![Vec::new(); self.mean.len()];
-        for t in &self.triangles {
-            for k in 0..3 {
-                around[t[k] as usize].push(t[(k + 1) % 3]);
-            }
-        }
-        let mut near: Vec<f32> = self
-            .follows
-            .iter()
-            .map(|f| {
-                let some: f32 = f
-                    .iter()
-                    .filter(|(j, _)| collars.contains(j))
-                    .map(|(_, m)| m)
-                    .sum();
-                lisse(0.0, 0.10, some)
-            })
-            .collect();
-        for _ in 0..6 {
-            let was = near.clone();
-            for (i, n) in near.iter_mut().enumerate() {
-                let m = around[i].iter().map(|j| was[*j as usize]).sum::<f32>();
-                *n = n.max(0.9 * m / around[i].len().max(1) as f32);
-            }
-        }
-        for _ in 0..30 {
-            let was = self.follows.clone();
-            for (i, f) in self.follows.iter_mut().enumerate() {
-                if near[i] < 0.02 || around[i].is_empty() {
-                    continue;
-                }
-                let k = 0.6 * near[i];
-                let part = k / around[i].len() as f32;
-                *f = Follows::between(
-                    std::iter::once((&was[i], 1.0 - k))
-                        .chain(around[i].iter().map(|j| (&was[*j as usize], part))),
-                );
-            }
-        }
-    }
-
     pub fn write(&self) -> Vec<u8> {
         let mut o: Vec<u8> = Vec::new();
         for x in [
@@ -342,6 +393,21 @@ impl Frame {
 
 /// The skeleton with some of its joints turned (each in the frame of the body, about itself), the others following: where each bone is.
 pub fn posed(joints: &[Vec3], turns: &[(usize, Quat)]) -> Vec<Bone> {
+    let inside: Vec<(usize, Quat)> = rolls(joints)
+        .iter()
+        .filter(|r| turns.iter().any(|t| t.0 == r.of))
+        .map(|r| {
+            let of = turns
+                .iter()
+                .filter(|t| t.0 == r.of)
+                .fold(Quat::IDENTITY, |q, t| t.1 * q);
+            (r.joint, Quat::from_array(r.turn(of.to_array())))
+        })
+        .collect();
+    turned(joints, &[turns, &inside].concat())
+}
+/// The same, when those inside its limbs are told with the others.
+pub fn turned(joints: &[Vec3], turns: &[(usize, Quat)]) -> Vec<Bone> {
     let mut out: Vec<Bone> = Vec::with_capacity(joints.len());
     for (k, at) in joints.iter().enumerate() {
         let own = turns

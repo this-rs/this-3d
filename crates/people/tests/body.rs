@@ -36,7 +36,7 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
     let (mut many, mut worst, mut turned) = (0, 0.0f32, 0.0f32);
     for (m, _, _) in &p.skins {
         for (q, n) in m.places.iter().zip(&m.normals) {
-            let w = this_3d_people::body::seam(*q);
+            let w = this_3d_people::body::seam(*q, &p.body.as_ref().unwrap().line);
             if (0.77..0.81).contains(&w) && (-0.24..-0.05).contains(&q.y) {
                 let (on, looks) = this_3d_people::body::upon(skin, &sides, *q).unwrap();
                 many += 1;
@@ -387,8 +387,10 @@ fn a_body_that_changes_stays_one_skin_on_its_feet() {
             );
             let adds = f.adds(&v["targets"][target]["POSITION"], places.len());
             let up = p.body.as_ref().unwrap().lift;
-            let seam =
-                |q: [f32; 3]| this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]));
+            let line = p.body.as_ref().unwrap().line;
+            let seam = |q: [f32; 3]| {
+                this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]), &line)
+            };
             // (What the points of the body say of the head is nearly all there is to say: else they do not go with its skin.)
             let more = (0..places.len())
                 .filter(|i| l[*i][0] != NONE && seam(places[*i]) > 0.75)
@@ -515,11 +517,13 @@ fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
     let (top, legs) = (of("sports top"), of("leggings"));
     // It is over the skin everywhere, by its own thickness at least, and nowhere like a tent.
     for w in [top, legs] {
+        // (But in the crease of an armpit, where an arm that hangs lies on it, and either side is as good as the other.)
         let high: Vec<f32> = w
             .mesh
             .places
             .iter()
             .step_by(23)
+            .filter(|q| !(q.x.abs() > 0.10 && q.y < -0.30 && q.y > -0.37))
             .map(|q| over(skin, all, *q))
             .collect();
         let under = high.iter().filter(|h| **h < -0.0004).count();
@@ -619,6 +623,86 @@ fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
     assert_eq!(far.len(), skin.places.len());
 }
 
+/// Trousers go around hips as a tailor cuts them: at no height do they stand off a side by more than two fingers, however small the waist is.
+#[test]
+fn trousers_follow_the_hips() {
+    let off = off_the_hips(
+        r#""seed": 31, "sex": "woman", "age": 26, "height": 1.72, "build": { "waist": -1.0, "hips": 0.8 }"#,
+    );
+    assert!(off < 0.030, "{off} m off a hip");
+}
+
+/// Heavy thighs touch, far under the crotch: what is measured from there is cut a hand too long, and stands out at both sides like what one rides in.
+#[test]
+fn trousers_follow_heavy_thighs() {
+    let off = off_the_hips(
+        r#""seed": 49, "sex": "man", "age": 60, "height": 1.76, "build": { "weight": 1.9, "muscle": 0.5 }"#,
+    );
+    assert!(off < 0.034, "{off} m off a thigh");
+}
+
+/// How far jeans stand off someone at the most, at their side, from over the hips to the middle of the thigh.
+fn off_the_hips(who: &str) -> f32 {
+    let [p, bare] = ["jeans", "briefs"].map(|b| {
+        made(&format!(
+            r#"{{ {who}, "wears": {{ "top": "tank top", "bottom": "{b}", "shoes": "none" }} }}"#
+        ))
+        .1
+    });
+    let (body, skin) = (p.body.as_ref().unwrap(), bare.body.as_ref().unwrap());
+    let cloth = &body.worn.iter().find(|w| w.name == "jeans").unwrap().mesh;
+    let hip = skin.joints[this_3d_people::frame::joint("l_upleg")];
+    let arms = ["l_uparm", "l_lowarm", "l_wrist"].map(this_3d_people::frame::joint);
+    let own: Vec<glam::Vec3> = skin
+        .skin
+        .0
+        .places
+        .iter()
+        .zip(&skin.skin.1)
+        .filter(|(q, f)| q.x > 0.0 && f.iter().all(|(j, w)| w < 0.05 || !arms.contains(&j)))
+        .map(|(q, _)| *q)
+        .filter(|q| q.x < 0.26)
+        .collect();
+    let wide = |v: &[glam::Vec3], y: f32| {
+        v.iter()
+            .filter(|q| (q.y - y).abs() < 0.008)
+            .map(|q| q.x)
+            .fold(0.0f32, f32::max)
+    };
+    let mut worst = 0.0f32;
+    for k in 0..12 {
+        let y = hip.y + 0.09 - 0.016 * k as f32;
+        let (a, b) = (wide(&cloth.places, y), wide(&own, y));
+        println!(
+            "{:.2}: {:.1} cm of cloth over {:.1}",
+            y - hip.y,
+            a * 100.0,
+            b * 100.0
+        );
+        worst = worst.max(a - b);
+    }
+    worst
+}
+
+/// Between two breasts that are large and close, a top lies near the breastbone; it does not go across from one to the other as a cloth tied around a chest would.
+#[test]
+fn between_two_breasts_what_is_worn_comes_back_to_the_skin() {
+    let (_, p) = made(
+        r#"{ "seed": 31, "sex": "woman", "age": 26, "height": 1.72, "build": { "bust": 3.0, "set": -1.8 }, "wears": { "top": "sports top", "bottom": "leggings", "shoes": "none" } }"#,
+    );
+    let body = p.body.as_ref().unwrap();
+    let (skin, all) = (&body.skin.0, &body.close.1);
+    let top = body.worn.iter().find(|w| w.name == "sports top").unwrap();
+    let off = top
+        .mesh
+        .places
+        .iter()
+        .filter(|q| q.x.abs() < 0.012 && q.z > 0.0 && q.y > -0.45)
+        .map(|q| over(skin, all, *q))
+        .fold(0.0f32, f32::max);
+    assert!((0.002..0.0125).contains(&off), "{off} m off the breastbone");
+}
+
 #[test]
 fn a_person_who_is_looked_at_has_each_of_its_hairs() {
     let (d, p) = sporty();
@@ -659,7 +743,7 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         .collect();
     let hairs: Vec<&[(glam::Vec3, f32)]> = read.chunks_exact(points).collect();
     // Each grows from the head, falls, and is as long as it was asked, more or less.
-    let crown = read.iter().map(|q| q.0.y).fold(f32::MIN, f32::max);
+    let crown = hairs.iter().map(|h| h[0].0.y).fold(f32::MIN, f32::max);
     let long =
         |h: &[(glam::Vec3, f32)]| -> f32 { h.windows(2).map(|w| w[0].0.distance(w[1].0)).sum() };
     assert!(
@@ -676,6 +760,37 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         (0.5..1.05).contains(&(mean / d.genes.hair.top)),
         "{mean} m long"
     );
+    // Each has beside it, a few millimetres off, those between which the ones that are not told go.
+    let beside = f.view(&of("voisins")["bufferView"]);
+    let near = (0..many)
+        .filter(|h| {
+            let b = &beside[4 * h..4 * h + 4];
+            let j = usize::from(u16::from_le_bytes([b[0], b[1]]));
+            j != *h && hairs[j][0].0.distance(hairs[*h][0].0) < 0.006
+        })
+        .count();
+    assert!(near * 100 > many * 80, "{near} of {many} have neighbours");
+    // What lies on a shoulder goes with it, or with the arm; what is at a root goes with the head.
+    let borne = f.view(&of("suit")["bufferView"]);
+    let lies = |i: usize| -> f32 {
+        borne[4 * i..4 * i + 3]
+            .iter()
+            .map(|x| f32::from(*x) / 255.0)
+            .sum()
+    };
+    let (mut on, mut with) = (0, 0);
+    for (i, (q, _)) in read.iter().enumerate() {
+        if i % points == 0 {
+            assert!(lies(i) < 0.05, "a root that does not go with the head");
+        }
+        // (Over a shoulder: out from the neck, and a hand under the jaw.)
+        if q.x.abs() > 0.10 && q.x.abs() < 0.17 && (crown - q.y - 0.32).abs() < 0.03 {
+            on += 1;
+            with += usize::from(borne[4 * i + 1] > 40 || borne[4 * i + 2] > 40);
+        }
+    }
+    println!("{with} of {on} points over the shoulders go with them");
+    assert!(on < 200 || with * 100 > on * 30, "{with} of {on}");
     // None of them is broken: one goes on as it went.
     let bent = hairs
         .iter()
@@ -706,4 +821,62 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         roots[many / 2],
         out[out.len() * 95 / 100]
     );
+}
+
+/// Clothes are put on a body: they do not make it. Of the same person in briefs and in a shirt and jeans, all that is seen of both is the same skin, to a quarter of a millimetre. (An
+/// elastic that drew in what was under it swelled a hip, and what was seen then was neither the hip nor the garment.)
+#[test]
+fn what_is_worn_changes_nothing_of_a_body() {
+    let of = |wears: &str| {
+        made(&format!(
+            r#"{{ "seed": 23, "sex": "man", "age": 33, "build": {{ "weight": 0.6 }}, "wears": {{ {wears}, "apart": true }} }}"#
+        ))
+        .1
+    };
+    let bare = of(r#""top": "none", "bottom": "briefs", "shoes": "none""#);
+    let dressed = of(r#""top": "t-shirt", "bottom": "shorts", "shoes": "none""#);
+    let (a, b) = (bare.body.as_ref().unwrap(), dressed.body.as_ref().unwrap());
+    let all: Vec<[u32; 3]> = a
+        .skin
+        .0
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| [t[0], t[1], t[2]])
+        .collect();
+    let cloth = this_3d_people::rays::Tree::new(
+        b.worn
+            .iter()
+            .flat_map(|w| {
+                let t = w.mesh.indices.as_chunks::<3>().0;
+                t.iter().map(|t| t.map(|i| w.mesh.places[i as usize]))
+            })
+            .collect(),
+    );
+    let worn: Vec<glam::Vec3> = b
+        .worn
+        .iter()
+        .flat_map(|w| w.mesh.places.iter().copied())
+        .collect();
+    let (mut many, mut worst) = (0, 0.0f32);
+    for (q, n) in b.skin.0.places.iter().zip(&b.skin.0.normals).step_by(37) {
+        // (What is under a cloth goes in a little, where nobody sees it, and one sees it there from under a wide hem; and the head has its own.)
+        if q.y > -0.25
+            || cloth.hit(*q, *n, 0.10).is_some()
+            || cloth.hit(*q, -*n, 0.012).is_some()
+            || worn.iter().any(|w| w.distance_squared(*q) < 0.07 * 0.07)
+        {
+            continue;
+        }
+        let (on, _) = this_3d_people::body::upon(&a.skin.0, &all, *q).unwrap();
+        many += 1;
+        worst = worst.max(on.distance(*q));
+    }
+    println!(
+        "{many} points of skin that both show: {:.2} mm apart at the most",
+        worst * 1000.0
+    );
+    assert!(many > 100, "{many}");
+    assert!(worst < 0.000_25, "{worst} m");
 }

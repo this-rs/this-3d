@@ -55,6 +55,8 @@ struct Mesh<'a> {
     around: Vec<Vec<u32>>,
     planes: Vec<Planes>,
     locked: Vec<bool>,
+    /// Which way the surface faced at each vertex, before anything was taken away.
+    faced: Vec<DVec3>,
     /// The area of a triangle, on average: what turns a difference of movement or of length into the measure of the planes.
     grain: f64,
 }
@@ -108,6 +110,13 @@ impl Mesh<'_> {
             if m.length() < 1e-14 || n.normalize_or_zero().dot(m.normalize_or_zero()) < 0.2 {
                 return None;
             }
+            // (Nor little by little: a triangle that turns by a few folds, each a small one, ends with its back to the outside.)
+            let m = m.normalize_or_zero();
+            let turned = |i: u32| self.faced[if i == u { b } else { i as usize }].dot(m) < 0.05;
+            let was = |i: u32| self.faced[i as usize].dot(n.normalize_or_zero()) < 0.05;
+            if t.iter().any(|i| turned(*i) && !was(*i)) {
+                return None;
+            }
         }
         let torn: f64 = self
             .moves
@@ -143,6 +152,7 @@ pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) 
     let mut planes = vec![Planes::default(); p.len()];
     let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
     let mut whole = 0.0;
+    let mut faced = vec![DVec3::ZERO; p.len()];
     for (f, t) in faces.iter().enumerate() {
         let [a, b, c] = t.map(|i| p[i as usize]);
         let n = (b - a).cross(c - a);
@@ -151,6 +161,7 @@ pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) 
         let q = Planes::of(n.normalize_or_zero(), a, area);
         for k in 0..3 {
             around[t[k] as usize].push(f as u32);
+            faced[t[k] as usize] += n;
             planes[t[k] as usize].add(&q);
             let (i, j) = (t[k], t[(k + 1) % 3]);
             *edges.entry((i.min(j), i.max(j))).or_default() += 1;
@@ -178,6 +189,7 @@ pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) 
         around,
         planes,
         locked,
+        faced: faced.into_iter().map(DVec3::normalize_or_zero).collect(),
         grain,
     };
     let mut left = many;

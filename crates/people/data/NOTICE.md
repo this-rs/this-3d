@@ -22,5 +22,10 @@ Platforms, Inc. and affiliates, licensed under the Apache License, Version 2.0: 
 `flesh.bin` is made by `examples/pack_flesh.rs` from the same Momentum Human Rig: its joints, its skin weights and its corrective shapes were posed about three thousand times, and what our own bones lack
 of its skin was fitted, joint by joint. None of its files is kept: only those fits. Same copyright, same license.
 
+`anatomy.bin` tells three numbers for each point of the left half of a skin: how high what is under it stands, how thick the muscles are, and which is met first. They were measured on
+BodyParts3D, version 4.0: "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International" (https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html). Its
+bones and muscles were moved onto our ordinary body (an arm with the skin of an arm, a trunk with that of a trunk), looked at along the normals of its skin, made alike on both sides, and evened where
+one muscle meets another. The latissimus dorsi, which it lacks, was added. None of its meshes is kept: only those three numbers. The program that did it is not in this repository yet.
+
 The tables of `src/survey.rs` are least-squares fits made on the public working databases of the 2012 Anthropometric Survey of U.S. Army Personnel (ANSUR II, NATICK/TR-15/007), a work
 of the United States Government, in the public domain. No line of anyone in it is kept.

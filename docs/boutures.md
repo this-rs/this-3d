@@ -109,6 +109,8 @@ let old = hairdo::admit(&solution, "old", Some("clothes"))?;
 Le consommateur externe de #502 construit les structures publiques par leurs champs historiques. La CI le compile dans quatre répertoires Cargo distincts et compare ses six fichiers, avec et sans guides longs, en Portrait, Lead et Scene.
 
 - `56bf92d8` et `bb7fbc4f` contrôlent l’ancien export avant et après intégration des racines sur main.
-- `fb43e940` et le candidat contrôlent le même contrat avec les coins des yeux corrigés.
+- `fb43e940` et `862259a1` (la fusion de #508) contrôlent le même contrat avec les coins des yeux corrigés.
 
 Les deux paires doivent conserver leurs verrous Cargo et leurs fichiers GLB octet pour octet. Entre les deux topologies, `experiments/people-root-legacy/compare-poles.py` relit les triangles des deux portraits. Il vérifie le retrait des 144 triangles d’aire nulle de ce témoin et l’identité de toutes les faces de surface positive des cinq primitives contrôlées, orientation et multiplicité incluses.
+
+Le producteur actuel engendre d’autres personnes, avec des os et des muscles mesurés. Il n’est donc pas comparé à ces fichiers. Le même consommateur externe doit encore compiler sans changement et donner deux fois le même fichier.

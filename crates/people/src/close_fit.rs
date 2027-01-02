@@ -49,7 +49,20 @@ pub struct Record {
     pub pressure: Vec<f32>,
     pub coverage: Vec<f32>,
     pub hides: Vec<bool>,
+    pub settled: Settled,
 }
+
+/// What was fitted, as it is worn: with what goes over it, and over the skin in each of the moves a garment is made for. For each render rank its place, the way it faces and what it
+/// follows; for each triangle, whether it is drawn (what goes into trousers, where no one sees it, is not).
+#[derive(Clone, Debug, Default)]
+pub struct Settled {
+    pub places: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub follows: Vec<Follows>,
+    pub drawn: Vec<bool>,
+}
+/// How far from where it was fitted a garment is worn, at the most (metres): under a belt it goes in by a centimetre, over a limb that works it is let out by less.
+pub const SETTLES: f32 = 0.018;
 
 struct Writer(Vec<u8>);
 impl Writer {
@@ -104,6 +117,28 @@ impl Writer {
     }
 }
 impl Record {
+    /// It is worn so.
+    pub fn settle(&mut self, mesh: &Mesh, follows: &[Follows]) -> Result<(), &'static str> {
+        let mut shown = mesh.indices.as_chunks::<3>().0.iter().peekable();
+        let drawn = self
+            .render_indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| shown.next_if(|s| *s == t).is_some())
+            .collect();
+        if shown.next().is_some() {
+            return Err("worn triangles were not fitted");
+        }
+        self.settled = Settled {
+            places: mesh.places.clone(),
+            normals: mesh.normals.clone(),
+            follows: follows.to_vec(),
+            drawn,
+        };
+        Ok(())
+    }
+
     /// Bind retained native ranks to the actual emitted mesh. Both are in producer order.
     /// The native skin support is before pressure/hiding; the output lift is recorded separately.
     pub fn write_bound(
@@ -152,13 +187,24 @@ impl Record {
                 follows.len(),
                 self.render_uv.len(),
                 self.flat.len(),
+                self.settled.places.len(),
+                self.settled.normals.len(),
+                self.settled.follows.len(),
             ]
             .iter()
             .any(|n| *n != r)
+            || self.settled.drawn.len() * 3 != self.render_indices.len()
             || self.support_indices.len() % 3 != 0
             || self.support_indices.len() / 3 != self.hides.len()
             || self.physical_indices.len() % 3 != 0
-            || mesh.indices != self.render_indices
+            || !mesh.indices.iter().eq(self
+                .render_indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(&self.settled.drawn)
+                .filter(|(_, d)| **d)
+                .flat_map(|(t, _)| t))
             || self.render_indices.len() != self.physical_indices.len()
         {
             return Err("fit rank/length mismatch");
@@ -201,12 +247,15 @@ impl Record {
             let k = k as usize;
             if k >= p
                 || panel >= max_panel
-                || mesh.places[i] != self.positions[k] + lift
-                || mesh.normals[i] != self.normals[k]
+                || mesh.places[i] != self.settled.places[i] + lift
+                || mesh.normals[i] != self.settled.normals[i]
                 || mesh.uv[i] != self.render_uv[i]
-                || follows[i] != self.follows[k]
+                || follows[i] != self.settled.follows[i]
             {
                 return Err("unbound render rank/position/normal/uv/follows");
+            }
+            if self.settled.places[i].distance(self.positions[k]) > SETTLES {
+                return Err("worn away from where it was fitted");
             }
         }
         for (&r, &p) in self.render_indices.iter().zip(&self.physical_indices) {
@@ -221,7 +270,7 @@ impl Record {
                 return Err("invalid static fit offset");
             }
         }
-        let mut w = Writer(b"THISFIT2".to_vec());
+        let mut w = Writer(b"THISFIT3".to_vec());
         w.v3(lift)?;
         w.piece(self.piece)?;
         w.u(self.over.is_some() as u32);
@@ -300,6 +349,13 @@ impl Record {
         w.len(self.hides.len())?;
         for &h in &self.hides {
             w.u(h as u32);
+        }
+        list!(self.settled.places, v3);
+        list!(self.settled.normals, v3);
+        list!(self.settled.follows, follow);
+        w.len(self.settled.drawn.len())?;
+        for &d in &self.settled.drawn {
+            w.u(d as u32);
         }
         w.len(self.candidates.len())?;
         for &i in &self.candidates {
@@ -431,7 +487,7 @@ impl Record {
             return Err("fit digest mismatch");
         }
         let mut p = Reader { tail: bytes };
-        if p.take(8)? != b"THISFIT2" {
+        if p.take(8)? != b"THISFIT3" {
             return Err("unknown fit schema");
         }
         if p.v3()? != lift {
@@ -476,6 +532,12 @@ impl Record {
             pressure: p.list(4, Reader::f)?,
             coverage: p.list(4, Reader::f)?,
             hides: p.list(4, Reader::boolean)?,
+            settled: Settled {
+                places: p.list(12, Reader::v3)?,
+                normals: p.list(12, Reader::v3)?,
+                follows: p.list(20, Reader::follow)?,
+                drawn: p.list(4, Reader::boolean)?,
+            },
             candidates: p.list(4, Reader::len)?,
             last_projection: p.list(40, |p| {
                 Ok(Projection {
@@ -601,7 +663,7 @@ impl Record {
     }
 }
 
-/// Shared compressed transport of the exact native THISFIT2 record. The original semantic
+/// Shared compressed transport of the exact native THISFIT3 record. The original semantic
 /// record remains byte-for-byte identical; sharing is within this GLB only.
 pub struct Packed {
     pub support: Vec<u8>,
@@ -616,7 +678,7 @@ fn support_range(bytes: &[u8]) -> Result<std::ops::Range<usize>, &'static str> {
         return Err("fit exceeds byte limit");
     }
     let mut r = Reader { tail: bytes };
-    if r.take(8)? != b"THISFIT2" {
+    if r.take(8)? != b"THISFIT3" {
         return Err("unknown fit schema");
     }
     r.v3()?;

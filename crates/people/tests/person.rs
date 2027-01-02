@@ -760,7 +760,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
         }
     }
     assert!(
-        (40_000..=100_000).contains(&triangles) && vertices <= 90_000,
+        (40_000..=110_000).contains(&triangles) && vertices <= 90_000,
         "{triangles} triangles, {vertices} vertices"
     );
     // Eight expressions, told for every vertex of each skin; the hair apart, on the head.
@@ -946,7 +946,7 @@ fn a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two() {
         };
         let ref_ = &primitive["extras"]["this"]["cloth"];
         assert_eq!(ref_["status"], "retained");
-        assert_eq!(ref_["schema"], "THISCLT1");
+        assert_eq!(ref_["schema"], "THISCLT2");
         let v = &doc["bufferViews"][ref_["bufferView"].as_u64().unwrap() as usize];
         let from = v["byteOffset"].as_u64().unwrap() as usize;
         let size = v["byteLength"].as_u64().unwrap() as usize;

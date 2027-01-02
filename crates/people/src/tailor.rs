@@ -20,7 +20,7 @@ impl Measures {
     pub fn drawn(g: &Genes) -> Self {
         let b = &g.build;
         let mut d = Dice(g.seed ^ 0x7A9E);
-        let z: [f32; MANY] = std::array::from_fn(|_| d.normal().clamp(-2.2, 2.2));
+        let z: [f32; MANY] = std::array::from_fn(|_| d.normal().clamp(-1.6, 1.6));
         let (h, age) = (b.height.ln(), g.age.clamp(18.0, 60.0));
         let man = (0.5 + 0.5 * g.sex).clamp(0.0, 1.0);
         let both = |f: &dyn Fn(&crate::survey::Table) -> f32| {
@@ -121,7 +121,23 @@ pub struct Shape {
     pub limbs: [f32; LIMBS],
     /// The same for what is over the ends of its shoulders.
     pub caps: f32,
+    /// The same all along an arm, at the places of `ALONG`.
+    pub along: [f32; ALONG.len()],
 }
+/// An arm is not told by a tape around its middle and another around its forearm: between them it was drawn in like a waist, a tenth under what people have over an elbow. Where else it is
+/// measured: along its upper arm (0) or its forearm (1), how far down that bone, and how big around it is there against its middle, or against its forearm where that is thickest. The means of
+/// four bodies that are none of ours: the mean of the Momentum Human Rig, which is one of scans, the man of BodyParts3D, and MakeHuman's man and strong man (a little more over the elbow:
+/// it is drawn in by so much once it hangs).
+pub const ALONG: [(usize, f32, f32); 8] = [
+    (0, 0.45, 1.050),
+    (0, 0.70, 0.958),
+    (0, 0.80, 0.938),
+    (0, 0.90, 0.935),
+    (0, 1.00, 0.970),
+    (1, 0.07, 1.070),
+    (1, 0.15, 1.025),
+    (1, 0.40, 0.930),
+];
 impl Shape {
     fn of(u: &[f32; UNKNOWN]) -> Self {
         Self {
@@ -138,6 +154,7 @@ impl Shape {
             size: u[WAYS + 8],
             limbs: std::array::from_fn(|k| u[WAYS + 9 + k]),
             caps: 0.0,
+            along: [0.0; ALONG.len()],
         }
     }
     /// How far each joint is from the one that bears it, against the ordinary.
@@ -152,6 +169,15 @@ impl Shape {
             s[of("foot")] = Vec3::splat(self.shank);
             s[of("lowarm")] = Vec3::splat(self.upper);
             s[of("wrist")] = Vec3::splat(self.lower);
+        }
+        // (Those inside a limb are as far down it as they were.)
+        for k in crate::frame::MOVES..JOINTS.len() {
+            s[k] = Vec3::splat(match JOINTS[k].0.get(2..7) {
+                Some("uparm") => self.upper,
+                Some("lowar") => self.lower,
+                Some("upleg") => self.thigh,
+                _ => self.shank,
+            });
         }
         for k in ["spine1", "spine2", "spine3"] {
             s[joint(k)].y = self.trunk;
@@ -187,11 +213,22 @@ impl Shape {
                 * lisse(0.085, 0.01, m.x.abs())
                 * lisse(0.68, 0.80, m.y)
                 * lisse(0.93, 0.85, m.y);
-            self.bigger(
-                drawn_out(q, &f.follows[i], &f.joints, rest),
-                &f.follows[i],
-                rest,
-            )
+            let mut to = drawn_out(q, &f.follows[i], &f.joints, rest);
+            // (What a shoulder that is lower, or nearer, brings along goes little by little down a back and a chest: a skin slides over a blade, and there is no step under it.)
+            for ((more, from), end) in girdle()[i]
+                .iter()
+                .zip(["l_clavicle", "r_clavicle"])
+                .zip(["l_uparm", "r_uparm"])
+            {
+                if *more != 0.0 {
+                    let [from, end, trunk] = [from, end, "spine3"].map(joint);
+                    let a = f.joints[end] - f.joints[from];
+                    let t = ((q - f.joints[from]).dot(a) / a.length_squared()).clamp(0.0, 1.0);
+                    let went = |k: usize| rest[k] - f.joints[k];
+                    to += (went(end) - went(trunk)) * (t * more);
+                }
+            }
+            self.bigger(to, &f.follows[i], rest)
         })
         .collect()
     }
@@ -222,7 +259,11 @@ impl Shape {
         let [thigh, knee, calf, ankle, arm, forearm, wrist] = self.limbs;
         let mut out = Vec3::ZERO;
         for [from, to, kind] in bones {
-            let much: f32 = w.iter().filter(|(j, _)| j == from).map(|x| x.1).sum();
+            let much: f32 = w
+                .iter()
+                .filter(|(j, _)| crate::frame::limb(*j) == *from)
+                .map(|x| x.1)
+                .sum();
             if much <= 0.0 {
                 continue;
             }
@@ -239,24 +280,105 @@ impl Shape {
             let log = match kind {
                 0 => go(&[(0.02, 0.0), (0.36, thigh), (1.0, knee)]),
                 1 => go(&[(0.0, knee), (0.33, calf), (0.86, ankle), (1.1, 0.5 * ankle)]),
-                2 => go(&[
-                    (-0.30, 0.0),
-                    (0.05, self.caps),
-                    (0.22, self.caps),
-                    (0.58, arm),
-                    (1.0, 0.5 * (arm + forearm)),
-                ]),
-                _ => go(&[
-                    (0.0, 0.5 * (arm + forearm)),
-                    (0.26, forearm),
-                    (0.96, wrist),
-                    (1.1, 0.0),
-                ]),
+                2 => {
+                    // (What is over the end of a shoulder is on its outside. On the inside of that arm, under an armpit, it is as thick as further down: narrow shoulders do not pinch it.)
+                    let across = q - a - d * t;
+                    let out = Vec3::new(-d.y * d.x.signum(), d.x.abs(), 0.0).normalize_or(Vec3::Y);
+                    let outside = lisse(-0.35, 0.45, across.normalize_or_zero().dot(out));
+                    let caps = arm + (self.caps - arm) * outside;
+                    let [middle, a, b, c, elbow, ..] = self.along;
+                    go(&[
+                        (-0.30, 0.0),
+                        (0.05, caps),
+                        (0.22, caps),
+                        (0.58, arm),
+                        (1.0, 0.5 * (arm + forearm)),
+                    ]) + go(&[
+                        (0.25, 0.0),
+                        (0.45, middle),
+                        (0.58, 0.0),
+                        (0.70, a),
+                        (0.80, b),
+                        (0.90, c),
+                        (1.0, elbow),
+                    ])
+                }
+                _ => {
+                    let [.., elbow, a, b, c] = self.along;
+                    go(&[
+                        (0.0, 0.5 * (arm + forearm)),
+                        (0.26, forearm),
+                        (0.96, wrist),
+                        (1.1, 0.0),
+                    ]) + go(&[
+                        (0.0, elbow),
+                        (0.07, a),
+                        (0.15, b),
+                        (0.26, 0.0),
+                        (0.40, c),
+                        (0.80, 0.0),
+                    ])
+                }
             };
             out += (q - a - d * t) * ((log.exp() - 1.0) * much);
         }
         q + out
     }
+}
+/// How much more, or less, each point of the ordinary body goes with each shoulder than its bones say, for what goes with a shoulder to end nowhere: between an arm, a neck and a waist, it
+/// is as even as it can be.
+fn girdle() -> &'static [[f32; 2]] {
+    static MORE: OnceLock<Vec<[f32; 2]>> = OnceLock::new();
+    MORE.get_or_init(|| {
+        let f = Frame::shipped();
+        let near = crate::sheet::around(f.mean.len(), &f.triangles);
+        let share = |i: usize, of: &[&str]| -> f32 {
+            f.follows[i]
+                .iter()
+                .filter(|(j, _)| of.contains(&JOINTS[crate::frame::limb(*j)].0))
+                .map(|x| x.1)
+                .sum()
+        };
+        let mut out = vec![[0.0f32; 2]; f.mean.len()];
+        for (side, names) in [["l_clavicle", "l_uparm"], ["r_clavicle", "r_uparm"]]
+            .iter()
+            .enumerate()
+        {
+            let was: Vec<f32> = (0..f.mean.len()).map(|i| share(i, names)).collect();
+            let free: Vec<bool> = (0..f.mean.len())
+                .map(|i| {
+                    let trunk = share(
+                        i,
+                        &[
+                            "l_clavicle",
+                            "r_clavicle",
+                            "spine0",
+                            "spine1",
+                            "spine2",
+                            "spine3",
+                        ],
+                    );
+                    trunk > 0.65 && f.mean[i].y > 0.98 && f.mean[i].y < 1.44
+                })
+                .collect();
+            let mut is = was.clone();
+            // (Each point in its turn, a little further than the mean of those around it: that is as even as after thousands of plain means.)
+            let who: Vec<usize> = (0..is.len())
+                .filter(|i| free[*i] && !near[*i].is_empty())
+                .collect();
+            for _ in 0..400 {
+                for i in &who {
+                    let m = near[*i].iter().map(|j| is[*j as usize]).sum::<f32>()
+                        / near[*i].len() as f32;
+                    is[*i] += 1.8 * (m - is[*i]);
+                }
+            }
+            for i in 0..was.len() {
+                out[i][side] = is[i] - was[i];
+            }
+        }
+        out
+    })
 }
 fn drawn_out(q: Vec3, w: &Follows, was: &[Vec3], rest: &[Vec3]) -> Vec3 {
     static CHILD: OnceLock<Vec<Option<usize>>> = OnceLock::new();
@@ -274,6 +396,7 @@ fn drawn_out(q: Vec3, w: &Follows, was: &[Vec3], rest: &[Vec3]) -> Vec3 {
     });
     w.iter()
         .map(|(j, much)| {
+            let j = crate::frame::limb(j);
             let d = q - was[j];
             let more = child[j].map_or(Vec3::ZERO, |c| {
                 let (a, b) = (was[c] - was[j], rest[c] - rest[j]);
@@ -326,7 +449,7 @@ impl Tape {
     }
 }
 /// How long a tape drawn tight around these points is: it does not follow a hollow.
-fn tight(mut p: Vec<Vec2>) -> f32 {
+pub(crate) fn tight(mut p: Vec<Vec2>) -> f32 {
     p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     let mut sum = 0.0;
     for turn in 0..2 {
@@ -346,6 +469,32 @@ fn tight(mut p: Vec<Vec2>) -> f32 {
         }
     }
     sum
+}
+/// How large what these triangles hold is there, cut across that way (square metres): nothing if they do not go all the way round.
+pub fn section(p: &[Vec3], triangles: &[[u32; 3]], at: Vec3, along: Vec3) -> Option<f32> {
+    let x = along.any_orthonormal_vector();
+    let y = along.cross(x);
+    let (mut sum, mut round) = (0.0f32, 0.0f32);
+    for t in triangles {
+        let q = t.map(|i| p[i as usize]);
+        let mut cut = [Vec2::ZERO; 2];
+        let mut many = 0;
+        for k in 0..3 {
+            let (a, b) = (q[k] - at, q[(k + 1) % 3] - at);
+            let (h, l) = (a.dot(along), b.dot(along));
+            if (h > 0.0) != (l > 0.0) {
+                let c = a.lerp(b, h / (h - l));
+                // (Each side is gone along the same way round, whichever of its triangle's sides comes first.)
+                cut[usize::from(h > 0.0)] = Vec2::new(c.dot(x), c.dot(y));
+                many += 1;
+            }
+        }
+        if many == 2 {
+            sum += 0.5 * cut[0].perp_dot(cut[1]);
+            round += cut[0].angle_to(cut[1]);
+        }
+    }
+    ((round.abs() - std::f32::consts::TAU).abs() < 0.05).then_some(sum.abs())
 }
 /// How long a tape is around these points, there and across that way.
 pub fn girth(
@@ -396,6 +545,8 @@ struct Kit {
     /// More tapes, one over the other from the hips to under the chest, by which a trunk is known to have no dent.
     levels: Vec<Tape>,
     of_levels: Vec<usize>,
+    /// Those of `ALONG`.
+    along: Vec<Tape>,
 }
 /// Where those are on the ordinary body: from there, each so much over the last.
 const LEVELS: (f32, f32, usize) = (0.955, 0.036, 9);
@@ -442,8 +593,8 @@ const SOUGHT: [Of; 25] = [
 fn relaxed(k: Of) -> f32 {
     match k {
         Of::Arm => 0.93,
-        Of::Forearm => 0.95,
-
+        // (With a clenched fist it is a tenth bigger around than one that hangs.)
+        Of::Forearm => 0.92,
         _ => 1.0,
     }
 }
@@ -493,6 +644,13 @@ impl Kit {
                 Tape::around(e.lerp(w, 0.26), w - e, arm),
                 Tape::around(e.lerp(w, 0.96), w - e, arm),
             ];
+            let along: Vec<Tape> = ALONG
+                .iter()
+                .map(|(bone, t, _)| {
+                    let (a, b) = [(s, e), (e, w)][*bone];
+                    Tape::around(a.lerp(b, *t), b - a, arm)
+                })
+                .collect();
             let near = |q: Vec3| {
                 (0..f.mean.len())
                     .min_by(|a, b| {
@@ -529,6 +687,7 @@ impl Kit {
             );
             let mut who: Vec<usize> = tapes
                 .iter()
+                .chain(&along)
                 .flat_map(|t| t.at.iter().flat_map(|(i, j, _)| [*i, *j]))
                 .chain([acromion, crotch, knee, notch, tip])
                 .chain(foot.iter().copied())
@@ -545,6 +704,7 @@ impl Kit {
             of_levels.sort_unstable();
             of_levels.dedup();
             Self {
+                along,
                 levels,
                 of_levels,
                 tapes,
@@ -579,6 +739,18 @@ impl Kit {
                 .collect()
         };
         turns(s)
+    }
+    /// How big around its arm is at the places of `ALONG`.
+    fn arms(&self, s: &Shape, raised: &[Vec3]) -> [f32; ALONG.len()] {
+        let rest = s.joints();
+        let p: Vec<Vec3> = s
+            .places(self.who.iter().copied(), &rest)
+            .into_iter()
+            .zip(raised)
+            .map(|(p, h)| p * s.size + *h)
+            .collect();
+        let at = |i: usize| p[self.who.binary_search(&i).unwrap_or(0)];
+        std::array::from_fn(|k| tight(self.along[k].on(&at)))
     }
     /// What a shape measures. `raised`: how far what lies on it moves each of the points needed.
     fn take(&self, s: &Shape, raised: &[Vec3]) -> [f32; MANY] {
@@ -631,7 +803,13 @@ impl Kit {
         out[Of::Shoulders as usize] = 2.0 * at(self.acromion).x;
         let (e, w) = (j("l_lowarm"), j("l_wrist"));
         out[Of::Sleeve as usize] = at(self.acromion).distance(e) + e.distance(w);
-        out[Of::UpperArm as usize] = at(self.acromion).distance(e);
+        out[Of::UpperArm as usize] = {
+            // (It is measured on an arm that hangs, from the end of the shoulder blade down to the top of the radius, eleven millimetres under the middle of the elbow. Taken here, arms
+            // out, it would be short of three centimetres, and whoever is made to have them has arms that no one has.)
+            let turn = j("l_uparm");
+            let hangs = Vec3::new(0.17, -0.985, 0.0) * turn.distance(e);
+            at(self.acromion).distance(turn + hangs) + 0.011
+        };
         // (A wrist turns a little past the end of the bone that is measured to.)
         out[Of::LowerArm as usize] = e.distance(w) - 0.012;
         out[Of::KneeJoint as usize] = long(j("l_lowleg"));
@@ -761,7 +939,15 @@ pub fn fitted(
             u[k] += by[k] as f32 * free[k];
         }
     }
-    let s = Shape::of(&u);
+    let mut s = Shape::of(&u);
+    for _ in 0..5 {
+        let has = kit.take(&s, &raised);
+        let arm = kit.arms(&s, &raised);
+        for (k, (bone, _, much)) in ALONG.iter().enumerate() {
+            let of = [Of::Arm, Of::Forearm][*bone] as usize;
+            s.along[k] = (s.along[k] + 0.9 * (has[of] * much / arm[k]).ln()).clamp(-0.3, 0.3);
+        }
+    }
     let has = kit.take(&s, &raised);
     (s, has)
 }
@@ -793,6 +979,47 @@ mod tests {
     fn a_tape_is_drawn_tight() {
         let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.6], [0.0, 1.0]].map(Vec2::from);
         assert!((tight(square.to_vec()) - 4.0).abs() < 1e-5);
+    }
+
+    /// Shoulders are lower on people than on the body that was measured with its arms out. What goes down with them does so little by little: from a blade to a waist no skin is pushed into
+    /// a step.
+    #[test]
+    fn a_shoulder_that_is_lower_makes_no_step_in_a_back() {
+        let f = Frame::shipped();
+        let mut u = [0.0f32; UNKNOWN];
+        for k in [0, 1, 2, 3, 4, 5, 6, 8] {
+            u[WAYS + k] = 1.0;
+        }
+        let as_it_is = Shape::of(&u);
+        let lower = Shape {
+            low: 0.06,
+            ..as_it_is
+        };
+        let of = |s: &Shape| s.places(0..f.mean.len(), &s.joints());
+        let (a, b) = (of(&as_it_is), of(&lower));
+        // (Under a blade, by a hand and a half: six centimetres at the shoulder are still a few millimetres there, and nothing at the waist.)
+        let went = |low: f32, high: f32| -> Vec<f32> {
+            (0..f.mean.len())
+                .filter(|i| {
+                    let q = f.mean[*i];
+                    q.z < -0.05 && (0.05..0.10).contains(&q.x) && q.y > low && q.y < high
+                })
+                .map(|i| a[i].y - b[i].y)
+                .collect()
+        };
+        let (blade, under, waist) = (went(1.30, 1.38), went(1.13, 1.20), went(0.96, 1.02));
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        println!(
+            "{:.4} {:.4} {:.4}",
+            mean(&blade),
+            mean(&under),
+            mean(&waist)
+        );
+        assert!(mean(&blade) > 0.012 && waist.iter().all(|d| d.abs() < 0.001));
+        assert!(under.iter().all(|d| *d > 0.002), "{under:?}");
+        // (And its shoulder is where it was asked to be.)
+        let k = joint("l_uparm");
+        assert!((as_it_is.joints()[k].y - lower.joints()[k].y - 0.06).abs() < 1e-5);
     }
 
     /// A pear and an apple weigh the same: what was asked of an outline it has, to the letter, and the rest goes with it as in people.

@@ -6,6 +6,7 @@
 //! What a place goes through is told in orders of size, from what anatomy says of it, not from a table of measures: where flesh is held to bone (the ligaments of a face: D. Furnas,
 //! 1989; B. Mendelson and C.-H. Wong, 2012), how thick it is, what sees the sun.
 
+use crate::body::Line;
 use crate::genes::{Dice, Genes, lisse};
 use glam::Vec3;
 use std::sync::OnceLock;
@@ -398,7 +399,7 @@ pub fn head() -> &'static Lieu {
                 .holds([
                     // (It goes on into the skin of the body, which bears it: where one becomes the other, and no higher.)
                     place("foot of the neck", 12.0, |p: Vec3| {
-                        lisse(1.0, 0.80, crate::body::seam(p))
+                        lisse(1.0, 0.80, crate::body::seam(p, &Line::default()))
                     })
                     .says(&[(HELD, 300.0), (BORNE, 400.0), (LOSES, 0.0)]),
                 ]),

@@ -10,6 +10,10 @@
 #[cfg(feature = "make")]
 pub mod age;
 #[cfg(feature = "make")]
+pub mod anatomy;
+#[cfg(feature = "make")]
+pub mod arm;
+#[cfg(feature = "make")]
 pub mod atlas;
 #[cfg(feature = "make")]
 pub mod attire;
@@ -30,7 +34,11 @@ pub mod cut;
 #[cfg(feature = "make")]
 pub mod design;
 #[cfg(feature = "make")]
+pub mod down;
+#[cfg(feature = "make")]
 pub mod drape;
+#[cfg(feature = "make")]
+pub mod dressing;
 #[cfg(feature = "make")]
 pub mod ear;
 #[cfg(feature = "make")]
@@ -59,6 +67,11 @@ pub mod hair;
 pub mod hair_anchor;
 #[cfg(feature = "make")]
 pub mod hairdo;
+#[cfg(feature = "make")]
+pub mod inspect;
+#[cfg(feature = "make")]
+/// What a skin does over muscles and bones when a joint has turned.
+pub mod layers;
 #[cfg(feature = "make")]
 pub mod less;
 #[cfg(feature = "make")]
@@ -116,6 +129,8 @@ pub mod timed_speech;
 pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
+#[cfg(feature = "make")]
+pub mod veins;
 #[cfg(feature = "make")]
 pub mod wardrobe;
 #[cfg(feature = "make")]

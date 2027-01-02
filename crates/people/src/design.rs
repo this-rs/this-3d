@@ -8,11 +8,13 @@
 
 use crate::attire::{self, Attire};
 use crate::fit::TRAITS;
-use crate::genes::{Dice, Genes, Style};
+use crate::genes::{Comb, Dice, Genes, Style};
 use crate::glb;
+use crate::inspect::{Fault, Someone};
 use crate::mood;
 use crate::person::{Finish, Person};
 use crate::speech::{self, Play, Reads};
+use crate::wardrobe;
 use glam::Vec3;
 use serde_json::{Map, Value};
 
@@ -60,7 +62,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ("freckles", "0 to 1"),
     (
         "hair",
-        "{ top, sides, beard: metres, as long as each hair is; curl, gone, grey, brown, red, sun: 0 to 1; brows: 0.4 to 1.6; style: \"loose\", \"afro\" (top and sides are how far it stands off the head) or \"locks\" }",
+        "{ top, sides, beard: metres, as long as each hair is; curl, gone, grey, brown, red, sun: 0 to 1; brows: 0.4 to 1.6; style: \"loose\", \"afro\" (top and sides are how far it stands off the head) or \"locks\"; body, what grows on it: 0 (nothing) to 1; combed, where it is short: \"forward\", \"back\", \"left\" or \"right\" }",
     ),
     (
         "eyes",
@@ -73,11 +75,11 @@ pub const KEYS: [(&str, &str); 20] = [
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary }",
+        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary; posture (0 as most people stand, 1 straight, to 1.4; less than 0 bent, to -1) }",
     ),
     (
         "wears",
-        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\", \"tank top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\", \"leggings\", \"cycling shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
+        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\", \"tank top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\", \"leggings\", \"cycling shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\"; apart: true for clothes that someone else of the same sheet will put on }; or \"nothing\": what is under clothes, and bare feet",
     ),
     (
         "body",
@@ -217,10 +219,23 @@ impl Design {
                 "hair.",
                 [
                     "top", "sides", "beard", "curl", "gone", "grey", "brown", "red", "brows",
-                    "sun", "style",
+                    "sun", "style", "body", "combed",
                 ]
                 .into_iter(),
             )?;
+            if let Some(v) = h.get("combed") {
+                g.hair.combed = match v.as_str().unwrap_or_default() {
+                    "forward" => Comb::Forward,
+                    "back" => Comb::Back,
+                    "left" => Comb::Aside(1.0),
+                    "right" => Comb::Aside(-1.0),
+                    _ => {
+                        return Err(format!(
+                            "hair.combed: {v} is none of forward, back, left, right"
+                        ));
+                    }
+                };
+            }
             let to = &mut g.hair;
             for (k, least, most, v) in [
                 ("top", 0.0, 0.6, &mut to.top),
@@ -233,6 +248,7 @@ impl Design {
                 ("red", 0.0, 1.0, &mut to.red),
                 ("brows", 0.4, 1.6, &mut to.brows),
                 ("sun", 0.0, 1.0, &mut to.sun),
+                ("body", 0.0, 1.0, &mut to.body),
             ] {
                 if let Some(x) = number(h, "hair.", k, least, most)? {
                     *v = x;
@@ -294,6 +310,7 @@ impl Design {
                     "bust",
                     "set",
                     "fall",
+                    "posture",
                     "shoulders",
                     "waist",
                     "hips",
@@ -312,6 +329,9 @@ impl Design {
             if let Some(v) = number(b, "build.", "set", -2.0, 2.0)? {
                 g.build.set = v;
             }
+            if let Some(v) = number(b, "build.", "posture", -1.0, 1.4)? {
+                g.build.tall = v;
+            }
             if let Some(v) = number(b, "build.", "fall", -2.0, 3.0)? {
                 g.build.fall = v;
             }
@@ -322,7 +342,25 @@ impl Design {
             }
         }
         let mut wears = Attire::drawn(seed);
-        if let Some(w) = part("wears")? {
+        // (Nothing on: what is under clothes. Nobody is given without that.)
+        let bare = o.get("wears").and_then(Value::as_str);
+        match bare {
+            None => {}
+            Some("nothing") => {
+                let of = |names: &[&str], n: &str| names.iter().position(|x| *x == n).unwrap_or(0);
+                let own = if g.sex > 0.0 { "none" } else { "sports top" };
+                wears.top.0 = of(&attire::TOPS.map(|t| t.0), own);
+                wears.bottom.0 = of(&attire::BOTTOMS.map(|t| t.0), "briefs");
+                wears.shoes.0 = of(&attire::SHOES.map(|t| t.0), "none");
+                wears.top.1 = Vec3::new(0.022, 0.023, 0.026);
+                wears.bottom.1 = wears.top.1;
+                wears.apart = true;
+            }
+            Some(v) => return Err(format!("wears: {v} is not \"nothing\", nor what is worn")),
+        }
+        if bare.is_none()
+            && let Some(w) = part("wears")?
+        {
             known(
                 w,
                 "wears.",
@@ -333,9 +371,17 @@ impl Design {
                     "top_colour",
                     "bottom_colour",
                     "shoes_colour",
+                    "apart",
                 ]
                 .into_iter(),
             )?;
+            wears.apart = match w.get("apart") {
+                None => false,
+                Some(Value::Bool(b)) => *b,
+                Some(v) => {
+                    return Err(format!("wears.apart: true or false is expected, not {v}"));
+                }
+            };
             let one = |k: &str, names: &[&str], to: &mut usize| -> Result<(), String> {
                 if let Some(v) = w.get(k) {
                     *to = names
@@ -417,12 +463,12 @@ impl Design {
             Some(Value::Bool(b)) => *b,
             Some(v) => return Err(format!("body: true or false is expected, not {v}")),
         };
-        // (From further away, half of its long hair, each hair wider, looks the same.)
+        // (From further away, a fifth of its long hair, each hair wider, looks the same.)
         finish.hair = number(o, "", "strands", 0.05, 1.0)?.unwrap_or(
             if finish.close || g.hair.top < crate::hair::LONG {
                 1.0
             } else {
-                0.5
+                0.22
             },
         );
         let form = match o.get("for").map(|v| v.as_str().unwrap_or_default()) {
@@ -510,6 +556,31 @@ impl Design {
                 .collect::<Vec<_>>(),
             self.form,
         )
+    }
+
+    /// The same, looked at from all around as they stand, walk and hold their arms up (`inspect`): with it, whatever is still wrong, and how many times they were dressed again. Whoever was not
+    /// told what to wear (`dressed`) wears something else, up to three times, when what they were given does not hold as they move: bones carry a loose cloth, and it does not give way to an
+    /// elbow as it would. What they wore is a choice that the solver makes (`wardrobe`): what was seen not to hold is one that it may not make again, and it keeps the rest, colours too.
+    pub fn sound(&mut self, dressed: bool) -> Result<(Vec<u8>, Vec<Fault>, u64), String> {
+        let mut turn = 0;
+        let mut others: Option<wardrobe::Others> = None;
+        loop {
+            let f = self.file()?;
+            let who = Someone::read(&f)?;
+            let faults = who.faults(&who.moves());
+            if faults.is_empty() || dressed || turn == 3 {
+                return Ok((f, faults, turn));
+            }
+            turn += 1;
+            let plan = match &mut others {
+                Some(plan) => plan,
+                None => others.insert(wardrobe::Others::of(self)?),
+            };
+            match plan.but(&self.wears, &faults)? {
+                Some(wears) => self.wears = wears,
+                None => return Ok((f, faults, turn - 1)),
+            }
+        }
     }
 }
 

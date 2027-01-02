@@ -8,7 +8,7 @@ use crate::model::{Part, Quad};
 use crate::surface::{Surface, normals};
 use crate::years::Years;
 use crate::zones::{self, SIDE};
-use glam::{Quat, Vec2, Vec3};
+use glam::{DMat3, DVec3, Quat, Vec2, Vec3};
 
 /// The points around each point of the skin.
 pub struct Ring {
@@ -106,6 +106,7 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
         .zip(neutral)
         .map(|(at, n)| ear::leaf(*n, at.map(folded)))
         .collect();
+    ears_keep_their_rim(neutral, &leaf, p);
     let gain: Vec<f32> = at
         .iter()
         .zip(&leaf)
@@ -132,7 +133,8 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
     let (years, n) = (Years::head(g), normals(p, &s.quads));
     for (i, x) in p.iter_mut().enumerate() {
         if at[i].is_some() {
-            *x += n[i] * age::cords(g, &years, neutral[i]);
+            // (Not on an ear: it is thin, and what sinks on both its sides comes out through itself.)
+            *x += n[i] * age::cords(g, &years, neutral[i]) * (1.0 - leaf[i]);
         }
     }
     // Over each eye, the fold a lid opens by: some have it deep, some hardly.
@@ -220,6 +222,42 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
         }
     }
     raised
+}
+
+/// Each ear is that of the model, as large, as long and as turned as this head has it, and a millimetre at the most of what else the shapes of a head do to it: they were told on the
+/// whole of heads, where an ear is a few points, and some of them turn its rim inside out.
+fn ears_keep_their_rim(neutral: &[Vec3], leaf: &[f32], p: &mut [Vec3]) {
+    for side in [-1.0f32, 1.0] {
+        let who: Vec<usize> = (0..p.len())
+            .filter(|i| leaf[*i] > 0.0 && neutral[*i].x * side > 0.0)
+            .collect();
+        // The straight map that brings the one nearest to the other: least squares, each point as much as it is of the ear.
+        let sum: f64 = who.iter().map(|i| f64::from(leaf[*i])).sum();
+        if sum <= 0.0 {
+            continue;
+        }
+        let mean = |v: &[Vec3]| -> DVec3 {
+            who.iter()
+                .map(|i| v[*i].as_dvec3() * f64::from(leaf[*i]))
+                .sum::<DVec3>()
+                / sum
+        };
+        let (from, to) = (mean(neutral), mean(p));
+        let (mut a, mut b) = (DMat3::ZERO, DMat3::ZERO);
+        for i in &who {
+            let (x, y) = (neutral[*i].as_dvec3() - from, p[*i].as_dvec3() - to);
+            let w = f64::from(leaf[*i]);
+            a += DMat3::from_cols(x * x.x, x * x.y, x * x.z) * w;
+            b += DMat3::from_cols(y * x.x, y * x.y, y * x.z) * w;
+        }
+        let map = b * a.inverse();
+        for i in who {
+            let on = (map * (neutral[i].as_dvec3() - from) + to).as_vec3();
+            let off = p[i] - on;
+            let kept = on + off * (0.001 / off.length().max(0.001));
+            p[i] = p[i].lerp(kept, lisse(0.1, 0.6, leaf[i]));
+        }
+    }
 }
 
 /// How much the skin rises around the fold of an upper lid, in metres, on the picture folded on the right: a groove eight millimetres over the middle of the eye, and over it

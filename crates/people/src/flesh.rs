@@ -3,7 +3,7 @@
 //! pose after pose, on a model learnt from scans; what is kept of it, joint by joint, is a few shapes and how much of each there is for a turn: a polynomial of it.
 
 use crate::body::on_triangle;
-use crate::frame::{Follows, Frame, JOINTS};
+use crate::frame::{Follows, Frame, JOINTS, limb};
 use crate::live::{Bend, NONE, TERMS, bends_from, bends_to, link};
 use crate::rays::each;
 use glam::{IVec3, Quat, Vec3};
@@ -17,15 +17,51 @@ pub const LEAST: f32 = 0.000_12;
 pub fn shipped() -> &'static [Bend] {
     static ONE: OnceLock<Vec<Bend>> = OnceLock::new();
     ONE.get_or_init(|| {
-        let b = read(include_bytes!("../data/flesh.bin")).expect("the flesh that ships reads");
+        let mut b = read(include_bytes!("../data/flesh.bin")).expect("the flesh that ships reads");
         let points = Frame::shipped().mean.len() as u32;
         assert!(
             b.iter()
                 .all(|b| b.joint < JOINTS.len()
                     && b.shapes.iter().flatten().all(|(i, _)| *i < points))
         );
+        soft(&mut b, Frame::shipped());
         b
     })
+}
+/// What was measured pose after pose has the noise of a measure: from one point to the next, a millimetre or two that no flesh does, and that a light shows as facets where a shoulder
+/// or a hip opens. There, each point goes a little as those around it do. (A knee and an elbow fold: what they do from one point to the next is what they do.)
+fn soft(bends: &mut [Bend], f: &Frame) {
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); f.mean.len()];
+    for t in &f.triangles {
+        for k in 0..3 {
+            around[t[k] as usize].push(t[(k + 1) % 3]);
+        }
+    }
+    let round = bends.iter_mut().filter(|b| b.hinge == [0.0; 3]);
+    for s in round.flat_map(|b| &mut b.shapes) {
+        let mut by = vec![Vec3::ZERO; f.mean.len()];
+        for (i, d) in s.iter() {
+            by[*i as usize] = Vec3::from(*d);
+        }
+        for _ in 0..3 {
+            by = (0..by.len())
+                .map(|i| {
+                    let a = &around[i];
+                    if a.is_empty() {
+                        return by[i];
+                    }
+                    let m = a.iter().map(|k| by[*k as usize]).sum::<Vec3>() / a.len() as f32;
+                    by[i].lerp(m, 0.5)
+                })
+                .collect();
+        }
+        *s = by
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.length_squared() > 1e-12)
+            .map(|(i, d)| (i as u32, d.to_array()))
+            .collect();
+    }
 }
 const MAGIC: &[u8; 8] = b"THISFLX1";
 pub fn write(bends: &[Bend]) -> Vec<u8> {
@@ -66,9 +102,26 @@ pub fn links(
     on: &[Vec3],
     triangles: &[[u32; 3]],
     bears: &[Follows],
-    (places, follows): (&[Vec3], &[Follows]),
+    what: (&[Vec3], &[Follows]),
     most: f32,
 ) -> Vec<[u16; 4]> {
+    upon(on, triangles, bears, what, most)
+        .into_iter()
+        .map(|on| {
+            on.map_or([NONE, 0, 0, 0], |(t, k)| {
+                link(t.map(|i| i as u16), [k.x, k.y])
+            })
+        })
+        .collect()
+}
+/// The same, of any triangles: the three points of the one that each is on, and how much of each.
+pub fn upon(
+    on: &[Vec3],
+    triangles: &[[u32; 3]],
+    bears: &[Follows],
+    (places, follows): (&[Vec3], &[Follows]),
+    most: f32,
+) -> Vec<Option<([u32; 3], Vec3)>> {
     const CELL: f32 = 0.025;
     // (How far a bone that is not the same is worth.)
     const OTHER: f32 = 0.06;
@@ -88,7 +141,8 @@ pub fn links(
             .iter()
             .map(|(j, w)| {
                 b.iter()
-                    .filter(|x| x.0 == j)
+                    // (Two bones inside one limb are one limb.)
+                    .filter(|x| limb(x.0) == limb(j))
                     .map(|x| x.1)
                     .sum::<f32>()
                     .min(w)
@@ -121,19 +175,41 @@ pub fn links(
             }
         }
         if best.0 == f32::MAX || on[best.1 as usize].distance(q) > most {
-            return [NONE, 0, 0, 0];
+            return None;
         }
-        let (_, t, k) = around[best.1 as usize]
-            .iter()
-            .map(|t| {
-                let t = triangles[*t as usize];
-                let [a, b, c] = t.map(|i| on[i as usize]);
-                let k = on_triangle(q, a, b, c);
-                ((a * k.x + b * k.y + c * k.z).distance_squared(q), t, k)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .unwrap_or((0.0, [best.1; 3], Vec3::X));
-        link(t.map(|i| i as u16), [k.x, k.y])
+        // (The nearest point is not always one of the triangle that it is on, where what bears them changes fast: those a little further are asked too, and what bears each triangle where it
+        // is nearest.)
+        let reach = best.0.sqrt() + 0.012;
+        let far = (reach / CELL).ceil() as i32;
+        let mut there = (f32::MAX, [best.1; 3], Vec3::X);
+        for n in 0..(2 * far + 1).pow(3) {
+            let side = 2 * far + 1;
+            let c = at + IVec3::new(n % side - far, n / side % side - far, n / side / side - far);
+            for c in grid.get(&c).into_iter().flatten() {
+                if on[*c as usize].distance_squared(q) > reach * reach {
+                    continue;
+                }
+                for t in &around[*c as usize] {
+                    let t = triangles[*t as usize];
+                    let [a, b, c] = t.map(|i| on[i as usize]);
+                    let k = on_triangle(q, a, b, c);
+                    let d = (a * k.x + b * k.y + c * k.z).distance_squared(q);
+                    if d >= there.0 {
+                        continue;
+                    }
+                    let of = Follows::between([
+                        (&bears[t[0] as usize], k.x),
+                        (&bears[t[1] as usize], k.y),
+                        (&bears[t[2] as usize], k.z),
+                    ]);
+                    let d = d + (OTHER * apart(w, &of)).powi(2);
+                    if d < there.0 {
+                        there = (d, t, k);
+                    }
+                }
+            }
+        }
+        Some((there.1, there.2))
     })
 }
 

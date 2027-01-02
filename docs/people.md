@@ -13,6 +13,7 @@ let glb: Vec<u8> = Design::read(sheet)?.file()?;
 ```
 
 From a shell: `cargo run --release -p this-3d-people --example someone -- sheet.json person.glb` (or a number instead of the sheet: anyone).
+Whoever has a fault is not written, and it is said where it is: see [Nobody with a fault](#nobody-with-a-fault).
 
 ## The sheet
 
@@ -25,7 +26,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `sex` | `"woman"`, `"man"`, or a number from −1 to 1 |
 | `age` | 18 to 95 years, that do not pass at the same speed everywhere: flesh that comes down, folds, those of what this face does the most; stains where the sun was, grey, lobes that lengthen |
 | `skin`, `blood`, `freckles` | its pigment (0 to 1), how red it is (0.5 to 1.6), 0 to 1 |
-| `hair` | `top`, `sides`, `beard` in metres, as long as each hair is; `curl`, `gone`, `grey`, `brown`, `red`, `sun` (how much of it they have in a year) from 0 to 1; `brows`; `style`: `"loose"`, `"afro"` (`top` and `sides` are then how far it stands off the head) or `"locks"`, ropes that are never undone |
+| `hair` | `top`, `sides`, `beard` in metres, as long as each hair is; `curl`, `gone`, `grey`, `brown`, `red`, `sun` (how much of it they have in a year) from 0 to 1; `brows`; `style`: `"loose"`, `"afro"` (`top` and `sides` are then how far it stands off the head) or `"locks"`, ropes that are never undone; `body`, how much of it a man has below his neck (0 to 1); `combed`, where it is short: `"forward"`, `"back"`, `"left"`, `"right"` |
 | `eyes` | `"black"`, `"brown"`, `"hazel"`, `"green"`, `"blue"`, `"grey"` |
 | `face` | twenty traits (`fit::TRAITS`: `"nose width"`, `"chin forward"`, `"between the eyes"`…), in deviations from the ordinary, −3 to 3 |
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
@@ -33,8 +34,8 @@ refusal says what would do — a model that writes sheets can mend them.
 | `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
 | `beauty` | 0 to 1: from anyone, as people are, to someone cast for a film; 0.8 when nothing is said |
 | `height` | metres (1.45 to 2.05) |
-| `build` | `weight` (−3.2, a model's, to 2.5) and `muscle` (−2 to 4), in deviations from what people of that height weigh and of that weight have; `shoulders`, `waist`, `hips` (−2.5 to 2.5), for that height and that weight: a pear, an apple, an hourglass; of a woman's breasts, `bust` (their size), `set` (how far apart) and `fall` |
-| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`, `"tank top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"leggings"`, `"cycling shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
+| `build` | `weight` (−3.2, a model's, to 2.5) and `muscle` (−2 to 4), in deviations from what people of that height weigh and of that weight have; `shoulders`, `waist`, `hips` (−2.5 to 2.5), for that height and that weight: a pear, an apple, an hourglass; of a woman's breasts, `bust` (their size), `set` (how far apart) and `fall`; `posture`: 0 as most people stand, 1 straight, less than 0 bent. The young are drawn near 1, and age bends them |
+| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`, `"tank top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"leggings"`, `"cycling shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each; or `"nothing"`: what is under clothes, and bare feet. See [Clothes apart](#clothes-apart) |
 | `for` | `"portrait"` (the default), `"lead"` or `"scene"`: see below |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
@@ -134,17 +135,21 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   that has gathered it folds, where it was drawn out it folds along what draws it, and all around, by as much as it was worked, it is too large and crumples, finely and more and more. An
   old skin keeps the most of its finest folds: that is what makes it look worn, more than a few deep lines;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
-- **hair** grows on triangles: short, a strand each; long, or curly, point by point, along locks that a field of distances keeps out of the head. A few hairs in a hundred leave their lock,
-  fewer stand off the whole of it.
+- **hair** is as much as people have — a hundred and ten thousand on a brown head, a third more on a fair one, each a twelfth to a sixteenth of a millimetre wide. Short — under six
+  centimetres and a half —, a strand each, that turns with the head it lies on, is combed on top, and is cut as a barber cuts it: longer little by little from the ears to the crown, so that
+  no edge shows where long ones stop. Long, some fifteen hundred locks fall together for two seconds before the person is written (`locks::settle`): each keeps its length
+  and, as far as it is stiff, its shape; it slides on the skin; it lies as those around it do; and where there is more hair than loose hair takes room (seven and a half parts in a hundred
+  of the air), it is pushed to where there is less. That is what makes it a centimetre thick over the ears, and spreads it before a shoulder and behind it. It was cut at one height, or almost: what grows
+  higher is longer.
   - *How it coils* (`coil`) is one spring: bent as it grows, drawn out by what hangs under each of its points. The same law gives waves that are flat near the root and deep at the tip,
-    ringlets, and coils so tight that their weight is nothing and that look a third as long as they are. A hair has five or six points to a turn, 9 to 132 in all; the more it has, the fewer
-    and the wider they are, and each stands for several.
+    ringlets, and coils so tight that their weight is nothing and that look a third as long as they are. A hair has five or six points to a turn, 9 to 132 in all; where
+    that is too many for a whole head, there are fewer of them, and wider.
   - *How it is worn*: loose; combed out and cut round; or wound into ropes (`ropes`). How many ropes a head has room for is a question for the solver
     ([`strew`](surface.md#what-has-room)); as thick as the hair of their section makes them, they fall until they rest on the head, on the shoulders and on one another, and none goes
     through another. What no head can wear — hair that hangs straight combed out into a ball, ropes a finger long — is refused, or made to coil where a sheet asks for it. What would fall
     on the brow is combed back, no more than it takes, and what is beside it goes with it. Each way to wear it is a cutting
     ([`hairdo`](boutures.md#une-coiffure-sur-plusieurs-têtes)): the same one through the years, or a crowd where no two are alike.
-  - *What it is along its length* (`fibre`): two pigments, brown and red, by what each takes of the light. The tip is years older than the root: the sun has taken more of its brown, which
+  - *What it is along its length* (`fibre`), asked of its root (`Grown`): two pigments, brown and red, by what each takes of the light. The tip is years older than the root: the sun has taken more of its brown, which
     goes through copper to gold; its scales have lifted, so that it bends light less (from 1.55 down to about 1.48) and shines less and wider; and a hair that turned white two years ago is
     still dark further down. A white one has no pigment, and light goes through it.
   - *What the years do to it* (`hair::Crown`), root by root: temples turn first, the nape last. A man's hairline goes back and leaves down, not bare skin; a woman's keeps its line and thins
@@ -164,9 +169,13 @@ Drawn on a processor with the light formulas of `gpu`, outside any engine.
   its limbs are, place by place). A limb takes its own girth, because a calf says nothing of a chest: when the ways of the whole body had to give both, trunks were bent to suit ankles. And a trunk has no dent:
   its outline, tape after tape, may not turn more sharply than that of someone of its sex and weight. On six very unlike bodies, chest, waist, seat, thigh, calf and arm are within
   4.5 % of what was drawn. Fat comes from height and waist (relative fat mass, Woolcott and Bergman 2018) and is spread over the skin (Du Bois).
-- **What is under its skin shows** (`atlas`): seventy muscles, tendons and ends of bones, each from where it holds to where it pulls, told once on the ordinary body. Fat fills the
-  hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered. Those that are sheets and not cords —
-  the chest, the belly, the back — are told by their edges, and how gently each goes down (`Plate`); a breast is neither.
+- **What is under its skin shows** (`anatomy`, `atlas`): how high bones, tendons and muscles stand under each of a hundred thousand points of a skin, how thick the flesh is there, and which
+  muscle is met first. None of it is drawn: it was measured on a man whose every bone and muscle was modelled from what he is made of (BodyParts3D: 296 bones and 402 muscles), brought joint by
+  joint, then skin on skin, into the ordinary body. His great wing was missing from him, and was built between his spine, his hips and his arm. Work makes the flesh higher and thicker, not the
+  bones; fat fills the hollows first, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered. A body is one skin: where one muscle
+  ends and the next begins there is a groove, never an edge.
+- **An arm is as long, and as big around, as people's** (`tailor::ALONG`): its bone between its two joints has 0.163 of a height (de Leva 1996: 0.162; BodyParts3D: 0.161), and it is taped at ten
+  places from its shoulder to its wrist, whose ratios are those of four bodies that are none of ours (the mean of the Momentum Human Rig, the man of BodyParts3D, two men of MakeHuman).
 - **A breast is solved for, not drawn** (`breast`). It is a gland and its fat in a bag of skin, held to the chest all around its foot, with next to no stiffness: its weight gives it its shape. A sheet held at
   its edge that bears a liquid has an exact form on an ellipse, and that form has its tip 61 parts from the top for 39 from the fold; women measure 59 to 41 and 60 to 40, and nobody told it that. How wide its foot is, how
   far its tip stands out, how far apart the two are and how far under the notch of the breastbone are fitted on 156 women who were scanned, against how much there is of them. The chest that was solved for loses what it had of
@@ -191,9 +200,21 @@ Drawn on a processor with the light formulas of `gpu`, outside any engine.
   poses, joint by joint; what is kept is two to thirteen shapes for each of nineteen joints, and how much of each there is for a turn: a polynomial of it, of the fourth degree. On the
   poses that were kept apart to judge, the same point is then off by 0.3 to 7 mm. A knee answers only to its own hinge; and a joint that is turned further than people do has the flesh of one that
   is bent as far as they do.
+- **A joint is layers, and each does its own work** (`arm`, `layers`). A skin invents nothing: what it shows is what is under it. *Bones* go first: a shoulder blade that slides over the ribs, a
+  collarbone that goes up a degree for five of the arm. *Muscles* go between them, some twenty around a shoulder, each from where it holds to where it pulls: they go round bones, keep
+  their volume — one that shortens is thicker, one that is drawn is thin — and gather in their middle as they pull. *Fat* is over these, as thick as it was. *Skin* is on that, and four things are
+  done to what was learnt of people: it goes out with a muscle that has gone out (`Zone::laid`); where it is gathered, as on top of a shoulder whose arm is up, what stood out of it is gone
+  (`slid`); where it is drawn, as in an armpit that opens, its creases are gone (`drawn`); and where two sides of a fold meet they press on one another half-way between their bones, and neither goes
+  through (`pressed`). So a shoulder is 5.0 to 5.6 cm thick over its bone wherever its arm goes, where the skin alone, as it was learnt, left 1.8 cm of it; and an arm has as much flesh in any
+  pose, within a tenth.
+- **What is worn is not one of them.** Clothes are put on a body that is finished, and change nothing of it: the same person in two outfits has the same skin, point for point, wherever cloth does not
+  hide it (`what_is_worn_changes_nothing_of_a_body`).
+- **Its veins, its pores and its hairs are where anatomy has them** (`veins`, `down`). The net on the back of a hand, the two veins that go up a wrist, those of the fold of an elbow, the long one of a
+  leg: lines told once on the ordinary body, and no two people have the same. Each hair of a forearm, a leg, a chest or the pit of an arm is one, lies the way it grows there, and is told in
+  `extras.this.duvet`; `hair.body` (0 to 1) says how much of it a man has.
 - **Its blood and its sun are not even.** Knees, elbows, knuckles, hands and feet are redder than a belly; arms, the top of a chest and lower legs are darker than what cloth covers; a net of small vessels
   shows through a fair skin (`limbs::paint`). Near the neck all this fades: the skin goes on with that of the head.
-- **Its hands hang** as hands do: a palm to the thigh, fingers drawn in one more than the other, a thumb along the first of them. Fifty-three joints move it.
+- **Its hands hang** as hands do: a palm to the thigh, fingers drawn in one more than the other, a thumb along the first of them. Fifty-three joints move it, and thirty-four more inside its limbs share their turn (below).
 
 ### What it wears
 
@@ -208,7 +229,14 @@ distance where a pixel is wider than a loop, their mean is drawn.
 
 A file holds a body in one pose. What it does out of it is told in `extras.this.live`, on 14,900 points of its skin (`live`): what its flesh does as each joint turns, and the ways it can go —
 `heavier`, `lighter`, `stronger` — each solved as another body of the same person, with its own skeleton. Every other point, of its skin or of what it wears, says which three of those it goes with
-(`_LIVE`). An engine asks `Live::moved` once an image; its graphics card does the rest (`gpu::MOVE`). Nothing is made again, and nothing of it is a film: any pose, any mix of the ways, at any time.
+(`_LIVE`). An engine asks `Live::moved` and `Live::held` once an image; its graphics card does the rest (`gpu::MOVE`). Nothing is made again, and nothing of it is a film: any pose, any mix of the ways, at any time.
+
+- **A limb does not turn as a rod.** The skin of an arm that turns about its own length stays by the shoulder, goes with the elbow, and is wrung little by little between the two. So a limb has several
+  bones one after the other, each with its part of that turn (`Live::roll`, joints named `…Roll1` to `…Roll4`): an engine that has turned the others asks for these.
+- **Skin goes with its flesh, not with its bones** (`live::on`). A point holds on four bones at most, and more than four meet in an armpit. Each is where the three points of flesh under it are, as
+  far over them as it was, turned as they have; and as three points are flat and flesh is round, half of what each says of it is taken. The attribute `_HELD` (0 to 1, absent when it is 1
+  everywhere) says how far what is worn loose does the same: a shirt goes with the shoulder it lies on, and gives evenly under the arm (`attire::holds`).
+- **All of it is told from the pose of the file**, whose arms hang; what was learnt is told from arms held out. A reader that forgets it moves what should not move, by two centimetres at a shoulder.
 
 - What of a head no point of the body says — cheeks, the underside of a chin — is among its expressions, under the name of the way (`way heavier`).
 - The light that a limb takes from another is not in the file (`attire::Apart`): a hand hangs by a thigh in the one pose that is written, and its shade would stay there when it leaves. A trunk
@@ -228,6 +256,51 @@ points) is left out rather than told wrong.
 - The creases are those of someone who stands: they are in the picture, and do not change as the body moves.
 - Two of them can be worn one over the other (a tank top over leggings); a shirt that falls is not laid over a tank top.
 
+## Clothes apart
+
+A person can be made with nothing on but what is under clothes, and clothes made apart for them, in files of their own; any reader draws what `dress` gives.
+
+```sh
+someone="cargo run --release -p this-3d-people --example someone --"
+$someone sheet.json her.glb --wears nothing
+$someone sheet.json work.glb  --clothes --wears '{ "top": "long sleeves", "bottom": "jeans", "shoes": "boots" }'
+$someone sheet.json beach.glb --clothes --wears '{ "top": "tank top", "bottom": "shorts", "top_colour": "#b5442e" }'
+$someone dress her.glb work.glb her-at-work.glb
+```
+
+What goes with clothes is more than cloth: the skin that shows out of them, that a sleeve hides and a collar presses, and the hair that lies on them. So a file of clothes (`wardrobe::clothes`)
+has the three, on the joints of the person, and `dressing::dress` puts them in place of those of `her.glb`, of which it keeps the head, the eyes and all that they play. Clothes fit the person of
+the same sheet: whoever is made with `"nothing"`, and clothes that are `"apart"`, hold their arms as far from their body as the widest of clothes need, for the shoulders to be the same. What was
+made otherwise is refused. For `"lead"` and `"scene"` only: a portrait is one flesh with its clothes.
+
+Trousers are cut to the body at each height, from the belt to the hips, and past three centimetres and a half what a waist is narrower by is taken in darts (`Cloth::eased`): cut by their side alone
+they stood out over the hips like breeches.
+
+## Nobody with a fault
+
+`inspect::Someone` reads a file as any reader does, and knows nothing of how it was made. It looks at the person from twenty-four sides, a point every millimetre and a half, standing, at four
+moments of a stride and in four more poses — arms out, arms up, arms turned with elbows bent, arms before them —, and at the face with each of its expressions, from five sides, a point every 0.7 mm. It names what no one has:
+
+| `Kind` | what is seen |
+|---|---|
+| `Hole`, `Turned` | a skin or a shoe from its inside; the lining of a cloth outside |
+| `Through` | what is under something before it: skin through a sleeve, a top through a belt |
+| `Step` | two skins that do not go on into one another |
+| `Inside` | a limb in the body, or in another one: a hand in a thigh |
+| `Crumpled` | a skin folded on itself, as paper is: fingers that something pressed; under an arm, looked at with that arm out |
+| `Crushed` | a limb that is thinner cut across than it is when it hangs |
+| `HairThrough`, `HairOff`, `Bald` | hair through a cloth, off the head, or gone from where it grows |
+
+`someone` asks it before it writes a `lead` or a `scene`, and refuses to write whoever has one (`--even-so` writes them). `cargo run --release -p this-3d-people --example inspect -- one.glb [poses.json]`
+says what it finds in a file, with the poses of an engine if they are given; `inspect draw 1 30 folder` draws thirty people by lot and keeps those at fault. Of forty, two were refused after four outfits, on 2 January 2027: heavy men with their arms up, whose shirt is carried by bones and does not slide as cloth does.
+
+What must not change is written down: `data/people.json` has some people, and two hundred measures of each — outline, chest, limbs standing and in a stride, face, lashes, brows, hair. `inspect same
+crates/people/data/people.json` makes them again and says what is more than 2.5 mm off (4 % for what is counted); `inspect write` writes the new measures, once somebody has looked.
+
+It has its limits. What is smaller than a fingernail is let by (12 mm² standing, 30 in a stride or on a face that moves, 250 for a shoe that walks, 220 for a lining, which has the colour of its cloth; with
+its arms up, 45, 200 at the edge of what is worn close, 800 for the lining of a loose sleeve); so is the dark line between two lips that touch. Of someone made for a scene, who is looked at from some metres, what is smaller than two of its own triangles is let by as it moves.
+It does not tell what is ugly, only what cannot be. A jaw that drops as far as it can goes through a high collar, and is let by. It looks at the poses that it is given: it says nothing of the others.
+
 ## In a scene of this-3d
 
 ```json
@@ -239,7 +312,7 @@ shows: the same face, body and clothes, made light.
 
 | | close file | for a scene |
 |---|---|---|
-| Triangles | about 280,000 at its lightest | 60,000 to 80,000 |
+| Triangles | about 280,000 at its lightest | 80,000 to 110,000 |
 | Weight | 21 MB at its lightest | 6 to 8 MB |
 | Expressions | sixty, in whole steps (an extension) | eight, in reals; core glTF only |
 | Hair | points that an engine grows into strands | ribbons of triangles, on the head |
@@ -260,17 +333,18 @@ const {root, clips} = built.assets.get('one'); // play a clip with a three.js An
 ### The one a scene is about
 
 `"for": "lead"` writes a person that the eye comes near: the same form (triangles, eight expressions, core glTF), with 170,000 triangles, pictures of 2,048 points in JPEG, what each point of an eye sees
-(`_SEEN`), its brows and its lashes hair by hair, going with the face, and **each of the hairs of its head**. It weighs 16 to 21 MB and takes about a minute on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
+(`_SEEN`), its brows and its lashes hair by hair, going with the face, and **each of the hairs of its head**. It weighs 16 to 21 MB and takes about two minutes on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
 
 The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons stay for a reader that does not know them. There is one set for long hair and one for short:
 
 | key | what it is |
 |---|---|
-| `noeuds` | how many points a hair has: 20 when it is long, up to 36 when it coils, 5 when it is short |
+| `noeuds` | how many points a hair has: 20 when it is long (36 when it curls), 6 when it is short |
 | `points` | an accessor (`VEC4`, 16 bits): the points of each hair, from its root, as parts of a cube; then how much of the sky each sees through the others |
 | `de`, `grand` | the corner and the side of that cube (metres, in the frame of the mesh) |
 | `teintes` | an accessor (`VEC4`, 8 bits): the square root of its colour, and its width in parts of 0.3 mm |
 | `vaut` | how many hairs of the head each stands for |
+| `voisins` | an accessor (`VEC2`, 16 bits): of each hair, two that grow beside it and go the same way. Those that are not told go between the three |
 
 They are in no order: the first thousand are as fair a sample as all of them. So a reader draws as many as it can tell apart — from afar fewer and wider, so that they hide as much — and what they cost
 goes with how large the head is on the screen. The skin under them is shaded by what they hide of the sky (its occlusion picture), and hair that meets a shoulder or a strap bends over it.
@@ -279,13 +353,13 @@ What it loses, and what is not there yet:
 
 - **A scene holds three of them** (four with little hair): a SceneV2 admits 240,000 vertices of assets, and charges each node anew. A crowd is not made this way.
 - The two sides move together (a wink closes both eyes a little), the inner and outer brows too, and the tongue does not move: speech reads less well on the lips.
-- Hair is flat ribbons with no transparency: from near, its root and its ends are hard. It does not sway.
+- For a reader that does not know `meches`, hair is flat ribbons with no transparency: from near, its root and its ends are hard. It does not sway.
 - It is drawn by the Three scene alone. The native renderer and the virtual geometry of this-3d take no expression, no hair and no skin yet.
 - A lit skin is that of glTF: nothing of the light that goes through it, of its pores or of the wet of an eye.
 
 ## Drawing it
 
-The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": false`; fifty-three with its body, its clothes and its shoes), morph targets named as those of ARKit, animations. Its expressions are written in whole steps
+The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": false`; eighty-seven with its body, its clothes and its shoes), morph targets named as those of ARKit, animations. Its expressions are written in whole steps
 (`KHR_mesh_quantization`, required). A reader that knows only glTF is given colours where it looks for them (`COLOR_0`): every hair also as a line (`mode` 1), an eye with its
 white, its iris and its pupil. What only an engine that knows it shows is under `extras.this`: the points from which hair grows (`mode` 0, one index so that a plain reader
 draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris, what the years did to it (`vecu`: `blanc`, `vaisseaux`, `anneau`, `bord`, `fane`, `pupille`,
@@ -310,15 +384,20 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 
 - Its clothes are not right on everyone: a little skin still comes through some collars, trousers swell at the hips and pinch at the knees, and shirts have few folds.
 - Cloth does not move by itself: it follows the joints. Its threads are lit, but no light goes through a cloth from behind.
-- What its flesh does was learnt on one ordinary body, with no muscle that pulls: a strong arm that bends does not swell more than another, and fat does not sway.
+- The relief of muscles was measured on one man, and mirrored: a woman has less of it, not another. Under an armpit, and between two legs, nothing was measured: the skin is only smooth there. The
+  bones and the muscles themselves are not in a file yet, only what they do to a skin; nor are vessels, nerves and organs.
+- A loose shirt is carried by bones: with an arm bent back, an elbow may come a fingertip through its sleeve. Someone drawn by lot whose clothes do not hold wears others.
+- What its flesh does was learnt on one ordinary body; muscles are told for the shoulder and the arm alone: hips, knees and backs go as that body did, and fat does not sway.
+- An elbow folds as far as people's do (some 145°), and no further: past it its fold goes through itself.
+- Cloth that is loose is not made again as arms go up: past the horizontal, it shows a little of its lining at the armpits.
 - The ways of a body are straight lines from one to another: half of the way to `heavier` is halfway between two solved bodies, not a body solved there. Its colours, its pores and its veins do not
   change on the way, and there is none yet for age.
 - A foot is the joint that is told worst: up to 6 mm off for one point in a hundred.
 - Its legs part about a hundredth lower than on people, and its navel is up to four hundredths too high on the heaviest.
 - The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
   bent and hard is taken for 7 % less when it hangs, by estimate.
-- Bodies have no hair below the neck, and are shown in underwear at the least.
-- A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 6 MB and takes about 45 seconds. Nothing yet makes one light
+- Bodies are shown in underwear at the least.
+- A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 8 MB and takes about two and a half. Nothing yet makes one light
   enough for a crowd.
 - In a reader that does not know `extras.this`, hair is flat lines one pixel wide, without the down, and an eye is painted: brows and lashes look harder than they should.
 - Nobody under eighteen: the faces of the model are those of adults.

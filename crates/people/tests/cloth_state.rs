@@ -165,7 +165,7 @@ fn format_retains_pattern_pin_memory_and_duplicate_render_uv_and_hem_rows() {
             uv: Vec2::new(p.x, p.z),
         })
         .collect();
-    // Two UV ranks for one native sewn point; four physical hem render rows.
+    // Two UV ranks for one native sewn point; five physical hem render rows.
     render.push(RenderPoint {
         vertex: 0,
         row: 0,
@@ -173,7 +173,7 @@ fn format_retains_pattern_pin_memory_and_duplicate_render_uv_and_hem_rows() {
         flat: Vec2::ZERO,
         uv: Vec2::new(0.7, 0.8),
     });
-    for row in 1..=4 {
+    for row in 1..=5 {
         render.push(RenderPoint {
             vertex: 0,
             row,
@@ -189,6 +189,7 @@ fn format_retains_pattern_pin_memory_and_duplicate_render_uv_and_hem_rows() {
         pins: vec![(0, Vec3::ZERO, 8, 0.002)],
         spread: orig.places.clone(),
         part: vec![0; orig.triangles.len()],
+        sleeves: false,
         free: vec![vec![0, 1]],
         lines: vec![(0, true, vec![Vec2::ZERO, Vec2::X])],
         render,

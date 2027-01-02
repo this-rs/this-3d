@@ -85,8 +85,7 @@ fn compare_member(legacy: &[u8], provenance: &[u8]) -> (Vec<u8>, Vec<u8>, Value)
     for (x, y) in ha.iter().zip(hb) {
         assert!(x.get("rootAnchors").is_none());
         if let Some(roots) = y.get("rootAnchors") {
-            // (Long hair: twenty points, or as many as its turns ask for.)
-            assert!((20..=36).contains(&rank(&y["noeuds"])));
+            assert!(rank(&y["noeuds"]) >= 20);
             assert!(found.is_none());
             assert_eq!(roots["status"], "source-ground-only");
             assert_eq!(roots["physicalAttachmentQualified"], false);

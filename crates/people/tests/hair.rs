@@ -4,6 +4,7 @@ use std::sync::Arc;
 use this_3d_generation::Budget;
 use this_3d_people::{
     design::Design,
+    fibre::Grown,
     glb,
     hairdo::{self, CURL, SIDES, STYLE, TOP},
     locks::Long,
@@ -47,7 +48,7 @@ fn is_sound(p: &Person, what: &str) {
     let hair = all(p);
     let points: usize = hair.iter().map(|l| l.nodes.len()).sum();
     assert!(
-        hair.len() > 4_000 && points < 1_900_000,
+        hair.len() > 4_000 && points < 2_900_000,
         "{what}: {} hairs, {points} points",
         hair.len()
     );
@@ -110,7 +111,7 @@ fn is_sound(p: &Person, what: &str) {
             .map(|w| w[0].distance(w[1]))
             .fold(0.0, f32::max);
         assert!(
-            most < 2.2 * l.length / (n - 1) as f32 + 0.0041,
+            most < 2.2 * l.length() / (n - 1) as f32 + 0.0041,
             "{what}: a hair of {long} is drawn out by {most}"
         );
     }
@@ -122,7 +123,7 @@ fn a_ringlet_is_drawn_out_where_more_of_it_hangs() {
     is_sound(&p, "ringlets");
     // How far a hair goes off its own way, in the first third of it and in the last.
     let (mut root, mut tip, mut many) = (0.0f32, 0.0f32, 0.0f32);
-    for l in all(&p).iter().filter(|l| l.length > 0.24) {
+    for l in all(&p).iter().filter(|l| l.length() > 0.24) {
         let n = l.nodes.len();
         let off = |from: usize, to: usize| {
             (from..to)
@@ -140,10 +141,11 @@ fn a_ringlet_is_drawn_out_where_more_of_it_hangs() {
     assert!(many > 1000.0);
     assert!(tip > 1.15 * root, "{} {}", root / many, tip / many);
     // The sun had two years at its tips, and none at its roots.
+    let own = Grown::of(&p.genes);
     let light = |t: f32| {
         all(&p)
             .iter()
-            .map(|l| l.at(t).colour.dot(Vec3::new(0.21, 0.72, 0.07)))
+            .map(|l| l.at(&own, t).colour.dot(Vec3::new(0.21, 0.72, 0.07)))
             .sum::<f32>()
             / all(&p).len() as f32
     };
@@ -152,7 +154,7 @@ fn a_ringlet_is_drawn_out_where_more_of_it_hangs() {
         l.windows(2).all(|w| w[1] > 1.05 * w[0]) && l[3] > 1.6 * l[0],
         "{l:?}"
     );
-    let index = |t: f32| all(&p)[0].at(t).index;
+    let index = |t: f32| all(&p)[0].at(&own, t).index;
     assert!(index(0.0) > index(0.5) + 0.01 && index(0.5) > index(1.0) + 0.005);
 
     // And a file says it, point by point, for whoever draws it.
@@ -206,9 +208,9 @@ fn an_afro_is_round_and_stands_as_far_as_it_was_asked() {
     // And coils: each hair is more than twice as long as it looks.
     let l = all(&p)
         .into_iter()
-        .max_by(|a, b| a.length.total_cmp(&b.length))
+        .max_by(|a, b| a.length().total_cmp(&b.length()))
         .unwrap();
-    assert!(l.length > 2.0 * l.nodes[0].distance(*l.nodes.last().unwrap()));
+    assert!(l.length() > 2.0 * l.nodes[0].distance(*l.nodes.last().unwrap()));
 }
 
 #[test]
@@ -218,7 +220,7 @@ fn what_is_wound_hangs_in_ropes_and_short_hair_coils_on_the_head() {
     // Half-way down, a hair has many others within a rope's width, and few just past it.
     let half: Vec<Vec3> = all(&p)
         .iter()
-        .filter(|l| l.length > 0.15)
+        .filter(|l| l.length() > 0.15)
         .map(|l| l.place(0.6))
         .filter(|q| q.y < 0.04)
         .collect();

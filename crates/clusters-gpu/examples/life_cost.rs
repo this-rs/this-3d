@@ -317,6 +317,13 @@ fn main() {
                 })
                 .collect();
             let lives = !a["_LIVE"].is_null();
+            // (A skin, and what is worn close, go with the flesh; what falls around it, with its bones too.)
+            let of_material = &file.text["materials"][p["material"].as_u64().unwrap_or(0) as usize]
+                ["extras"]["this"];
+            let close = ["corps", "colle"]
+                .iter()
+                .any(|k| of_material[*k].as_bool() == Some(true));
+            let kind = if lives { 1 + u32::from(close) } else { 0 };
             if lives {
                 let l: Vec<u16> = file
                     .bytes(&a["_LIVE"])
@@ -333,6 +340,21 @@ fn main() {
                     .collect();
                 l.resize(l.len().next_multiple_of(4), u32::from(NONE));
                 links.extend(l);
+                // (How far what is worn loosely goes with it.)
+                if !close {
+                    let mut held: Vec<u32> = if a["_HELD"].is_null() {
+                        vec![0; many]
+                    } else {
+                        file.bytes(&a["_HELD"])
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| u32::from_le_bytes(*b))
+                            .collect()
+                    };
+                    held.resize(many.next_multiple_of(4), 0);
+                    links.extend(held);
+                }
             }
             let shapes = p["targets"].as_array().map_or(0, Vec::len);
             let mut by: Vec<Vec<[u32; 4]>> = vec![Vec::new(); many];
@@ -354,7 +376,7 @@ fn main() {
             }
             let entries: Vec<u32> = by.into_iter().flatten().flatten().collect();
             let counts = buffer(
-                &raw(&[many as u32, shapes as u32, 1, u32::from(lives)]),
+                &raw(&[many as u32, shapes as u32, 1, kind]),
                 wgpu::BufferUsages::UNIFORM,
             );
             let source = buffer(&reals(&source), kept);
@@ -364,7 +386,7 @@ fn main() {
                 buffer(&raw(&firsts), kept),
                 buffer(&raw(&entries), kept),
             );
-            let shares = buffer(&vec![0; 4 * (shapes + 6 * live.places.len())], kept);
+            let shares = buffer(&vec![0; 4 * (shapes + 13 * live.places.len())], kept);
             let bind = bound(
                 0,
                 &[
@@ -468,32 +490,44 @@ fn main() {
             let ways: Vec<f32> = (0..live.ways.len())
                 .map(|w| 0.5 + 0.5 * (t * 0.7 + w as f32).sin())
                 .collect();
-            let gone = live.moved(&turns, &ways);
-            let flesh: Vec<u8> = gone
+            let bones: Vec<[[f32; 4]; 3]> = turns
                 .iter()
-                .flatten()
-                .flat_map(|x| x.to_le_bytes())
-                .collect();
-            told.push(began.elapsed().as_secs_f64() * 1e3);
-            let rows: Vec<f32> = turns
-                .iter()
-                .flat_map(|[x, y, z, w]| {
+                .map(|[x, y, z, w]| {
                     [
-                        1. - 2. * (y * y + z * z),
-                        2. * (x * y - w * z),
-                        2. * (x * z + w * y),
-                        0.,
-                        2. * (x * y + w * z),
-                        1. - 2. * (x * x + z * z),
-                        2. * (y * z - w * x),
-                        0.,
-                        2. * (x * z - w * y),
-                        2. * (y * z + w * x),
-                        1. - 2. * (x * x + y * y),
-                        0.,
+                        [
+                            1. - 2. * (y * y + z * z),
+                            2. * (x * y - w * z),
+                            2. * (x * z + w * y),
+                            0.,
+                        ],
+                        [
+                            2. * (x * y + w * z),
+                            1. - 2. * (x * x + z * z),
+                            2. * (y * z - w * x),
+                            0.,
+                        ],
+                        [
+                            2. * (x * z - w * y),
+                            2. * (y * z + w * x),
+                            1. - 2. * (x * x + y * y),
+                            0.,
+                        ],
                     ]
                 })
                 .collect();
+            let gone = live.moved(&turns, &ways);
+            let flesh: Vec<u8> = gone
+                .iter()
+                .zip(live.held(&gone, &bones))
+                .flat_map(|(d, n)| {
+                    let [x, y, z, ..] = *d;
+                    let ([a, b, c], [e, f, g], [q, r, s, t]) = (n.from, n.at, n.turn);
+                    [x, y, z, a, b, c, e, f, g, q, r, s, t]
+                })
+                .flat_map(f32::to_le_bytes)
+                .collect();
+            told.push(began.elapsed().as_secs_f64() * 1e3);
+            let rows: Vec<f32> = bones.iter().flatten().flatten().copied().collect();
             queue.write_buffer(&palette, 0, &reals(&rows));
             for (b, shapes, lives) in parts.iter().filter_map(|p| p.shares.as_ref()) {
                 // (Someone who speaks uses a dozen of their expressions at a time.)

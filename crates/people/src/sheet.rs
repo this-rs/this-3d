@@ -117,6 +117,51 @@ pub fn faired(places: &mut [Vec3], near: &[Vec<u32>], much: &[f32], turns: usize
     }
 }
 
+/// How far a skin is closed on itself at each of its points: 0 where its triangles look the same way, 1 where one of them looks aside, or back.
+pub fn shut(places: &[Vec3], triangles: &[[u32; 3]]) -> Vec<f32> {
+    let is = crate::body::normals(places, triangles);
+    let mut flat = vec![1.0f32; is.len()];
+    for t in triangles {
+        let [a, b, c] = t.map(|i| places[i as usize]);
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        for i in t {
+            let i = *i as usize;
+            flat[i] = flat[i].min(is[i].dot(n));
+        }
+    }
+    flat.iter()
+        .map(|x| crate::genes::lisse(0.55, 0.15, *x))
+        .collect()
+}
+/// Opens the folds of a skin whose two sides are one behind the other, where it `may`: what is there goes among its neighbours until each has a round bottom.
+pub fn unfolded(
+    places: &mut [Vec3],
+    triangles: &[[u32; 3]],
+    near: &[Vec<u32>],
+    may: &[f32],
+    turns: usize,
+) {
+    for _ in 0..turns {
+        let shut = shut(places, triangles);
+        let folded: Vec<usize> = (0..shut.len())
+            .filter(|i| shut[*i] > 0.35 && may[*i] > 0.0)
+            .collect();
+        if folded.is_empty() {
+            return;
+        }
+        let mut goes = vec![false; shut.len()];
+        for i in folded {
+            goes[i] = true;
+            near[i].iter().for_each(|j| goes[*j as usize] = true);
+        }
+        let was = places.to_vec();
+        for i in (0..goes.len()).filter(|i| goes[*i]) {
+            let m = near[i].iter().map(|j| was[*j as usize]).sum::<Vec3>();
+            places[i] = was[i].lerp(m / near[i].len().max(1) as f32, 0.5);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +191,34 @@ mod tests {
             .map(|w| (w[1] - w[0]).abs())
             .fold(0.0, f32::max);
         assert!(steep < 0.09, "{steep}");
+    }
+
+    /// A sheet that is folded back on itself: once it is opened its triangles look the same way as their neighbours, and what was not folded has not moved.
+    #[test]
+    fn a_fold_is_opened_and_the_rest_stays() {
+        const N: usize = 21;
+        let at = |i: usize, j: usize| (j * N + i) as u32;
+        let mut t = Vec::new();
+        for j in 0..N - 1 {
+            for i in 0..N - 1 {
+                t.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                t.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        // (A row of its middle was drawn over the next.)
+        let mut p: Vec<Vec3> = (0..N * N)
+            .map(|k| {
+                let (i, j) = (k % N, k / N);
+                let over = if i == 10 { 2.4 } else { 0.0 };
+                Vec3::new(i as f32 + over, j as f32, 0.0) * 0.01
+            })
+            .collect();
+        let first = p.clone();
+        assert!(shut(&p, &t).iter().any(|s| *s > 0.9));
+        unfolded(&mut p, &t, &around(N * N, &t), &[1.0; N * N], 60);
+        assert!(shut(&p, &t).iter().all(|s| *s <= 0.35));
+        for k in (0..N * N).filter(|k| k % N < 4 || k % N > 18) {
+            assert_eq!(p[k], first[k]);
+        }
     }
 }

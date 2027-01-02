@@ -7,6 +7,9 @@
 //!
 //! How fast the sun takes each pigment, and how much a worn scale changes the way it bends light, are orders of size, set by eye: no table of measures is behind them.
 
+use crate::genes::{Dice, Genes, lisse};
+use crate::hair::{Crown, dye};
+use crate::noise::draw;
 use glam::Vec3;
 
 /// What each pigment takes of the red, the green and the blue.
@@ -97,13 +100,6 @@ impl Fibre {
         self
     }
 
-    /// All the numbers that say it: what gives the same ones is the same hair.
-    pub fn told(&self) -> [f32; 8] {
-        let [r, g, b] = self.rest.to_array();
-        let [brown, red, white] = [self.brown, self.red, self.white];
-        [brown, red, r, g, b, white, self.sun, self.among]
-    }
-
     /// What it is, so far from its root (metres).
     pub fn at(&self, from_root: f32) -> Shade {
         let years = from_root.max(0.0) / GROWS;
@@ -151,6 +147,53 @@ impl Fibre {
             gives(brown, red) * WHITE.lerp(self.rest, kept.powf(0.3)),
             (-3.2 * (brown + 0.6 * red)).exp(),
         )
+    }
+}
+
+/// What the hair of one person is of, wherever it leaves their head: its pigments, a little its own, the sun it gets up there or under the others, and for how long it has made no
+/// colour. A root says it all: the same root is asked again, and is the same hair.
+pub struct Grown<'a> {
+    crown: Crown<'a>,
+    tone: Vec3,
+    sun: f32,
+    grey: f32,
+    seed: u64,
+}
+
+/// The middle of a head, that its hair leaves (metres).
+const MIDDLE: Vec3 = Vec3::new(0.0, 0.045, -0.010);
+/// Hairs that leave so near one another are of one lock, and have its colour (metres).
+const LOCK: f32 = 0.0068;
+/// How many hairs one that is told stands for: as white as they are together, or a few white ones would be cords.
+const TOGETHER: usize = 5;
+
+impl<'a> Grown<'a> {
+    pub fn of(g: &'a Genes) -> Self {
+        Self {
+            crown: Crown::of(g),
+            tone: dye(g.hair.brown, g.hair.red),
+            sun: g.hair.sun,
+            grey: g.hair.grey,
+            seed: g.seed,
+        }
+    }
+    /// The hair that leaves the head here.
+    pub fn at(&self, root: Vec3) -> Fibre {
+        let lock = (root / LOCK).floor().as_ivec3();
+        let up = (root - MIDDLE).normalize_or(Vec3::Y).y;
+        let open = (0.20 + 0.80 * draw(lock, 1)) * (0.45 + 0.55 * lisse(-0.3, 0.8, up));
+        let shade = 0.84 + 0.32 * draw(lock, 4);
+        let [x, y, z] = root.to_array().map(|v| u64::from(v.to_bits()));
+        let mut d = Dice(self.seed ^ x ^ (y << 21) ^ (z << 42) ^ (z >> 22));
+        let f = Fibre::of(self.tone * shade * d.within(0.78, 1.24)).tanned(self.sun * open);
+        // (They turned one after the other, over twenty years: the last ones are still dark at their tips.)
+        let odds = self.crown.at(root).grey;
+        let white = (0..TOGETHER).filter(|_| d.one() < odds).count();
+        if white == 0 {
+            return f;
+        }
+        let since = 20.0 * GROWS * d.one() + 0.01 + if self.grey >= 1.0 { 9.0 } else { 0.0 };
+        f.whitened(since).among(white as f32 / TOGETHER as f32)
     }
 }
 

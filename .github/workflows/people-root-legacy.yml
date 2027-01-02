@@ -10,7 +10,7 @@ permissions:
 jobs:
   legacy:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: '2'
     steps:
@@ -35,6 +35,13 @@ jobs:
           ref: fb43e940426f2363cdd4bb252642c513c431ed5c
           path: corrected-baseline
           persist-credentials: false
+      # What was compared with them: #508 as it was merged. The producer has gone on since, and
+      # makes other people on purpose. Those two comparisons stay between the versions they qualify.
+      - uses: actions/checkout@v4
+        with:
+          ref: 862259a12e6ffc3ef251a98f424f6847366aad8c
+          path: qualified
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -45,16 +52,17 @@ jobs:
           test "$(git -C legacy-baseline rev-parse HEAD)" = 56bf92d885cdf1403578147af89f531887d28e35
           test "$(git -C legacy-with-roots rev-parse HEAD)" = bb7fbc4f8fa1ca56383dd49f5d09d6e334a69ad8
           test "$(git -C corrected-baseline rev-parse HEAD)" = fb43e940426f2363cdd4bb252642c513c431ed5c
+          test "$(git -C qualified rev-parse HEAD)" = 862259a12e6ffc3ef251a98f424f6847366aad8c
           results="$RUNNER_TEMP/root-legacy"
           mkdir -p "$results"
           witness=experiments/people-root-legacy/witness.rs
           cmp "$witness" "legacy-with-roots/$witness"
           cmp legacy-with-roots/Cargo.lock legacy-baseline/Cargo.lock
-          cmp Cargo.lock corrected-baseline/Cargo.lock
+          cmp qualified/Cargo.lock corrected-baseline/Cargo.lock
           {
             rustc -Vv
             sha256sum "$witness" crates/people/examples/compare_root_poles.rs
-            for checkout in legacy-baseline legacy-with-roots corrected-baseline .; do
+            for checkout in legacy-baseline legacy-with-roots corrected-baseline qualified .; do
               git -C "$checkout" rev-parse HEAD HEAD^{tree}
               sha256sum "$checkout/Cargo.lock"
             done
@@ -75,7 +83,9 @@ jobs:
           run_consumer legacy-baseline legacy
           run_consumer legacy-with-roots legacy-roots
           run_consumer corrected-baseline old
-          run_consumer . new
+          run_consumer qualified new
+          # Today's producer: the same consumer compiles unchanged, and its two makings are the same.
+          run_consumer . today
           for name in long no-long; do
             for form in portrait lead scene; do
               cmp "$results/legacy/$name-$form.glb" "$results/legacy-roots/$name-$form.glb"
@@ -84,7 +94,7 @@ jobs:
           done
           cargo test --locked --release -p this-3d-people --example compare_root_poles
           cargo run --locked --release -p this-3d-people --example compare_root_poles -- "$results/legacy" "$results/new"
-          sha256sum "$results"/{legacy,legacy-roots,old,new}/*.glb > "$results/GLB-SHA256SUMS"
+          sha256sum "$results"/{legacy,legacy-roots,old,new,today}/*.glb > "$results/GLB-SHA256SUMS"
       - name: Native root masks, adverse sidecar and empty root export
         run: |
           set -euxo pipefail

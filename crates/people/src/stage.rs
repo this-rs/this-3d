@@ -2,11 +2,14 @@
 //! reader but core glTF: no extension, PNG pictures, triangles only — what the asset catalogue of `this-3d` accepts, within its bounds.
 
 use crate::eyes::{self, Ball};
+use crate::fibre::Grown;
+use crate::frame::Follows;
 use crate::genes::{Dice, lisse};
 use crate::hair::{Kind, Strand};
 use crate::less::fewer;
-use crate::locks::Long;
+use crate::locks::{Long, NODES};
 use crate::person::{Mesh, Moved, Person};
+use crate::rays::Tree;
 use crate::skin::{Maps, to_picture};
 use glam::{Vec2, Vec3};
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
@@ -119,16 +122,16 @@ const SCENE: Aims = Aims {
     face: 16_000,
     scalp: 7_000,
     mouth: 5_000,
-    skin: 6_000,
-    cloth: 8_000,
+    skin: 14_000,
+    cloth: 10_000,
     shoes: 3_000,
 };
 const LEAD: Aims = Aims {
     face: 44_000,
     scalp: 12_000,
     mouth: 8_000,
-    skin: 34_000,
-    cloth: 22_000,
+    skin: 46_000,
+    cloth: 28_000,
     shoes: 6_000,
 };
 /// Tufts of short hair, of beard, and locks of long hair that are drawn, at most.
@@ -236,13 +239,41 @@ fn only(m: &Mesh, indices: &[u32]) -> (Mesh, Vec<usize>) {
     )
 }
 
-fn less(m: &mut Mesh, names: &[String], aim: usize) -> Vec<usize> {
+/// What each point follows, as places: how far apart two are is how far a bend takes them from one another. (A spine bends little at each of its joints.)
+fn bends(follows: &[Follows]) -> Vec<Vec<Vec3>> {
+    const LEVER: f32 = 0.05;
+    let mut all = vec![vec![Vec3::ZERO; follows.len()]; crate::frame::JOINTS.len().div_ceil(3)];
+    for (i, f) in follows.iter().enumerate() {
+        for (j, w) in f.iter() {
+            // (And the bones inside a limb, each from the next.)
+            let j = crate::frame::limb(j);
+            let much = if crate::frame::JOINTS[j].0.starts_with("spine") {
+                0.3
+            } else {
+                1.0
+            };
+            all[j / 3][i][j % 3] += w * LEVER * much;
+        }
+    }
+    all.retain(|m| m.iter().any(|v| *v != Vec3::ZERO));
+    all
+}
+
+/// The same with about `aim` triangles; which point each of those that are left was. (`follows`: what it bends with. Its triangles stay small where it does: large ones make a facet of a fold. `opened`: where its points are when no part of a body lies on another: which
+/// of them are needed is seen there, not under an arm that hangs, where one side of a fold is as near to the other as to itself.)
+fn less(
+    m: &mut Mesh,
+    names: &[String],
+    follows: &[Follows],
+    opened: Option<&[Vec3]>,
+    aim: usize,
+) -> Vec<usize> {
     let moves = if m.shapes.is_empty() {
-        Vec::new()
+        bends(follows)
     } else {
         grouped(m, names)
     };
-    let indices = fewer(&m.places, &m.indices, &moves, aim);
+    let indices = fewer(opened.unwrap_or(&m.places), &m.indices, &moves, aim);
     let (kept, old) = only(m, &indices);
     *m = kept;
     old
@@ -557,8 +588,9 @@ pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long], b
             l.on,
             l.nodes[0],
             l.nodes[1],
-            l.wide * 1.6,
-            l.at(0.0).colour * 0.8,
+            // (Where hair parts, one sees between it: the skin there has the shade of more hairs than are told.)
+            l.wide * if brows < 1.0 { 3.4 } else { 1.6 },
+            l.colour * 0.8,
             1.0,
         );
     }
@@ -761,6 +793,10 @@ fn lighter_impl(
         let m = &mut b.skin.2;
         if small {
             (m.colour, m.normal) = (halved(&m.colour), halved(&m.normal));
+            // (Three of them hold in a scene, their pictures too: what a cloth is woven of is not seen from where a crowd is.)
+            for maps in b.worn.iter_mut().filter_map(|w| w.maps.as_mut()) {
+                maps.normal = halved(&maps.normal);
+            }
         }
         m.sheet = matter(&m.sheet);
         if let Some((thick, skull)) = &shade {
@@ -771,24 +807,37 @@ fn lighter_impl(
         scene_material_budget(&mut p);
     }
     if !full_head {
-        less(&mut p.skins[0].0, &names, aims.face);
+        less(&mut p.skins[0].0, &names, &[], None, aims.face);
         if small {
             blink_contact(&mut p.skins[0].0, &names, p.eyes[0].0, "eyeBlink_L")?;
             blink_contact(&mut p.skins[0].0, &names, p.eyes[1].0, "eyeBlink_R")?;
         }
-        less(&mut p.skins[1].0, &names, aims.scalp);
+        less(&mut p.skins[1].0, &names, &[], None, aims.scalp);
     }
-    less(&mut p.mouth, &names, aims.mouth);
+    less(&mut p.mouth, &names, &[], None, aims.mouth);
     for (centre, b) in &mut p.eyes {
         *b = eye(*centre, b);
     }
     if let Some(b) = &mut p.body {
-        let old = less(&mut b.skin.0, &names, aims.skin);
+        let open = crate::attire::opened(b, &b.skin.0.places, &b.links);
+        let worn: Vec<Option<Vec<Vec3>>> = b
+            .worn
+            .iter()
+            .map(|w| {
+                crate::close::NAMES
+                    .contains(&w.name)
+                    .then(|| crate::attire::opened(b, &w.mesh.places, &w.links))
+            })
+            .collect();
+        let old = less(&mut b.skin.0, &names, &b.skin.1, Some(&open), aims.skin);
         b.skin.1 = old.iter().map(|i| b.skin.1[*i]).collect();
-        for w in &mut b.worn {
+        b.links = old.iter().map(|i| b.links[*i]).collect();
+        for (w, open) in b.worn.iter_mut().zip(&worn) {
             let old = less(
                 &mut w.mesh,
                 &names,
+                &w.follows,
+                open.as_deref(),
                 if w.maps.is_some() {
                     aims.cloth
                 } else {
@@ -796,6 +845,10 @@ fn lighter_impl(
                 },
             );
             w.follows = old.iter().map(|i| w.follows[*i]).collect();
+            w.links = old.iter().map(|i| w.links[*i]).collect();
+            if !w.holds.is_empty() {
+                w.holds = old.iter().map(|i| w.holds[*i]).collect();
+            }
         }
     }
     Ok((p, lashes))
@@ -944,28 +997,43 @@ pub(crate) struct Hairs {
     pub points: usize,
     pub nodes: Vec<[u16; 4]>,
     pub colours: Vec<[u8; 4]>,
+    /// Of each, two that grow beside it and go the same way (itself, where there is none): between the three, those that are not told.
+    pub beside: Vec<[u16; 2]>,
+    /// Of each point, how much it goes with the chest, with the shoulder of its side and with that arm, for the hair that lies there (what is left goes with the head); then nothing.
+    pub borne: Vec<[u8; 4]>,
     pub low: Vec3,
     pub size: f32,
     pub stands_for: f32,
     pub root_anchors: Option<Vec<crate::hair_anchor::RootAnchor>>,
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
-const HAIRS: [(usize, usize); 2] = [(18_000, 20), (24_000, 5)];
+const HAIRS: [(usize, usize); 2] = [(24_000, 20), (60_000, 6)];
+const CURLED: (usize, usize) = (15_000, 36);
 /// How wide a cell is, of the grid that tells how much hair there is (metres).
 const CELL: f32 = 0.006;
 
 /// How much hair there is around a head, cell by cell of a grid: how much of the light it stops, on a metre through it.
 struct Thick {
+    cell: f32,
     low: Vec3,
     side: glam::IVec3,
     much: Vec<f32>,
 }
 impl Thick {
-    fn cell(&self, q: Vec3) -> Option<usize> {
-        let c = ((q - self.low) / CELL).floor();
-        (c.cmpge(Vec3::ZERO).all() && c.cmplt(self.side.as_vec3()).all()).then(|| {
-            let c = c.as_ivec3();
-            (c.x + self.side.x * (c.y + self.side.y * c.z)) as usize
+    /// The eight cells whose middles are around a place, and how much each counts there. (Told from one cell to the next, a layer of hair that is thinner than a cell has rings on it.)
+    fn cells(&self, q: Vec3) -> Option<[(usize, f32); 8]> {
+        let c = (q - self.low) / self.cell + 0.5;
+        let (at, f) = (c.floor(), c.fract());
+        (at.cmpge(Vec3::ZERO).all() && at.cmplt(self.side.as_vec3() - 1.0).all()).then(|| {
+            let at = at.as_ivec3();
+            std::array::from_fn(|k| {
+                let (x, y, z) = ((k & 1) as i32, (k >> 1 & 1) as i32, (k >> 2) as i32);
+                let of = |n: i32, f: f32| if n == 1 { f } else { 1.0 - f };
+                (
+                    (at.x + x + self.side.x * (at.y + y + self.side.y * (at.z + z))) as usize,
+                    of(x, f.x) * of(y, f.y) * of(z, f.z),
+                )
+            })
         })
     }
     /// How much of the sky is seen from a place through it, and past a head that is at `skull`.
@@ -996,8 +1064,8 @@ impl Thick {
             sum += share;
             let mut deep = 0.0f32;
             for k in 0..14 {
-                if let Some(c) = self.cell(q + way * (CELL * (0.7 + k as f32 * 1.2))) {
-                    deep += self.much[c] * CELL * 1.2;
+                if let Some(c) = self.cells(q + way * (self.cell * (0.7 + k as f32 * 1.2))) {
+                    deep += c.iter().map(|(c, w)| self.much[*c] * w).sum::<f32>() * self.cell * 1.2;
                 }
             }
             open += share * (-deep).exp() * (1.0 - near_head * lisse(0.0, -0.35, faces));
@@ -1043,27 +1111,42 @@ fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>
     };
     let mut sets = Sets::new();
     if !long.is_empty() {
-        // (What coils needs more points, four to a turn or so, and is told by fewer hairs.)
-        let points = (long[0].nodes.len() * 2 / 3).clamp(HAIRS[0].1, 36);
-        let most = HAIRS[0].0 * HAIRS[0].1 / points;
+        // (Curls take more points: fewer of them are told.)
+        let nodes = long[0].nodes.len();
+        let (most, points) = if nodes == NODES { HAIRS[0] } else { CURLED };
         let kept = some(long.len(), most);
         let mut at: Vec<Vec3> = kept
             .iter()
             .flat_map(|i| (0..points).map(|k| long[*i].place(k as f32 / (points - 1) as f32)))
             .collect();
-        over_cloth(p, &mut at, points);
+        let through = over_cloth(p, &mut at, points);
+        // (Of one colour each: that of its middle.)
+        let own = Grown::of(&p.genes);
         let of = kept
             .iter()
-            .map(|i| (long[*i].at(0.4).colour, long[*i].wide))
+            .zip(&through)
+            .filter(|(_, t)| !**t)
+            .map(|(i, _)| (long[*i].at(&own, 0.4).colour, long[*i].wide))
+            .collect::<Vec<_>>();
+        // (The few that cannot but go through it are left out.)
+        let at: Vec<Vec3> = at
+            .chunks_exact(points)
+            .zip(&through)
+            .filter(|(_, t)| !**t)
+            .flat_map(|(l, _)| l.to_vec())
             .collect();
         let anchors = roots.map(|roots| {
             // The owner validates counts before any export transforms.
             let source: Vec<_> = roots.iter().flatten().copied().collect();
-            kept.iter().map(|&i| source[i]).collect()
+            kept.iter()
+                .zip(&through)
+                .filter(|(_, t)| !**t)
+                .map(|(&i, _)| source[i])
+                .collect()
         });
         sets.push((
             points,
-            long.len() as f32 / kept.len() as f32,
+            long.len() as f32 / of.len().max(1) as f32,
             of,
             at,
             anchors,
@@ -1082,7 +1165,10 @@ fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>
                 (0..points).map(move |k| {
                     let t = k as f32 / (points - 1) as f32;
                     if k > 0 {
-                        at += s.towards.lerp(flat, 0.62 * t).normalize_or(flat) * s.length
+                        // (A head is round: what lies on it turns with it, and a little more, for its weight.)
+                        let round = s.normal * (1.02 * t * s.length / 0.095);
+                        at += (s.towards.lerp(flat, 0.62 * t) - round).normalize_or(flat)
+                            * s.length
                             / (points - 1) as f32;
                     }
                     at
@@ -1098,11 +1184,18 @@ fn standing(p: &Person, roots: Option<&[Vec<crate::hair_anchor::RootAnchor>; 2]>
     sets
 }
 fn thickness(sets: &Sets) -> Thick {
+    // (Short hair is a layer of a few millimetres: a cell as large would tell the ones on it as deep as those in it.)
+    let cell = if sets.iter().any(|s| s.0 > HAIRS[1].1) {
+        CELL
+    } else {
+        0.4 * CELL
+    };
     let all = || sets.iter().flat_map(|s| s.3.iter().copied());
     let low = all().fold(Vec3::MAX, Vec3::min) - 0.001;
     let high = all().fold(Vec3::MIN, Vec3::max) + 0.001;
-    let side = ((high - low) / CELL).ceil().as_ivec3() + 1;
+    let side = ((high - low) / cell).ceil().as_ivec3() + 2;
     let mut thick = Thick {
+        cell,
         low,
         side,
         much: vec![0.0; (side.x * side.y * side.z) as usize],
@@ -1111,17 +1204,134 @@ fn thickness(sets: &Sets) -> Thick {
         for ((_, wide), line) in of.iter().zip(at.chunks_exact(*points)) {
             for w in line.windows(2) {
                 let long = w[0].distance(w[1]);
-                let parts = (long / (0.6 * CELL)).ceil().max(1.0);
+                let parts = (long / (0.6 * cell)).ceil().max(1.0);
                 for i in 0..parts as usize {
-                    if let Some(c) = thick.cell(w[0].lerp(w[1], (i as f32 + 0.5) / parts)) {
-                        // (Seen from all sides, a thread hides π/4 of its width times its length.)
-                        thick.much[c] += 0.785 * wide * stands * long / parts / CELL.powi(3);
+                    // (Seen from all sides, a thread hides π/4 of its width times its length.)
+                    let own = 0.785 * wide * stands * long / parts / cell.powi(3);
+                    for (c, w) in thick
+                        .cells(w[0].lerp(w[1], (i as f32 + 0.5) / parts))
+                        .into_iter()
+                        .flatten()
+                    {
+                        thick.much[c] += own * w;
                     }
                 }
             }
         }
     }
     thick
+}
+/// What bears each point of each hair: the head, as far as it hangs from it; and what it lies on — a chest, a shoulder, an arm — that it goes with when these move.
+fn borne(p: &Person, at: &[Vec3], points: usize) -> Vec<[u8; 4]> {
+    const SIDE: f32 = 0.015;
+    let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
+    let up = p.eyes[0].0.y;
+    // (Of each joint: the head's, the chest's, a shoulder's, an arm's.)
+    let whose: Vec<usize> = crate::frame::JOINTS
+        .iter()
+        .map(
+            |(name, _)| match name.split_once('_').map_or(*name, |n| n.1) {
+                "head" | "neck" => 0,
+                "clavicle" => 2,
+                n if n.starts_with("uparm") || n.starts_with("lowarm") || n == "wrist" => 3,
+                _ => 1,
+            },
+        )
+        .collect();
+    let mut under: HashMap<glam::IVec3, Vec<(Vec3, [f32; 4])>> = HashMap::new();
+    for (mesh, follows) in p.body.iter().flat_map(|b| {
+        b.worn
+            .iter()
+            .map(|w| (&w.mesh, &w.follows))
+            .chain([(&b.skin.0, &b.skin.1)])
+    }) {
+        for (q, f) in mesh.places.iter().zip(follows) {
+            if q.y > up - 0.85 && q.x.abs() < 0.34 {
+                let mut w = [0.0f32; 4];
+                for (j, m) in f.iter() {
+                    w[whose[j]] += m;
+                }
+                under.entry(of(*q)).or_default().push((*q, w));
+            }
+        }
+    }
+    let mut on: Vec<[f32; 4]> = crate::rays::each(at.len(), |i| {
+        let q = at[i];
+        // (Free, it hangs between the head it grows from and the back it falls along.)
+        let falls = 0.75 * lisse(up - 0.13, up - 0.24, q.y);
+        let free = [1.0 - falls, falls, 0.0, 0.0];
+        let c = of(q);
+        let near = (0..27)
+            .filter_map(|k| under.get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))))
+            .flatten()
+            .map(|(p, w)| (p.distance_squared(q), w))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((far, w)) = near else { return free };
+        let much = lisse(0.015, 0.006, far.sqrt()) * lisse(up - 0.10, up - 0.18, q.y);
+        std::array::from_fn(|k| free[k] + (w[k] - free[k]) * much)
+    });
+    // (Along each hair, little by little.)
+    for line in on.chunks_exact_mut(points) {
+        for _ in 0..3 {
+            let was = line.to_vec();
+            for k in 1..points - 1 {
+                line[k] = std::array::from_fn(|c| {
+                    0.5 * was[k][c] + 0.25 * (was[k - 1][c] + was[k + 1][c])
+                });
+            }
+        }
+    }
+    on.iter()
+        .map(|w| {
+            let part = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [part(w[1]), part(w[2]), part(w[3]), 0]
+        })
+        .collect()
+}
+/// Of each hair, two others that grow within a few millimetres of it, on two sides of it, and go where it goes.
+fn beside(at: &[Vec3], points: usize) -> Vec<[u16; 2]> {
+    const SIDE: f32 = 0.004;
+    let many = at.len() / points;
+    let root = |i: usize| at[i * points];
+    let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
+    let mut near: HashMap<glam::IVec3, Vec<u16>> = HashMap::new();
+    for i in 0..many.min(65_536) {
+        near.entry(of(root(i))).or_default().push(i as u16);
+    }
+    crate::rays::each(many, |i| {
+        let own = i.min(65_535) as u16;
+        let c = of(root(i));
+        // (How far from it one is: where they leave, and more so where they go.)
+        let mut all: Vec<(f32, u16)> = (0..27)
+            .filter_map(|k| near.get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))))
+            .flatten()
+            .filter(|j| usize::from(**j) != i)
+            .filter_map(|j| {
+                let apart =
+                    |k: usize| at[i * points + k].distance(at[usize::from(*j) * points + k]);
+                let (leaves, goes, ends) = (apart(0), apart(points / 2), apart(points - 1));
+                (leaves < 0.005 && goes < 0.012 && ends < 0.022)
+                    .then_some((leaves + 0.35 * goes + 0.15 * ends, *j))
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, first)) = all.first().copied() else {
+            return [own, own];
+        };
+        let way = (root(usize::from(first)) - root(i)).normalize_or_zero();
+        // (On another side of it than the first.)
+        let second = all
+            .iter()
+            .skip(1)
+            .find(|(_, j)| {
+                (root(usize::from(*j)) - root(i))
+                    .normalize_or_zero()
+                    .dot(way)
+                    < 0.3
+            })
+            .map_or(own, |x| x.1);
+        [first, second]
+    })
 }
 /// Everything that is hair and stands off the skin, one by one.
 pub(crate) fn hairs(
@@ -1133,7 +1343,7 @@ pub(crate) fn hairs(
         return Vec::new();
     }
     let (thick, skull) = (thickness(&sets), skull(p));
-    let (low, size) = (thick.low, thick.side.max_element() as f32 * CELL);
+    let (low, size) = (thick.low, thick.side.max_element() as f32 * thick.cell);
     sets.iter()
         .map(|(points, stands_for, of, at, anchors)| Hairs {
             points: *points,
@@ -1154,6 +1364,8 @@ pub(crate) fn hairs(
                         .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
                 })
                 .collect(),
+            beside: beside(at, *points),
+            borne: borne(p, at, *points),
             low,
             size,
             stands_for: *stands_for,
@@ -1162,7 +1374,8 @@ pub(crate) fn hairs(
         .collect()
 }
 /// Hair lies on what is worn and on the skin beside it, not in them; and where it meets them it bends, it does not break.
-fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
+/// Says which of them go through it all the same.
+fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) -> Vec<bool> {
     const SIDE: f32 = 0.02;
     let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
     let mut under: HashMap<glam::IVec3, Vec<(Vec3, Vec3)>> = HashMap::new();
@@ -1178,7 +1391,7 @@ fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
         }
     }
     if under.is_empty() {
-        return;
+        return vec![false; at.len() / points];
     }
     let lifted = |at: &[Vec3]| -> Vec<Vec3> {
         crate::rays::each(at.len(), |i| {
@@ -1196,7 +1409,7 @@ fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
                 {
                     let d = p.distance_squared(q);
                     if d < best.0 {
-                        best = (d, *n * (0.0022 - (q - *p).dot(*n)).clamp(0.0, 0.03));
+                        best = (d, *n * (0.0042 - (q - *p).dot(*n)).clamp(0.0, 0.03));
                     }
                 }
             }
@@ -1226,6 +1439,71 @@ fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
             }
         }
     }
+    // Then each is followed from its root: where it would go in, it goes along the cloth, and all that comes after goes with it.
+    let cloth: Vec<[Vec3; 3]> = p
+        .body
+        .iter()
+        .flat_map(|b| &b.worn)
+        .flat_map(|w| {
+            w.mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| t.map(|i| w.mesh.places[i as usize]))
+        })
+        .filter(|t| t.iter().any(|q| q.y > -0.80 && q.x.abs() < 0.32))
+        .collect();
+    let cloth = Tree::new(cloth);
+    let meets = |a: Vec3, b: Vec3| -> Option<Vec3> {
+        let l = a.distance(b);
+        (l > 1e-6).then_some(())?;
+        cloth
+            .hit(a, (b - a) / l, l + 0.001)
+            .map(|d| a + (b - a) * (d / l))
+    };
+    let faces = |q: Vec3| -> Vec3 {
+        let c = of(q);
+        let mut best = (f32::MAX, Vec3::Y);
+        for k in 0..27 {
+            for (p, n) in under
+                .get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)))
+                .into_iter()
+                .flatten()
+            {
+                let d = p.distance_squared(q);
+                if d < best.0 {
+                    best = (d, *n);
+                }
+            }
+        }
+        best.1
+    };
+    let lines: Vec<(Vec<Vec3>, bool)> = crate::rays::each(at.len() / points, |i| {
+        let mut line = at[i * points..(i + 1) * points].to_vec();
+        for k in 1..points {
+            for _ in 0..5 {
+                let Some(on) = meets(line[k - 1], line[k]) else {
+                    break;
+                };
+                // (Back to the side it comes from.)
+                let n = faces(on);
+                let n = if n.dot(line[k - 1] - on) < 0.0 { -n } else { n };
+                let out = n * (0.0035 - (line[k] - on).dot(n)).max(0.001);
+                for (j, q) in line.iter_mut().enumerate().skip(k) {
+                    *q += out * (1.0 - (j - k) as f32 / points as f32);
+                }
+            }
+        }
+        let through = line.windows(2).any(|w| meets(w[0], w[1]).is_some());
+        (line, through)
+    });
+    let mut through = Vec::with_capacity(lines.len());
+    for (to, (line, t)) in at.chunks_exact_mut(points).zip(lines) {
+        to.copy_from_slice(&line);
+        through.push(t);
+    }
+    through
 }
 
 /// Hair that stands off the skin: cards for tufts and for long locks, a fine curved blade for each lash. What is shorter is painted (`plant`).
@@ -1283,8 +1561,10 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
             .fold(f32::MIN, f32::max)
             - 0.07
     });
+    let own = Grown::of(&p.genes);
     for (i, l) in locks.into_iter().step_by(every).enumerate() {
         let mut line = Vec::new();
+        let (fibre, long) = (own.at(l.nodes[0]), l.length());
         for (k, t) in THROUGH.into_iter().enumerate() {
             let at = l.way(t);
             // (What goes under the clothes, which are thicker than the skin that the lock was let fall on, is not drawn.)
@@ -1300,7 +1580,7 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
             line.push((
                 at + normal * lift * (t * 6.0).min(1.0),
                 normal,
-                l.at(t).colour * (0.45 + 0.55 * (t * 4.0).min(1.0)),
+                fibre.at(t * long).colour * (0.45 + 0.55 * (t * 4.0).min(1.0)),
             ));
         }
         // (One that goes into a collar is cut there: it has no tips.)
